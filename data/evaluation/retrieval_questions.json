@@ -1,0 +1,551 @@
+[
+    {
+        "id": "q01",
+        "question": "What are large language models?",
+        "type": "definition",
+        "relevant_chunk_ids": [
+            16,
+            50,
+            53,
+            71
+        ],
+        "rationale": "50 and 53 define the term; 16 and 71 state which model families the book counts as LLMs."
+    },
+    {
+        "id": "q02",
+        "question": "What does Language AI refer to, and why are large language models important to it?",
+        "type": "definition",
+        "relevant_chunk_ids": [
+            28,
+            30,
+            31,
+            32
+        ],
+        "rationale": "30/31 define Language AI (31 is the overlap copy); 28 defines the field and describes LLMs' impact; 32 scopes the term relative to LLMs."
+    },
+    {
+        "id": "q03",
+        "question": "What is the bag-of-words approach to representing text?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            33,
+            34,
+            196
+        ],
+        "rationale": "33 tokenization step, 34 vocabulary and counting; 196 restates it as counting word occurrences per document."
+    },
+    {
+        "id": "q04",
+        "question": "How does word2vec learn word representations?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            35,
+            36,
+            105,
+            106,
+            107,
+            108,
+            109,
+            372
+        ],
+        "rationale": "Ch.1 overview (35, 36), Ch.2 training detail: sliding window (105, 106), negative sampling (107), embedding init and training (108, 109); 372 restates it as contrastive learning."
+    },
+    {
+        "id": "q05",
+        "question": "How can embeddings measure semantic similarity?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            37,
+            169,
+            342,
+            368
+        ],
+        "rationale": "37 distance between embeddings; 368 similar meaning means closer vectors; 169 and 342 define cosine similarity between embeddings."
+    },
+    {
+        "id": "q06",
+        "question": "What is the role of attention in Transformer models?",
+        "type": "broad",
+        "relevant_chunk_ids": [
+            42,
+            43,
+            44,
+            131,
+            133,
+            134,
+            136,
+            152
+        ],
+        "rationale": "Ch.1: Transformer built on attention (42), self-attention (43), decoder attention (44). Ch.3: attention layer's role (131, 133, 134, 136) and summary (152). Mechanics-only chunks (135, 137-140) excluded."
+    },
+    {
+        "id": "q07",
+        "question": "Why does the self-attention layer in the Transformer decoder mask future positions?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            44
+        ],
+        "rationale": "Only 44 explains masking to prevent leaking information."
+    },
+    {
+        "id": "q08",
+        "question": "What is the [CLS] token used for in BERT?",
+        "type": "definition",
+        "relevant_chunk_ids": [
+            45,
+            83,
+            85
+        ],
+        "rationale": "45 representation of the whole input / fine-tuning; 83 and 85 describe it as the classification token."
+    },
+    {
+        "id": "q09",
+        "question": "What is masked language modeling and how does BERT use it during training?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            46,
+            425
+        ],
+        "rationale": "46 defines MLM and its role in BERT; 425 explains token vs whole-word masking and the 15% rate. Passing mentions (400, 423, 424) excluded."
+    },
+    {
+        "id": "q10",
+        "question": "What is the difference between representation models and generative models?",
+        "type": "comparison",
+        "relevant_chunk_ids": [
+            16,
+            47,
+            71,
+            119
+        ],
+        "rationale": "47 is the core passage; 16 and 71 restate the distinction; 119 adds autoregressive vs not."
+    },
+    {
+        "id": "q11",
+        "question": "What data was GPT-1 trained on and how many parameters did it have?",
+        "type": "factoid",
+        "relevant_chunk_ids": [
+            48
+        ],
+        "rationale": "Only 48 has both facts (47 is cut off before them)."
+    },
+    {
+        "id": "q12",
+        "question": "What is the context length of a language model?",
+        "type": "definition",
+        "relevant_chunk_ids": [
+            50,
+            51,
+            126,
+            151
+        ],
+        "rationale": "Defined in 50, Figure 1-27 caption in 51, redefined in 126, and in the Ch.3 summary (151)."
+    },
+    {
+        "id": "q13",
+        "question": "Is ChatGPT a model or a product, and which LLM powered it at release?",
+        "type": "factoid",
+        "relevant_chunk_ids": [
+            51,
+            177
+        ],
+        "rationale": "51 answers both parts; 177 confirms GPT-3.5 as the original ChatGPT model."
+    },
+    {
+        "id": "q14",
+        "question": "What do alternative architectures such as Mamba and RWKV try to offer compared to the Transformer?",
+        "type": "factoid",
+        "relevant_chunk_ids": [
+            52
+        ],
+        "rationale": "Only 52 discusses them (index chunks only list the names)."
+    },
+    {
+        "id": "q15",
+        "question": "Why do the authors say the word large in large language model is arbitrary?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            16,
+            53
+        ],
+        "rationale": "53 is the main argument; 16 says size descriptions are arbitrary and not indicative of capability."
+    },
+    {
+        "id": "q16",
+        "question": "How does the training paradigm of LLMs differ from traditional machine learning?",
+        "type": "comparison",
+        "relevant_chunk_ids": [
+            54,
+            55,
+            56
+        ],
+        "rationale": "54 one-step traditional ML; 55 pretraining then fine-tuning; 56 Figure 1-30 caption stating the multistep contrast."
+    },
+    {
+        "id": "q17",
+        "question": "What is a foundation model?",
+        "type": "definition",
+        "relevant_chunk_ids": [
+            51,
+            55,
+            216,
+            438
+        ],
+        "rationale": "Each defines foundation/base models as pretrained models that are later fine-tuned. Passing uses (157-159) excluded."
+    },
+    {
+        "id": "q18",
+        "question": "How much data was Llama 2 trained on and how much would it have cost to create?",
+        "type": "multi-hop",
+        "relevant_chunk_ids": [
+            55,
+            61
+        ],
+        "rationale": "2 trillion tokens is in 55; GPU hours and >$5,000,000 cost are in 61."
+    },
+    {
+        "id": "q19",
+        "question": "What societal and ethical issues should be considered when developing and using LLMs?",
+        "type": "list",
+        "relevant_chunk_ids": [
+            59,
+            60
+        ],
+        "rationale": "59 lists the issues; 60 holds the intellectual property tail, regulation and the closing ethics statement."
+    },
+    {
+        "id": "q20",
+        "question": "Which law is given as an example of governments regulating LLMs?",
+        "type": "factoid",
+        "relevant_chunk_ids": [
+            59,
+            60
+        ],
+        "rationale": "The European AI Act sentence appears in both overlapping chunks."
+    },
+    {
+        "id": "q21",
+        "question": "What hardware do I need to run the code examples in this book?",
+        "type": "paraphrase",
+        "relevant_chunk_ids": [
+            19,
+            20,
+            61,
+            62
+        ],
+        "rationale": "Preface requirements (19, overlap in 20) and the Ch.1 GPU-poor passage (61, overlap in 62): T4 / 16 GB VRAM minimum."
+    },
+    {
+        "id": "q22",
+        "question": "What are the pros and cons of using a proprietary LLM through an API?",
+        "type": "comparison",
+        "relevant_chunk_ids": [
+            63
+        ],
+        "rationale": "63 contains both the benefits and the downsides."
+    },
+    {
+        "id": "q23",
+        "question": "What are the advantages and drawbacks of running open models locally?",
+        "type": "comparison",
+        "relevant_chunk_ids": [
+            65
+        ],
+        "rationale": "65 contains both; 64 is about licensing, not pros and cons."
+    },
+    {
+        "id": "q24",
+        "question": "Why is it debated whether some publicly shared models are truly open source?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            64
+        ],
+        "rationale": "Only 64 has the full argument (63 is cut off mid-sentence)."
+    },
+    {
+        "id": "q25",
+        "question": "Which backend packages and GUI tools can be used to run LLMs on your own machine?",
+        "type": "list",
+        "relevant_chunk_ids": [
+            67
+        ],
+        "rationale": "67 names llama.cpp, LangChain, Transformers and the GUI frameworks."
+    },
+    {
+        "id": "q26",
+        "question": "How much VRAM does Phi-3-mini need and under what license is it released?",
+        "type": "factoid",
+        "relevant_chunk_ids": [
+            67,
+            68,
+            216
+        ],
+        "rationale": "68 has VRAM and MIT license; 67 and 216 each state the 8 GB figure."
+    },
+    {
+        "id": "q27",
+        "question": "What do the return_full_text, max_new_tokens and do_sample parameters control in the text generation pipeline?",
+        "type": "list",
+        "relevant_chunk_ids": [
+            69,
+            70,
+            218,
+            219
+        ],
+        "rationale": "69 return_full_text; 70 max_new_tokens and do_sample; 218/219 explain do_sample again in Ch.6."
+    },
+    {
+        "id": "q28",
+        "question": "What is greedy decoding?",
+        "type": "definition",
+        "relevant_chunk_ids": [
+            123,
+            124,
+            125
+        ],
+        "rationale": "123 describes always picking the top token, 124 names greedy search, 125 defines greedy decoding."
+    },
+    {
+        "id": "q29",
+        "question": "How does caching keys and values speed up text generation?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            128,
+            129,
+            130,
+            151,
+            152
+        ],
+        "rationale": "128 mechanism; 129 figure and use_cache; 130 measured 4.5s vs 21.8s; 151/152 summary bullet."
+    },
+    {
+        "id": "q30",
+        "question": "If only the last token's output is used to predict the next token, why does the model still compute all the other token streams?",
+        "type": "paraphrase",
+        "relevant_chunk_ids": [
+            127
+        ],
+        "rationale": "Only 127 answers this directly."
+    },
+    {
+        "id": "q31",
+        "question": "What are the three steps of the common text clustering pipeline?",
+        "type": "list",
+        "relevant_chunk_ids": [
+            185,
+            195,
+            213
+        ],
+        "rationale": "185 lists the steps; 195 and the chapter summary (213) restate all three."
+    },
+    {
+        "id": "q32",
+        "question": "Why is dimensionality reduction applied to embeddings before clustering them?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            186,
+            187,
+            213
+        ],
+        "rationale": "186 curse of dimensionality; 187 helps the cluster model; 213 summary restates the reason."
+    },
+    {
+        "id": "q33",
+        "question": "Why was UMAP chosen over PCA?",
+        "type": "factoid",
+        "relevant_chunk_ids": [
+            188
+        ],
+        "rationale": "Only 188 gives the reason (187 just names both)."
+    },
+    {
+        "id": "q34",
+        "question": "Why use HDBSCAN instead of k-means for clustering documents?",
+        "type": "comparison",
+        "relevant_chunk_ids": [
+            189,
+            200
+        ],
+        "rationale": "189 main comparison; 200 notes HDBSCAN does not force points into clusters, unlike k-means."
+    },
+    {
+        "id": "q35",
+        "question": "How do system 1 and system 2 thinking relate to the way generative models produce output?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            239
+        ],
+        "rationale": "Only 239 links both systems to generative models (240 is a partial overlap without the link)."
+    },
+    {
+        "id": "q36",
+        "question": "How can you get chain-of-thought reasoning without giving the model any examples?",
+        "type": "paraphrase",
+        "relevant_chunk_ids": [
+            242,
+            243
+        ],
+        "rationale": "242 zero-shot chain-of-thought; 243 result and alternative phrasings."
+    },
+    {
+        "id": "q37",
+        "question": "How does self-consistency work and what is its downside?",
+        "type": "multi-hop",
+        "relevant_chunk_ids": [
+            243,
+            244,
+            245
+        ],
+        "rationale": "Definition in 243 (overlap in 244); the n-times-slower downside is in 245."
+    },
+    {
+        "id": "q38",
+        "question": "Why can't an LLM recall something I told it in an earlier prompt?",
+        "type": "paraphrase",
+        "relevant_chunk_ids": [
+            270
+        ],
+        "rationale": "270 explains that the models are stateless."
+    },
+    {
+        "id": "q39",
+        "question": "How does a windowed conversation buffer differ from a full conversation buffer?",
+        "type": "comparison",
+        "relevant_chunk_ids": [
+            272,
+            274,
+            277,
+            281
+        ],
+        "rationale": "272 full buffer; 274 last-k window; 277 limits of both; 281 pros/cons table. Code demos (273, 276) excluded."
+    },
+    {
+        "id": "q40",
+        "question": "How does conversation summary memory work?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            277,
+            278,
+            279,
+            281
+        ],
+        "rationale": "277 concept; 278 the two calls and setup; 279 summary updated each step; 281 trade-offs."
+    },
+    {
+        "id": "q41",
+        "question": "How does a reranker score and reorder search results?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            294,
+            295,
+            313,
+            317,
+            333
+        ],
+        "rationale": "Overview (294, 295), reranking example (313), cross-encoder scoring (317), chapter summary (333)."
+    },
+    {
+        "id": "q42",
+        "question": "How much did a reranker improve nDCG@10 on the MIRACL benchmark?",
+        "type": "factoid",
+        "relevant_chunk_ids": [
+            315
+        ],
+        "rationale": "36.5 to 62.8 appears only in 315."
+    },
+    {
+        "id": "q43",
+        "question": "What components are needed to evaluate a search system?",
+        "type": "list",
+        "relevant_chunk_ids": [
+            317,
+            318
+        ],
+        "rationale": "317 lists the three components; 318's caption restates queries and relevance judgments."
+    },
+    {
+        "id": "q44",
+        "question": "How is mean average precision calculated?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            320,
+            321,
+            322
+        ],
+        "rationale": "320 average precision for one query; 321 multiple relevant docs and the mean; 322 caption. 319 only motivates the metric."
+    },
+    {
+        "id": "q45",
+        "question": "How is CLIP trained to place images and text in the same vector space?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            341,
+            342,
+            343,
+            344
+        ],
+        "rationale": "341 training data; 342 encoders, cosine similarity, optimisation; 343 steps 2-3; 344 negatives."
+    },
+    {
+        "id": "q46",
+        "question": "What is contrastive learning?",
+        "type": "broad",
+        "relevant_chunk_ids": [
+            342,
+            369,
+            370,
+            371,
+            372,
+            375
+        ],
+        "rationale": "Defined in 369; idea developed in 370-372; requirements in 375; 342 describes the method for CLIP."
+    },
+    {
+        "id": "q47",
+        "question": "What is the difference between a cross-encoder and a bi-encoder?",
+        "type": "comparison",
+        "relevant_chunk_ids": [
+            317,
+            373,
+            374,
+            394
+        ],
+        "rationale": "373 cross-encoder; 374 bi-encoder and trade-off; 394 slow-but-accurate vs bi-encoder; 317 how a cross-encoder works."
+    },
+    {
+        "id": "q48",
+        "question": "How does LoRA reduce the number of parameters that need to be updated during fine-tuning?",
+        "type": "explanation",
+        "relevant_chunk_ids": [
+            445,
+            446,
+            447,
+            448
+        ],
+        "rationale": "445 intro; 446 approximating large matrices; 447 decomposition; 448 worked numbers."
+    },
+    {
+        "id": "q49",
+        "question": "What is quantization and why is it useful for LLMs?",
+        "type": "broad",
+        "relevant_chunk_ids": [
+            68,
+            259,
+            448,
+            449,
+            450,
+            452,
+            455
+        ],
+        "rationale": "259 is the clearest definition (Ch.7); 448-452 explain it in Ch.12; 455 shows the VRAM saving; 68 defines it in passing with a VRAM figure."
+    },
+    {
+        "id": "q50",
+        "question": "Which dataset is used to instruction-tune TinyLlama?",
+        "type": "factoid",
+        "relevant_chunk_ids": [
+            453
+        ],
+        "rationale": "UltraChat is named only in 453."
+    }
+]

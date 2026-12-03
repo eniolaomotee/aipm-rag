@@ -1,0 +1,25 @@
+[project]
+name = "aipm-rag"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.20.1",
+    "pgvector>=0.5.1",
+    "psycopg[binary]>=3.3.6",
+    "pymupdf>=2.0",
+    "python-dotenv>=1.2.4",
+    "sentence-transformers>=6.2.0",
+    "sqlalchemy>=2.0,<3.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aipm_rag"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
