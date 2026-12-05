@@ -3,6 +3,9 @@ from sentence_transformers import SentenceTransformer
 
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 EMBEDDING_DIMENSIONS = 384
+MODEL_REVISION = "main"
+# Stored with the model registration; must match how embeddings are generated.
+EMBEDDING_CONFIGURATION = {"normalize_embeddings": False}
 
 
 def load_embedding_model() -> SentenceTransformer:

@@ -14,7 +14,7 @@ from aipm_rag.db_models import (
 from aipm_rag.identity import calculate_file_hash
 from aipm_rag.ingestion import chunk_documents, extract_pdf, validate_chunks, validate_documents
 from aipm_rag.models import Chunk, DocumentVersion
-from aipm_rag.embeddings import SentenceTransformer, generate_embeddings
+from aipm_rag.embeddings import EMBEDDING_CONFIGURATION, SentenceTransformer, generate_embeddings
 
 
 def register_embedding_model(
@@ -333,7 +333,7 @@ def embed_document_version(
         model_name=model_name,
         model_revision=model_revision,
         dimension=dimensions,
-        configuration={"normalize_embeddings": False}, 
+        configuration=EMBEDDING_CONFIGURATION,
     )
     
     # 4. Generate embedding
