@@ -118,13 +118,16 @@ def save_embeddings(
         )
     
     # Prevent accidental overwriting.
-    exisiting_embeddings = session.scalar(
-        select(ChunkEmbeddingDB.chunk_id.in_(chunk_ids),
-               ChunkEmbeddingDB.model_id == model_id,
-               ).limit(1)
+    existing_embedding_id = session.scalar(
+        select(ChunkEmbeddingDB.id)
+        .where(
+            ChunkEmbeddingDB.chunk_id.in_(chunk_ids),
+            ChunkEmbeddingDB.model_id == model_id,
+        )
+        .limit(1)
     )
-    
-    if exisiting_embeddings is not None:
+
+    if existing_embedding_id is not None:
         raise ValueError("Embeddings for this chunk and model already exist")
     
     # Build databse records, preserving chunk/vector correspondence
