@@ -32,6 +32,8 @@ GENERAL_METADATA = DocumentMetadata(
     approved=True,
     project_id=None,
     user_id=None,
+    attribution=None,
+    usage_conditions=None,
 )
 
 
@@ -739,6 +741,8 @@ def test_save_document_version_stores_the_given_metadata(session):
         approved=True,
         project_id="p9",
         user_id="u1",
+        attribution="Uploaded by the project owner.",
+        usage_conditions="Private to the project.",
     )
 
     for document_id, metadata in [
@@ -763,6 +767,8 @@ def test_save_document_version_stores_the_given_metadata(session):
             approved=saved.approved,
             project_id=saved.project_id,
             user_id=saved.user_id,
+            attribution=saved.attribution,
+            usage_conditions=saved.usage_conditions,
         ) == metadata
 
 
@@ -779,6 +785,8 @@ def test_ingest_pdf_requires_and_stores_metadata(session):
         approved=False,
         project_id=None,
         user_id=None,
+        attribution="© Example Publisher",
+        usage_conditions="Source-stated terms: none identified.",
     )
 
     ingest_pdf(session, "data/samples/example.pdf", document_id, metadata)
@@ -791,6 +799,8 @@ def test_ingest_pdf_requires_and_stores_metadata(session):
     assert saved.approved is False
     assert saved.project_id is None
     assert saved.user_id is None
+    assert saved.attribution == "© Example Publisher"
+    assert saved.usage_conditions == "Source-stated terms: none identified."
 
 
 def test_chunks_without_a_page_are_saved_and_embedded(session):

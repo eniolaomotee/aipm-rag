@@ -35,6 +35,8 @@ def shared_metadata(**overrides) -> DocumentMetadata:
         "approved": True,
         "project_id": None,
         "user_id": None,
+        "attribution": None,
+        "usage_conditions": None,
     }
     return DocumentMetadata(**{**values, **overrides})
 
@@ -648,3 +650,176 @@ def test_delete_forgets_loaded_objects_of_the_deleted_document(SessionLocal, tmp
         assert loaded["dogs"][0].versions[0].chunks[0].embeddings[0] is loaded["dogs"][3]
 
     assert row_counts(SessionLocal) == (1, 1, 1, 1)
+
+
+# --- Attribution and usage conditions -------------------------------------------
+
+ATTRIBUTION = (
+    "Template history: origin - Example State PMO. Generic format by "
+    "Example Consulting (www.example.com)."
+)
+FREE_USE = (
+    "Source-stated terms: may be used freely; this reference must be retained. "
+    "Project basis: supplied by the course lecturer for an academic project."
+)
+NON_COMMERCIAL = (
+    "Source-stated terms: may be used freely for non-commercial purposes only; "
+    "commercial use requires permission. Project basis: supplied by the course "
+    "lecturer for an academic project."
+)
+
+
+def stored_rights(SessionLocal, document_id) -> tuple[str | None, str | None]:
+    with SessionLocal() as session:
+        document = session.get(SourceDocumentDB, document_id)
+        return document.attribution, document.usage_conditions
+
+
+def test_attribution_and_usage_conditions_are_stored_exactly(SessionLocal, tmp_path):
+    path = tmp_path / "plan.pdf"
+    write_pdf(path, CATS)
+
+    ingest(
+        SessionLocal,
+        path,
+        "plan",
+        shared_metadata(attribution=ATTRIBUTION, usage_conditions=NON_COMMERCIAL),
+    )
+
+    assert stored_rights(SessionLocal, "plan") == (ATTRIBUTION, NON_COMMERCIAL)
+
+
+def test_documents_without_attribution_store_null(SessionLocal, tmp_path):
+    path = tmp_path / "cats.pdf"
+    write_pdf(path, CATS)
+
+    ingest(SessionLocal, path, "cats")
+
+    assert stored_rights(SessionLocal, "cats") == (None, None)
+
+
+def test_new_version_with_the_same_rights_keeps_them(SessionLocal, tmp_path):
+    path = tmp_path / "plan.pdf"
+    metadata = shared_metadata(attribution=ATTRIBUTION, usage_conditions=FREE_USE)
+
+    write_pdf(path, CATS)
+    ingest(SessionLocal, path, "plan", metadata)
+
+    # Same content and same metadata: a no-op.
+    assert ingest(SessionLocal, path, "plan", metadata).created is False
+
+    write_pdf(path, PARROTS)
+    second = ingest(SessionLocal, path, "plan", metadata)
+
+    assert second.created is True and second.version_number == 2
+    assert stored_rights(SessionLocal, "plan") == (ATTRIBUTION, FREE_USE)
+
+
+@pytest.mark.parametrize(
+    "overrides, named",
+    [
+        # Dropping, adding or rewording either field is a conflict.
+        ({"attribution": None}, "attribution"),
+        ({"attribution": "© Someone Else"}, "attribution"),
+        ({"usage_conditions": None}, "usage_conditions"),
+        ({"usage_conditions": FREE_USE}, "usage_conditions"),
+        (
+            {"attribution": None, "usage_conditions": None},
+            "attribution, usage_conditions",
+        ),
+    ],
+)
+@pytest.mark.parametrize("content_changed", [False, True])
+def test_re_ingestion_cannot_change_or_drop_recorded_rights(
+    SessionLocal, tmp_path, overrides, named, content_changed
+):
+    path = tmp_path / "plan.pdf"
+    write_pdf(path, CATS)
+    original = shared_metadata(attribution=ATTRIBUTION, usage_conditions=NON_COMMERCIAL)
+    ingest(SessionLocal, path, "plan", original)
+
+    if content_changed:
+        write_pdf(path, PARROTS)
+
+    changed = shared_metadata(
+        **{"attribution": ATTRIBUTION, "usage_conditions": NON_COMMERCIAL, **overrides}
+    )
+
+    with pytest.raises(MetadataConflictError, match=f"different metadata: {named}$"):
+        ingest(SessionLocal, path, "plan", changed)
+
+    assert row_counts(SessionLocal) == (1, 1, 1, 1)
+    assert stored_rights(SessionLocal, "plan") == (ATTRIBUTION, NON_COMMERCIAL)
+
+
+def test_rights_cannot_be_added_to_a_document_ingested_without_them(SessionLocal, tmp_path):
+    path = tmp_path / "cats.pdf"
+    write_pdf(path, CATS)
+    ingest(SessionLocal, path, "cats")
+
+    with pytest.raises(MetadataConflictError, match="attribution, usage_conditions$"):
+        ingest(
+            SessionLocal,
+            path,
+            "cats",
+            shared_metadata(attribution=ATTRIBUTION, usage_conditions=FREE_USE),
+        )
+
+    assert stored_rights(SessionLocal, "cats") == (None, None)
+
+
+def test_retrieval_results_carry_each_documents_own_rights(SessionLocal, tmp_path):
+    write_pdf(tmp_path / "cats.pdf", CATS)
+    write_docx(tmp_path / "dogs.docx", "Dogs", [DOGS])
+    write_xlsx(tmp_path / "birds.xlsx", {"Birds": [["Parrots mimic human speech"]]})
+
+    ingest(
+        SessionLocal,
+        tmp_path / "cats.pdf",
+        "cats",
+        shared_metadata(
+            title="cats.pdf", attribution="© Example Publisher", usage_conditions=NON_COMMERCIAL
+        ),
+    )
+    ingest(
+        SessionLocal,
+        tmp_path / "dogs.docx",
+        "dogs",
+        shared_metadata(title="dogs.docx", attribution=ATTRIBUTION, usage_conditions=FREE_USE),
+    )
+    ingest(SessionLocal, tmp_path / "birds.xlsx", "birds", shared_metadata(title="birds.xlsx"))
+
+    pipeline = build_pipeline(SessionLocal)
+
+    def rights(question, document_id):
+        chunk = pipeline.retrieve(question)[0]
+        assert chunk.document_id == document_id
+        return chunk.attribution, chunk.usage_conditions
+
+    assert rights("Why do cats purr?", "cats") == ("© Example Publisher", NON_COMMERCIAL)
+    assert rights("Why do dogs bark at strangers?", "dogs") == (ATTRIBUTION, FREE_USE)
+    assert rights("Which parrots mimic human speech?", "birds") == (None, None)
+
+    # Every chunk of a document carries that document's rights, in any result.
+    for chunk in pipeline.retrieve("cats dogs parrots purr bark mimic", k=3):
+        expected = {
+            "cats": ("© Example Publisher", NON_COMMERCIAL),
+            "dogs": (ATTRIBUTION, FREE_USE),
+            "birds": (None, None),
+        }[chunk.document_id]
+        assert (chunk.attribution, chunk.usage_conditions) == expected
+
+
+def test_new_version_is_retrieved_with_the_same_rights(SessionLocal, tmp_path):
+    path = tmp_path / "animals.pdf"
+    metadata = shared_metadata(attribution=ATTRIBUTION, usage_conditions=FREE_USE)
+
+    write_pdf(path, CATS)
+    ingest(SessionLocal, path, "animals", metadata)
+    write_pdf(path, PARROTS)
+    ingest(SessionLocal, path, "animals", metadata)
+
+    chunk = build_pipeline(SessionLocal).retrieve("Which birds mimic human speech?")[0]
+
+    assert chunk.version_number == 2
+    assert (chunk.attribution, chunk.usage_conditions) == (ATTRIBUTION, FREE_USE)

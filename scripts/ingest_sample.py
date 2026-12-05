@@ -31,6 +31,8 @@ def main() -> None:
                     approved=True,
                     project_id=None,
                     user_id=None,
+                    attribution=None,
+                    usage_conditions=None,
                 ),
                 chunk_size=300,
                 overlap=50,

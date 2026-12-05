@@ -16,6 +16,8 @@ Current as of Stage 1 (2026-12-05).
 - **Chunks never span pages or sheets.** An answer split across a page break is split across two chunks.
 - **Fixed-size word windows.** Chunking ignores headings, paragraphs and tables. Extracted text includes page headers, footers and footnotes.
 - **Two ingestion paths.** The ingestion service stores and embeds together and rejects conflicting metadata. The older `ingest_pdf` does neither: it embeds in a separate call, ignores a metadata mismatch, and treats content matching any earlier version as a duplicate. It is kept for the benchmark book.
+- **Usage conditions are recorded, not enforced.** A condition such as "non-commercial use only" is stored and returned with results, but nothing checks how results are used.
+- **Attribution is entered by hand.** Notices in footers and file properties are not extracted; whoever ingests a document must supply them.
 - **Metadata cannot be edited.** The only way to change a document's title, type, collection or approval is to delete it and ingest it again, which gives its chunks new IDs.
 - **No project-file ingestion or deletion yet.** The service handles shared documents only.
 - **Old versions are kept until the document is deleted.** Replaced versions are excluded from retrieval but stay in the database; there is no way to remove one version on its own.

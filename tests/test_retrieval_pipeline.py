@@ -41,6 +41,8 @@ def ingest_and_embed(SessionLocal, pdf_path, document_id) -> tuple[bool, str, in
                 approved=True,
                 project_id=None,
                 user_id=None,
+                attribution=None,
+                usage_conditions=None,
             ),
         )
 

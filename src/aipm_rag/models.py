@@ -32,6 +32,10 @@ class DocumentMetadata:
     approved: bool
     project_id: str | None
     user_id: str | None
+    # Ownership notice as stated by the source, or None if it states none.
+    attribution: str | None
+    # The source's stated terms, kept distinct from the project's basis for use.
+    usage_conditions: str | None
 
 
 # Repr the version of the source and links it to it;s stable identity

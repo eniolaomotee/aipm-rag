@@ -40,6 +40,10 @@ class SourceDocumentDB(Base):
     # Both set for a project file, both NULL for a shared document.
     project_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     user_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Who owns or authored the document, as the document itself states it.
+    attribution: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The source's stated terms of use, and the project's basis for using it.
+    usage_conditions: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
