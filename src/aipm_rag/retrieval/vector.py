@@ -9,17 +9,21 @@ from sqlalchemy import bindparam, text
 from aipm_rag.embeddings import (
     generate_embeddings,
 )
+from aipm_rag.retrieval.chunks import LATEST_VERSION_FILTER
 
 
 def make_pgvector_retriever(model, SessionLocal, model_id: int,) -> Callable[[str, int], list[int]]:
     
-    statement = text("""
+    statement = text(f"""
                 SELECT
                     c.id AS chunk_id
                 FROM chunk_embeddings ce
                 JOIN chunks c
                     ON c.id = ce.chunk_id
+                JOIN document_versions dv
+                    ON dv.version_id = c.version_id
                 WHERE ce.model_id = :model_id
+                    AND {LATEST_VERSION_FILTER}
                 ORDER BY ce.embedding <=> :query_embedding ASC
                 LIMIT :k;
             """).bindparams(
