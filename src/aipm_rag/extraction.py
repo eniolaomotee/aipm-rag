@@ -50,8 +50,9 @@ def _table_lines(table: Table) -> list[str]:
     """
 
     lines = []
-    # Holding the elements themselves keeps the identity comparison valid.
-    seen_elements = []
+    # Elements hash and compare by identity. Holding the elements themselves,
+    # rather than their ids, keeps that identity valid for the whole table.
+    seen_elements = set()
 
     for row in table.rows:
         cells = []
@@ -59,10 +60,10 @@ def _table_lines(table: Table) -> list[str]:
         for cell in row.cells:
             element = cell._tc
 
-            if any(element is seen for seen in seen_elements):
+            if element in seen_elements:
                 continue
 
-            seen_elements.append(element)
+            seen_elements.add(element)
 
             text = " ".join(cell.text.split())
 
