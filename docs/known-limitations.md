@@ -4,7 +4,7 @@ Current as of Stage 1 (2026-12-05).
 
 ## Scope
 
-- **PDF, DOCX and XLSX only.** No HTML, Markdown, plain text, or the older `.doc` and `.xls` formats. Word and Excel files can be extracted but not yet ingested end to end; `ingest_pdf` is still PDF-only.
+- **PDF, DOCX and XLSX only.** No HTML, Markdown, plain text, or the older `.doc` and `.xls` formats.
 - **Word and Excel extraction is partial.** Headers, footers, footnotes, comments, text boxes, images and nested tables in Word files are skipped. Excel formulas give their last calculated value, which is empty if the file was never opened in Excel. Table structure is flattened to text.
 - **Word hits have no page.** A Word file has no fixed pages, so its chunks carry no locator. Excel chunks carry the sheet position, not a row.
 - **No OCR.** Scanned PDFs with no text layer are rejected.
@@ -15,9 +15,12 @@ Current as of Stage 1 (2026-12-05).
 
 - **Chunks never span pages or sheets.** An answer split across a page break is split across two chunks.
 - **Fixed-size word windows.** Chunking ignores headings, paragraphs and tables. Extracted text includes page headers, footers and footnotes.
-- **Ingest and embed are separate calls.** If a version is ingested but not embedded, BM25 can find its chunks and vector search cannot. Run both in one transaction.
-- **Metadata is fixed at first ingestion.** Re-ingesting a document with different metadata keeps the stored values without warning, and nothing can change them afterwards. Nothing yet checks that a `document_id` belongs to the project it is being ingested for.
-- **Old versions are kept forever.** Replaced versions are excluded from retrieval but nothing deletes them.
+- **Two ingestion paths.** The ingestion service stores and embeds together and rejects conflicting metadata. The older `ingest_pdf` does neither: it embeds in a separate call, ignores a metadata mismatch, and treats content matching any earlier version as a duplicate. It is kept for the benchmark book.
+- **Metadata cannot be edited.** The only way to change a document's title, type, collection or approval is to delete it and ingest it again, which gives its chunks new IDs.
+- **No project-file ingestion or deletion yet.** The service handles shared documents only.
+- **Old versions are kept until the document is deleted.** Replaced versions are excluded from retrieval but stay in the database; there is no way to remove one version on its own.
+- **The stored path is the first one.** `source` records the path of the first ingestion and is not updated when a later version comes from another location.
+- **Document IDs are chosen by the caller.** Two different files given the same ID become versions of one document.
 - **Scripts are specific to the sample book.** `ingest_sample.py` and `embed_sample.py` have the file path, document ID and version ID written in the code.
 
 ## Retrieval

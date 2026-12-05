@@ -90,3 +90,23 @@ Chunks never cross a section. With one section per file, the 300-word windows ru
 
 ### Extraction is separate from ingestion
 `extract_docx`, `extract_xlsx` and `extract_document` only turn a file into sections. `ingest_pdf` is unchanged; wiring the new types into storage belongs to the ingestion service.
+
+## Ingestion service (2026-12-05)
+
+### Store and embed in one call, inside the caller's transaction
+A version that is stored but not embedded is found by BM25 and missed by vector search. `ingest_shared_document` does both and takes a session rather than opening its own transaction, so either everything from the call is committed or nothing is. Taking a session also lets a caller ingest several files in one transaction, or one per file, without the service deciding for it.
+
+### A duplicate is the same content as the latest version
+Previously a file matching any earlier version was ignored, so a file edited and then reverted kept serving the edited text. The database rule that forbade two versions of a document with the same content was removed, and the service compares only with the latest version. A reverted file becomes a new version and the history reads truthfully: A, B, A. The per-document advisory lock still prevents two concurrent ingestions from storing the same content twice. This behaviour was agreed before implementation.
+
+### Conflicting metadata is rejected, never ignored or overwritten
+If a document exists, the metadata given must equal what is stored, whatever the content. Ignoring a difference hides a mistake; overwriting would let any re-ingestion relabel or re-approve a document. The same check stops a new version being attached to a project-owned document, because ownership is part of the metadata. The error names the differing fields but not the stored values, which may belong to another owner.
+
+### Shared and project documents have separate entry points
+`ingest_shared_document` refuses metadata with an owner, and `delete_shared_document` only deletes documents without one, reporting a project file as if it did not exist. Knowing a document ID is therefore never enough to touch a project file. Project entry points, which will require the user and project, come later.
+
+### Deletion is a hard delete through the database cascade
+One `DELETE` on the document removes its versions, chunks and embeddings by foreign-key cascade, without loading them. Retrieval notices through the BM25 fingerprint check. A soft-delete flag was not added: `approved = false` will already be the way to hide a document without removing it.
+
+### `ingest_pdf` was left in place
+It is covered by existing tests and is how the benchmark book was ingested. Rewriting it on top of the service would change working code for no functional gain. The cost is two paths with different duplicate and metadata rules, recorded in the known limitations.

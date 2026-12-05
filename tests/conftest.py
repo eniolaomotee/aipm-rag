@@ -1,11 +1,16 @@
-"""Shared helpers for tests that run the real Alembic migrations."""
+"""Shared test helpers: fake models, generated files, and database fixtures."""
 
+import re
+import zlib
 from pathlib import Path
 
+import numpy as np
+import pymupdf
 import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
+from sqlalchemy.orm import sessionmaker
 
 from aipm_rag.database import create_database_engine
 from aipm_rag.db_models import Base
@@ -48,4 +53,61 @@ def engine():
         yield engine
     finally:
         drop_everything(engine)
+        engine.dispose()
+
+
+def words(text: str) -> list[str]:
+    return re.findall(r"\w+", text.lower())
+
+
+class FakeEmbeddingModel:
+    """Deterministic bag-of-words vectors: shared words give closer vectors."""
+
+    def get_sentence_embedding_dimension(self) -> int:
+        return 384
+
+    def encode(self, texts, **kwargs):
+        vectors = np.zeros((len(texts), 384), dtype=np.float32)
+
+        for row, text in enumerate(texts):
+            for word in words(text):
+                vectors[row, zlib.crc32(word.encode()) % 384] += 1.0
+
+            if not vectors[row].any():
+                vectors[row, 0] = 1.0
+
+        return vectors
+
+
+class FakeCrossEncoder:
+    """Scores a passage by how many question words it contains."""
+
+    def predict(self, pairs):
+        return [
+            len(set(words(question)) & set(words(passage)))
+            for question, passage in pairs
+        ]
+
+
+def write_pdf(path, text: str) -> None:
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((72, 72), text)
+        pdf.save(path)
+
+
+@pytest.fixture
+def SessionLocal():
+    engine = create_database_engine(database_name="aipm_rag_test")
+
+    if engine.url.database != "aipm_rag_test":
+        engine.dispose()
+        pytest.fail("Retrieval tests may only run against aipm_rag_test")
+
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+
+    try:
+        yield sessionmaker(bind=engine)
+    finally:
+        Base.metadata.drop_all(engine)
         engine.dispose()

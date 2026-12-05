@@ -129,10 +129,8 @@ class DocumentVersionDB(Base):
             "document_id", "version_number",
             name="uq_document_version_number",
         ),
-        UniqueConstraint(
-            "document_id","content_hash",
-            name="uq_document_content_hash",
-        ),
+        # Content may repeat across versions: a file reverted to earlier
+        # content becomes a new version.
     )
 
 class ChunkDB(Base):
