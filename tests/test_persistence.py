@@ -192,6 +192,53 @@ def test_save_embeddings_rejects_duplicates(session):
         save_embeddings(session=session, chunk_ids=chunk_ids,model_id=model.id,embeddings=embeddings)
     
 
+def test_save_embeddings_accepts_second_document(session):
+    "Embeddings for one document must not block embedding another document"
+
+    first_chunks, model = create_test_chunks_and_model(session)
+    second_chunks, _ = create_test_chunks_and_model(session)
+
+    embeddings = np.zeros((2, 384), dtype=np.float32)
+
+    save_embeddings(
+        session=session,
+        chunk_ids=[chunk.id for chunk in first_chunks],
+        model_id=model.id,
+        embeddings=embeddings,
+    )
+
+    saved = save_embeddings(
+        session=session,
+        chunk_ids=[chunk.id for chunk in second_chunks],
+        model_id=model.id,
+        embeddings=embeddings,
+    )
+
+    assert len(saved) == 2
+
+
+def test_save_embeddings_allows_same_chunks_for_another_model(session):
+    "The duplicate guard is per chunk and model, not per chunk"
+
+    chunks, model = create_test_chunks_and_model(session)
+
+    other_model = register_embedding_model(
+        session=session,
+        model_name="sentence-transformers/all-MiniLM-L6-v2",
+        model_revision="other-revision",
+        dimension=384,
+        configuration={},
+    )
+
+    embeddings = np.zeros((2, 384), dtype=np.float32)
+    chunk_ids = [chunk.id for chunk in chunks]
+
+    save_embeddings(session=session, chunk_ids=chunk_ids, model_id=model.id, embeddings=embeddings)
+    saved = save_embeddings(session=session, chunk_ids=chunk_ids, model_id=other_model.id, embeddings=embeddings)
+
+    assert len(saved) == 2
+
+
 def test_register_embedding_model(session):
     configuration = {
         "normalize_embeddings": True,
