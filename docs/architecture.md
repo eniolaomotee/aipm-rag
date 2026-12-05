@@ -34,6 +34,7 @@ All code is under `src/aipm_rag/`.
 |---|---|
 | `ingestion.py` | Extract PDF pages, split into chunks, validate both |
 | `extraction.py` | Extract Word and Excel files; choose the extractor by file type |
+| `ingestion_service.py` | Ingest, re-ingest and delete shared documents in one transaction |
 | `identity.py` | File hashing and in-memory version bookkeeping |
 | `persistence.py` | Database-backed ingestion, versioning, and embedding storage |
 | `embeddings.py` | Load the embedding model, generate and validate vectors |

@@ -1,6 +1,61 @@
 # Ingestion
 
-Ingestion turns a PDF into stored chunks and embeddings. Text can also be extracted from Word and Excel files (see "Extraction by file type"), but only PDFs can be ingested end to end until the ingestion service is built.
+Ingestion turns a PDF, Word or Excel file into stored chunks and embeddings.
+
+## The ingestion service
+
+`ingestion_service.py` is the way to ingest and delete shared documents. Both functions work inside the caller's transaction, so a document is stored with its chunks and embeddings together or not at all.
+
+```python
+from aipm_rag.embeddings import load_embedding_model
+from aipm_rag.ingestion_service import delete_shared_document, ingest_shared_document
+from aipm_rag.models import DocumentMetadata
+
+model = load_embedding_model()
+
+with SessionLocal.begin() as session:
+    result = ingest_shared_document(
+        session,
+        "docs/Risk Register.xlsx",
+        document_id="risk-register",
+        metadata=DocumentMetadata(
+            title="Risk Register.xlsx",
+            source_type="template",
+            collection="general",
+            approved=True,
+            project_id=None,
+            user_id=None,
+        ),
+        embedding_model=model,
+    )
+
+with SessionLocal.begin() as session:
+    delete_shared_document(session, "risk-register")
+```
+
+`ingest_shared_document` returns the document ID, version ID, version number, whether a version was created, and how many chunks were stored.
+
+| Situation | What happens |
+|---|---|
+| New `document_id` | Stored as version 1, chunked and embedded |
+| Same content as the latest version | Nothing is written; the latest version is returned |
+| Content differs from the latest version | Stored as the next version. Search then uses only that version |
+| Content matches an older version (a reverted file) | Also stored as the next version, so search serves the reverted text |
+| Metadata differs from what is stored | Rejected with `MetadataConflictError`, whether or not the content changed. Nothing is written or overwritten |
+| Metadata with a `project_id` or `user_id` | Rejected; project files are not ingested through this function |
+| The `document_id` belongs to a project file | Rejected as a metadata conflict; a version is never attached to another owner's document |
+| Unsupported type, or a file with no text | Rejected; nothing is written |
+| Embedding fails | The error is raised and nothing from this call is kept |
+
+To change a document's metadata, delete it and ingest it again.
+
+`delete_shared_document` removes the document with every version, chunk and embedding, and returns whether a document was deleted. It never deletes a project file; that is reported the same way as a missing document.
+
+Deletion is permanent, and chunk IDs are not reused. Never delete the benchmark book from `aipm_rag`: the evaluation labels refer to its chunk IDs.
+
+## The PDF-only path
+
+`ingest_pdf` and `embed_document_version` are the original two-step path and are still used for the benchmark book. The steps below describe it. The service follows the same steps for all three file types, except that it embeds in the same call and compares content only with the latest version.
 
 ## Steps
 
@@ -62,7 +117,7 @@ ingest_pdf(session, pdf_path, document_id, metadata)
 
 The database rejects combinations that are not a valid shared document or a valid project file; see `docs/architecture.md`.
 
-Metadata is stored when a document is first created. Ingesting a new version of an existing document does not change its stored metadata, and a mismatch is not reported.
+Metadata is stored when a document is first created. The ingestion service rejects a later ingestion whose metadata differs. The older `ingest_pdf` does not check: it keeps the stored metadata and reports nothing.
 
 The migration that added these columns marked every document already in the database as an approved `general` document in the `general` collection, with the file name from its stored path as the title.
 

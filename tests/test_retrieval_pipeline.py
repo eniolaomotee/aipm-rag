@@ -4,18 +4,12 @@ These run against the aipm_rag_test database with small generated PDFs and
 fake models, so they never touch the real corpus and need no model downloads.
 """
 
-import re
-import zlib
 from dataclasses import fields
 
-import numpy as np
-import pymupdf
 import pytest
 from sqlalchemy import func, select
-from sqlalchemy.orm import sessionmaker
 
-from aipm_rag.database import create_database_engine
-from aipm_rag.db_models import Base, ChunkDB, ChunkEmbeddingDB, DocumentVersionDB
+from aipm_rag.db_models import ChunkDB, ChunkEmbeddingDB, DocumentVersionDB
 from aipm_rag.embeddings import MODEL_NAME, MODEL_REVISION
 from aipm_rag.models import DocumentMetadata
 from aipm_rag.persistence import embed_document_version, ingest_pdf
@@ -25,67 +19,11 @@ from aipm_rag.retrieval.pipeline import (
     FROZEN_BASELINE,
     build_retrieval_pipeline,
 )
+from conftest import FakeCrossEncoder, FakeEmbeddingModel, write_pdf
 
 CATS_V1 = "Cats purr when they are content. Felines sleep for most of the day."
 CATS_V2 = "Parrots mimic human speech. Macaws live for many decades."
 DOGS = "Dogs bark at strangers. Puppies chew on shoes and furniture."
-
-
-def words(text: str) -> list[str]:
-    return re.findall(r"\w+", text.lower())
-
-
-class FakeEmbeddingModel:
-    """Deterministic bag-of-words vectors: shared words give closer vectors."""
-
-    def get_sentence_embedding_dimension(self) -> int:
-        return 384
-
-    def encode(self, texts, **kwargs):
-        vectors = np.zeros((len(texts), 384), dtype=np.float32)
-
-        for row, text in enumerate(texts):
-            for word in words(text):
-                vectors[row, zlib.crc32(word.encode()) % 384] += 1.0
-
-            if not vectors[row].any():
-                vectors[row, 0] = 1.0
-
-        return vectors
-
-
-class FakeCrossEncoder:
-    """Scores a passage by how many question words it contains."""
-
-    def predict(self, pairs):
-        return [
-            len(set(words(question)) & set(words(passage)))
-            for question, passage in pairs
-        ]
-
-
-def write_pdf(path, text: str) -> None:
-    with pymupdf.open() as pdf:
-        pdf.new_page().insert_text((72, 72), text)
-        pdf.save(path)
-
-
-@pytest.fixture
-def SessionLocal():
-    engine = create_database_engine(database_name="aipm_rag_test")
-
-    if engine.url.database != "aipm_rag_test":
-        engine.dispose()
-        pytest.fail("Retrieval tests may only run against aipm_rag_test")
-
-    Base.metadata.drop_all(engine)
-    Base.metadata.create_all(engine)
-
-    try:
-        yield sessionmaker(bind=engine)
-    finally:
-        Base.metadata.drop_all(engine)
-        engine.dispose()
 
 
 def ingest_and_embed(SessionLocal, pdf_path, document_id) -> tuple[bool, str, int]:

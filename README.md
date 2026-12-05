@@ -1,6 +1,6 @@
 # aipm-rag
 
-A retrieval-augmented generation system for documents, built on PostgreSQL and pgvector. It ingests PDFs (Word and Excel extraction is built; their ingestion is in progress), and retrieves the passages most relevant to a question using vector search, BM25, rank fusion and a cross-encoder reranker.
+A retrieval-augmented generation system for documents, built on PostgreSQL and pgvector. It ingests PDF, Word and Excel files, and retrieves the passages most relevant to a question using vector search, BM25, rank fusion and a cross-encoder reranker.
 
 Ingestion and retrieval are built and benchmarked. Answer generation and the API are in progress; see [docs/architecture.md](docs/architecture.md) for status.
 
@@ -53,6 +53,8 @@ Put that version ID in `scripts/embed_sample.py`, then:
 uv run python -m scripts.embed_sample
 ```
 
+Those two scripts are the original PDF path. To ingest a PDF, Word or Excel file from your own code in one step, use `ingest_shared_document`; see [docs/ingestion.md](docs/ingestion.md).
+
 Retrieve from Python:
 
 ```python
@@ -87,4 +89,4 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 
 ## Known limits
 
-PDF ingestion only (Word and Excel can be extracted but not yet ingested), no OCR, no answer generation yet, and retrieval is sized for small corpora. The full list is in [docs/known-limitations.md](docs/known-limitations.md).
+PDF, DOCX and XLSX only, no OCR, no answer generation yet, and retrieval is sized for small corpora. The full list is in [docs/known-limitations.md](docs/known-limitations.md).
