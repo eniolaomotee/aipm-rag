@@ -51,7 +51,24 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     """Run migrations in 'online' mode.
 
+    A caller may hand over an open connection through
+    `config.attributes["connection"]`; the migration tests use this to target
+    the test database explicitly. Otherwise the database named by DB_NAME is
+    used.
     """
+    connection = config.attributes.get("connection")
+
+    if connection is not None:
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+        )
+
+        with context.begin_transaction():
+            context.run_migrations()
+
+        return
+
     engine: Engine = create_database_engine()
     
     try:

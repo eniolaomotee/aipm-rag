@@ -13,7 +13,7 @@ Dataset: `data/evaluation/retrieval_questions_v2.json` (50 manually labelled que
 | Hybrid RRF (equal weight) | 0.3880 | 0.7377 | 0.4698 | 0.8533 |
 | Hybrid + reranker | 0.4200 | 0.8032 | 0.5113 | 0.9067 |
 
-Last verified on 2026-12-05, after the Stage 1 foundation changes, with `python -m scripts.evaluate_all`. The numbers were identical before and after those changes.
+Last verified on 2026-12-05, after the Stage 1 foundation changes, with `python -m scripts.evaluate_all`. The numbers were identical before and after those changes. They were verified again the same day after the document metadata migration was applied to the benchmark database, and were again identical; the migration left the 502 chunks and their IDs unchanged.
 
 ## Configuration
 

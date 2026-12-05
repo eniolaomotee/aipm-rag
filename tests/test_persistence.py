@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from aipm_rag.database import create_database_engine
 from aipm_rag.db_models import Base, ChunkDB, DocumentVersionDB, SourceDocumentDB, EmbeddingModelDB, ChunkEmbeddingDB
-from aipm_rag.models import Chunk, DocumentVersion
+from aipm_rag.models import Chunk, DocumentMetadata, DocumentVersion
 from aipm_rag.persistence import (
     find_existing_version,
     ingest_pdf,
@@ -24,6 +24,15 @@ from aipm_rag.persistence import (
 from unittest.mock import Mock
 
 from aipm_rag.persistence import embed_document_version
+
+GENERAL_METADATA = DocumentMetadata(
+    title="test-document.pdf",
+    source_type="general",
+    collection="general",
+    approved=True,
+    project_id=None,
+    user_id=None,
+)
 
 
 def create_mock_embedding_model():
@@ -95,7 +104,7 @@ def create_test_chunks_and_model(session):
         version_number=1,
     )
     
-    save_document_version(session,version,"test-document.pdf",)
+    save_document_version(session, version, "test-document.pdf", GENERAL_METADATA)
     
     chunks = [
         Chunk(
@@ -352,7 +361,7 @@ def test_save_document_version_and_chunks(session):
         ),
     ]
     
-    save_document_version(session,version, source)
+    save_document_version(session, version, source, GENERAL_METADATA)
     save_chunks(session, version.version_id, chunks)
     
     # Flush pending sql so we can query the inserted records
@@ -402,7 +411,7 @@ def test_ingest_pdf_is_idempotent(session):
     pdf_path = "data/samples/example.pdf"
     document_id = f"test-document-{uuid4()}"
     
-    first_result = ingest_pdf(session,pdf_path, document_id)
+    first_result = ingest_pdf(session, pdf_path, document_id, GENERAL_METADATA)
     
     saved_version = session.get(DocumentVersionDB, first_result[1],)
     
@@ -413,7 +422,7 @@ def test_ingest_pdf_is_idempotent(session):
     assert first_result[0] is True
     assert first_result[2] > 0
     
-    second_result = ingest_pdf(session, pdf_path, document_id)
+    second_result = ingest_pdf(session, pdf_path, document_id, GENERAL_METADATA)
     
     assert second_result[0] is False
     assert second_result[1] == first_result[1]
@@ -442,6 +451,7 @@ def test_ingest_updated_pdf_creates_new_version(session,tmp_path):
         session,
         pdf_path,
         document_id,
+        GENERAL_METADATA,
     )
 
     assert first_result[0] is True
@@ -464,6 +474,7 @@ def test_ingest_updated_pdf_creates_new_version(session,tmp_path):
         session,
         pdf_path,
         document_id,
+        GENERAL_METADATA,
     )
 
     assert second_result[0] is True
@@ -518,6 +529,7 @@ def test_ingest_pdf_rolls_back_when_chunk_saving_fails(session, monkeypatch):
                 session,
                 "data/samples/example.pdf",
                 document_id,
+                GENERAL_METADATA,
             )
     
     saved_version = session.scalar(select(DocumentVersionDB).where(
@@ -590,6 +602,7 @@ def test_concurrent_ingestion_creates_sequential_versions(
                         worker_session, 
                         pdf_path, 
                         document_id,
+                        GENERAL_METADATA,
                     )
                     results.append(result)
                     
@@ -700,6 +713,7 @@ def test_ingest_empty_pdf_does_not_persist_version(
             session,
             pdf_path,
             document_id,
+            GENERAL_METADATA,
         )
 
     saved_document = session.get(
@@ -715,3 +729,65 @@ def test_ingest_empty_pdf_does_not_persist_version(
 
     assert saved_document is None
     assert saved_versions == []
+
+
+def test_save_document_version_stores_the_given_metadata(session):
+    project_metadata = DocumentMetadata(
+        title="notes.docx",
+        source_type="project_file",
+        collection=None,
+        approved=True,
+        project_id="p9",
+        user_id="u1",
+    )
+
+    for document_id, metadata in [
+        ("shared-document", GENERAL_METADATA),
+        ("project-document", project_metadata),
+    ]:
+        version = DocumentVersion(
+            version_id=str(uuid4()),
+            document_id=document_id,
+            content_hash="a" * 64,
+            version_number=1,
+        )
+
+        save_document_version(session, version, "upload", metadata)
+
+        saved = session.get(SourceDocumentDB, document_id)
+
+        assert DocumentMetadata(
+            title=saved.title,
+            source_type=saved.source_type,
+            collection=saved.collection,
+            approved=saved.approved,
+            project_id=saved.project_id,
+            user_id=saved.user_id,
+        ) == metadata
+
+
+def test_ingest_pdf_requires_and_stores_metadata(session):
+    document_id = f"test-document-{uuid4()}"
+
+    with pytest.raises(TypeError, match="metadata"):
+        ingest_pdf(session, "data/samples/example.pdf", document_id)
+
+    metadata = DocumentMetadata(
+        title="example.pdf",
+        source_type="template",
+        collection="school",
+        approved=False,
+        project_id=None,
+        user_id=None,
+    )
+
+    ingest_pdf(session, "data/samples/example.pdf", document_id, metadata)
+
+    saved = session.get(SourceDocumentDB, document_id)
+
+    assert saved.title == "example.pdf"
+    assert saved.source_type == "template"
+    assert saved.collection == "school"
+    assert saved.approved is False
+    assert saved.project_id is None
+    assert saved.user_id is None

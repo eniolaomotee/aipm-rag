@@ -23,6 +23,31 @@ Steps 1–7 are `ingest_pdf`; step 8 is a separate call. Run both in the same tr
 - Ingesting a changed file creates the next version. Retrieval then uses only that newest version. Older versions and their chunks stay in the database.
 - The same file under a different `document_id` is treated as a separate document.
 
+## Document metadata
+
+`ingest_pdf` and `save_document_version` require a `DocumentMetadata` value. Every field must be given; there are no defaults.
+
+```python
+from aipm_rag.models import DocumentMetadata
+
+metadata = DocumentMetadata(
+    title="Risk Register.pdf",
+    source_type="general",      # school, general, template, approved_faq, project_file
+    collection="general",       # school or general; None for a project file
+    approved=True,
+    project_id=None,            # both set for a project file,
+    user_id=None,               # both None for a shared document
+)
+
+ingest_pdf(session, pdf_path, document_id, metadata)
+```
+
+The database rejects combinations that are not a valid shared document or a valid project file; see `docs/architecture.md`.
+
+Metadata is stored when a document is first created. Ingesting a new version of an existing document does not change its stored metadata, and a mismatch is not reported.
+
+The migration that added these columns marked every document already in the database as an approved `general` document in the `general` collection, with the file name from its stored path as the title.
+
 ## Running it
 
 ```

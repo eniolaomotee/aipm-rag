@@ -41,7 +41,7 @@ Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), and PostgreSQL wit
 
 ## First run
 
-Source documents are not in the repository. Put a PDF in `data/samples/` and set its path and a `document_id` in `scripts/ingest_sample.py`.
+Source documents are not in the repository. Put a PDF in `data/samples/` and set its path, a `document_id` and its metadata (title, source type, collection, approval) in `scripts/ingest_sample.py`.
 
 ```
 uv run python -m scripts.ingest_sample    # prints the new version ID

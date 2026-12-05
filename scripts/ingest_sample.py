@@ -5,6 +5,7 @@ from aipm_rag.database import (
     create_session_factory,
 )
 
+from aipm_rag.models import DocumentMetadata
 from aipm_rag.persistence import ingest_pdf
 
 
@@ -23,6 +24,14 @@ def main() -> None:
                 session=session,
                 pdf_path=pdf_path,
                 document_id=document_id,
+                metadata=DocumentMetadata(
+                    title=pdf_path.name,
+                    source_type="general",
+                    collection="general",
+                    approved=True,
+                    project_id=None,
+                    user_id=None,
+                ),
                 chunk_size=300,
                 overlap=50,
             )

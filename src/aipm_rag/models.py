@@ -21,6 +21,18 @@ class SourceDocument:
     source: str
     content_hash: str
     
+# Descriptive metadata stored once per source document. Every field is
+# required: nothing about a document's type, approval or ownership is assumed.
+@dataclass(frozen=True, kw_only=True)
+class DocumentMetadata:
+    title: str
+    source_type: str
+    collection: str | None
+    approved: bool
+    project_id: str | None
+    user_id: str | None
+
+
 # Repr the version of the source and links it to it;s stable identity
 @dataclass
 class DocumentVersion:
