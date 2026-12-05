@@ -66,7 +66,7 @@ Neither the column nor the model nor `DocumentMetadata` supplies a value. Whoeve
 `ingest_pdf` and `save_document_version` take a `DocumentMetadata`. A temporary default inside `ingest_pdf` would have been a smaller change but would have quietly labelled documents. `DocumentMetadata` does not repeat the database rules in Python; the constraints are the single definition.
 
 ### The migration backfills, then tightens
-Columns are added as nullable, existing rows are filled in, and only then are NOT NULL and the constraints applied, so the migration works on a database that already holds documents. Existing documents become approved `general` documents. The title is the file name from the stored path with the directory removed, so no machine-specific path is used; a path with no file name falls back to the document ID. The migration names no database and touches no other table.
+Columns are added as nullable, existing rows are filled in, and only then are NOT NULL and the constraints applied, so the migration works on a database that already holds documents. Existing documents become approved `general` documents. The title is the file name from the stored path with the directory removed, so no machine-specific path is used; a path with no file name, or one that is only whitespace, falls back to the document ID. The migration names no database and touches no other table.
 
 ### Migration tests run the real migrations
 They migrate `aipm_rag_test` with Alembic instead of building tables from the models, and compare every row of the other tables before and after. `alembic/env.py` accepts a connection from the caller so the tests can never run against the database named in `.env`.

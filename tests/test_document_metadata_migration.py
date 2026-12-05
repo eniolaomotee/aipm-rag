@@ -168,6 +168,12 @@ LEGACY_DOCUMENTS = {
     "blank-file-name": ("data/samples/   ", "blank-file-name"),
     "empty-source": ("", "empty-source"),
     "padded-file-name": ("/tmp/  Notes.pdf ", "Notes.pdf"),
+    "tab-file-name": ("/tmp/\t", "tab-file-name"),
+    "newline-file-name": ("/tmp/\n", "newline-file-name"),
+    "mixed-whitespace-file-name": ("/tmp/ \t\r\n ", "mixed-whitespace-file-name"),
+    "whitespace-padded-file-name": ("/tmp/\t Notes v2.pdf\n", "Notes v2.pdf"),
+    "\tpadded-document-id\n": ("/tmp/\t", "padded-document-id"),
+    " \t\n": ("/tmp/\n", "untitled"),
     "long-file-name": ("/tmp/" + "n" * 300 + ".pdf", "n" * 255),
 }
 
@@ -253,6 +259,8 @@ def test_upgrade_backfills_existing_documents_and_leaves_other_tables_alone(engi
 
     for row in rows:
         assert "/" not in row.title and "\\" not in row.title
+        assert row.title == row.title.strip() != ""
+        assert len(row.title) <= 255
         assert row.source_type == "general"
         assert row.collection == "general"
         assert row.approved is True
@@ -378,6 +386,8 @@ def insert_document(connection, document_id: str, **values) -> None:
         {"source_type": "template", "collection": "general"},
         {"source_type": "approved_faq", "collection": "school"},
         {"source_type": "general", "collection": "general", "approved": False},
+        # Whitespace around or inside a real title is not a blank title.
+        {"title": "\tRisk\nRegister "},
     ],
 )
 def test_valid_shared_documents_are_accepted(migrated, overrides):
@@ -399,6 +409,11 @@ def test_valid_project_file_is_accepted(migrated, approved):
         # Title
         (SHARED, {"title": ""}, "ck_source_documents_title_not_blank"),
         (SHARED, {"title": "   "}, "ck_source_documents_title_not_blank"),
+        (SHARED, {"title": "\t"}, "ck_source_documents_title_not_blank"),
+        (SHARED, {"title": "\n"}, "ck_source_documents_title_not_blank"),
+        (SHARED, {"title": " \t\r\n "}, "ck_source_documents_title_not_blank"),
+        (PROJECT_FILE, {"title": "\t"}, "ck_source_documents_title_not_blank"),
+        (PROJECT_FILE, {"title": "\n"}, "ck_source_documents_title_not_blank"),
         (SHARED, {"title": None}, "title"),
         # Source type and collection vocabularies
         (SHARED, {"source_type": "glossary"}, "ck_source_documents_source_type"),

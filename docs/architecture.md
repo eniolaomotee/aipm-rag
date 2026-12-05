@@ -66,7 +66,7 @@ Metadata is stored once per document, on `source_documents`. Versions and chunks
 
 | Column | Meaning |
 |---|---|
-| `title` | Display name. Required and not blank. |
+| `title` | Display name. Required, with at least one non-whitespace character. |
 | `source_type` | One of `school`, `general`, `template`, `approved_faq`, `project_file`. |
 | `collection` | `school` or `general` for shared documents; empty for project files. |
 | `approved` | Whether the document is eligible for retrieval within its scope. Required, with no default. |

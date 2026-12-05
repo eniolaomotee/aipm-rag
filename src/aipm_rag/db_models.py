@@ -52,8 +52,10 @@ class SourceDocumentDB(Base):
     # Together these leave exactly two valid shapes: a shared document (has a
     # collection, no owner) and a project file (has both owners, no collection).
     __table_args__ = (
+        # At least one non-whitespace character: rejects empty titles and
+        # titles made only of spaces, tabs or newlines.
         CheckConstraint(
-            "btrim(title) <> ''",
+            r"title ~ '\S'",
             name="ck_source_documents_title_not_blank",
         ),
         CheckConstraint(

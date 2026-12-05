@@ -27,13 +27,22 @@ TABLE = "source_documents"
 # The title of an existing document is the file name from its stored path:
 # everything up to the last "/" or "\" is removed, so no machine-specific
 # directory is kept. A path with no usable file name falls back to the
-# document ID. Titles are trimmed to fit the column.
+# document ID, and a blank document ID to 'untitled'. Leading and trailing
+# whitespace of every kind (spaces, tabs, newlines) is removed before each
+# fallback is considered, so a whitespace-only name never becomes a title.
+# Titles are cut to fit the column.
 BACKFILL = r"""
     UPDATE source_documents
     SET title = left(
             COALESCE(
-                NULLIF(btrim(regexp_replace(source, '^.*[/\\]', '')), ''),
-                NULLIF(btrim(document_id), ''),
+                NULLIF(
+                    regexp_replace(
+                        regexp_replace(source, '^.*[/\\]', ''),
+                        '^\s+|\s+$', '', 'g'
+                    ),
+                    ''
+                ),
+                NULLIF(regexp_replace(document_id, '^\s+|\s+$', '', 'g'), ''),
                 'untitled'
             ),
             255
@@ -45,7 +54,8 @@ BACKFILL = r"""
 """
 
 CHECK_CONSTRAINTS = [
-    ("ck_source_documents_title_not_blank", "btrim(title) <> ''"),
+    # At least one non-whitespace character.
+    ("ck_source_documents_title_not_blank", r"title ~ '\S'"),
     (
         "ck_source_documents_source_type",
         "source_type IN "
