@@ -41,7 +41,7 @@ def main() -> None:
             bm25_retriever=bm25_retriever,
             candidate_k=20,
             rrf_k=60,
-            vector_weight=2.0,
+            vector_weight=1.0,
             bm25_weight=1.0,
         )
 

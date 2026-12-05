@@ -1,0 +1,37 @@
+# Known limitations
+
+Current as of Stage 1 (2026-12-05).
+
+## Scope
+
+- **PDF only.** No DOCX, HTML, Markdown or plain text. DOCX support is deferred.
+- **No OCR.** Scanned PDFs with no text layer are rejected.
+- **No answers yet.** The system retrieves chunks; generation, the orchestration service and the API are not built.
+- **No conversation history.** Each question will be answered on its own. Deferred.
+
+## Ingestion
+
+- **Chunks never span pages.** An answer split across a page break is split across two chunks.
+- **Fixed-size word windows.** Chunking ignores headings, paragraphs and tables. Extracted text includes page headers, footers and footnotes.
+- **Ingest and embed are separate calls.** If a version is ingested but not embedded, BM25 can find its chunks and vector search cannot. Run both in one transaction.
+- **Old versions are kept forever.** Replaced versions are excluded from retrieval but nothing deletes them.
+- **Scripts are specific to the sample book.** `ingest_sample.py` and `embed_sample.py` have the file path, document ID and version ID written in the code.
+
+## Retrieval
+
+- **BM25 lives in memory.** The whole searchable corpus is tokenized and held in each process, and every query scores every chunk. This is fine for hundreds of chunks and will not scale to very large corpora.
+- **No vector index.** Vector search scans all embeddings exactly. Results are exact; cost grows linearly with the corpus.
+- **Embedding dimension is fixed at 384** in the table definition. A model with a different dimension needs a migration.
+- **No filtering by document.** A question searches every ingested document.
+- **Reranker scores are discarded.** The pipeline returns ranked chunks without scores, so nothing downstream can yet tell a strong match from a weak one.
+
+## Evaluation
+
+- **One document, 50 questions.** See `docs/benchmark.md` for what that does and does not support.
+- **Chunk IDs in the dataset are database IDs.** Re-ingesting the book into a fresh database gives the same IDs only if it is the first document ingested. Otherwise the labels no longer match.
+
+## Operations
+
+- **No logging, no configuration module, no CI.** Settings are read from `.env` when `database.py` is imported.
+- **The migrations do not create the `vector` extension.** It must be created by hand before the first migration.
+- **Tests need a live PostgreSQL** with a second database, `aipm_rag_test`, that also has the `vector` extension.
