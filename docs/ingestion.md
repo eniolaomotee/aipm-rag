@@ -110,12 +110,26 @@ metadata = DocumentMetadata(
     approved=True,
     project_id=None,            # both set for a project file,
     user_id=None,               # both None for a shared document
+    attribution="© Example Publisher",   # None if the source states none
+    usage_conditions=(
+        "Source-stated terms: none identified in the document. "
+        "Project basis: supplied by the course lecturer for this project."
+    ),
 )
 
 ingest_pdf(session, pdf_path, document_id, metadata)
 ```
 
 The database rejects combinations that are not a valid shared document or a valid project file; see `docs/architecture.md`.
+
+### Attribution and usage conditions
+
+Ownership notices are usually in page footers or file properties, which extraction does not read. Record them here so they travel with the document:
+
+- `attribution`: the notice as the source states it, for example a copyright line or a "template source" reference. Use `None` when the source states none.
+- `usage_conditions`: what the source says about use, kept distinct from why the project may use it. Do not describe a document as licensed for reuse because someone supplied it; say what the source states (or that it states nothing) and, separately, the project's basis.
+
+Both are part of the metadata the ingestion service compares, so a later ingestion cannot change or drop them; that needs a delete and a fresh ingestion.
 
 Metadata is stored when a document is first created. The ingestion service rejects a later ingestion whose metadata differs. The older `ingest_pdf` does not check: it keeps the stored metadata and reports nothing.
 

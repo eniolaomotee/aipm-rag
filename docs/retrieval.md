@@ -17,7 +17,7 @@ for chunk in pipeline.retrieve("What is greedy decoding?"):
 
 `build_retrieval_pipeline` loads the embedding model and the cross-encoder, so build it once and reuse it. Pass `embedding_model=` and `cross_encoder=` to supply models that are already loaded.
 
-Each `RetrievedChunk` has `chunk_id`, `text`, `page`, `chunk_index`, `document_id`, `version_id`, `version_number` and `source`. `page` is the page number for a PDF, the sheet position for an Excel file, and `None` for a Word file.
+Each `RetrievedChunk` has `chunk_id`, `text`, `page`, `chunk_index`, `document_id`, `version_id`, `version_number`, `source`, `attribution` and `usage_conditions`. `page` is the page number for a PDF, the sheet position for an Excel file, and `None` for a Word file. Each chunk also has `attribution` and `usage_conditions`, taken from its document and `None` where nothing was recorded; show them wherever a result is presented.
 
 An empty question or `k <= 0` raises `ValueError`. An empty database returns an empty list.
 

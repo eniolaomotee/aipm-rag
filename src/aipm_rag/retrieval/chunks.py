@@ -27,6 +27,9 @@ class RetrievedChunk:
     version_id: str
     version_number: int
     source: str
+    # Ownership notice and usage terms recorded for the document, if any.
+    attribution: str | None
+    usage_conditions: str | None
 
 
 _FETCH_STATEMENT = text("""
@@ -38,7 +41,9 @@ _FETCH_STATEMENT = text("""
         dv.document_id,
         dv.version_id,
         dv.version_number,
-        sd.source
+        sd.source,
+        sd.attribution,
+        sd.usage_conditions
     FROM chunks c
     JOIN document_versions dv ON dv.version_id = c.version_id
     JOIN source_documents sd ON sd.document_id = dv.document_id

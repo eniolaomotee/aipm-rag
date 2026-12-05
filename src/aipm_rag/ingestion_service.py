@@ -61,6 +61,8 @@ def _stored_metadata(document: SourceDocumentDB) -> DocumentMetadata:
         approved=document.approved,
         project_id=document.project_id,
         user_id=document.user_id,
+        attribution=document.attribution,
+        usage_conditions=document.usage_conditions,
     )
 
 

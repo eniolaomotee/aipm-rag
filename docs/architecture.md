@@ -73,6 +73,8 @@ Metadata is stored once per document, on `source_documents`. Versions and chunks
 | `collection` | `school` or `general` for shared documents; empty for project files. |
 | `approved` | Whether the document is eligible for retrieval within its scope. Required, with no default. |
 | `project_id`, `user_id` | The owning project and user of a project file; both empty for shared documents. |
+| `attribution` | The ownership or authorship notice as the source states it. Optional. |
+| `usage_conditions` | The source's stated terms of use, and separately the project's basis for using it. Optional. |
 
 Check constraints allow exactly two shapes:
 
@@ -81,7 +83,9 @@ Check constraints allow exactly two shapes:
 
 A title is unique within one user's project (a partial unique index on `user_id, project_id, title`). Shared documents may repeat titles.
 
-Retrieval does not use these columns yet. Filtering by them, and keeping project files out of shared searches, arrives with the search interface.
+`attribution` and `usage_conditions` are returned with every retrieved chunk so a result can always show where its text came from and on what terms. They are recorded, not enforced: nothing in the system blocks a use that the conditions forbid. `approved` means approved for retrieval under the project's corpus policy; it is not a statement about copyright or about whether the content is current.
+
+Retrieval does not filter on any of these columns yet. Filtering by them, and keeping project files out of shared searches, arrives with the search interface.
 
 ## How the pieces fit together
 

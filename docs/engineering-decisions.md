@@ -110,3 +110,20 @@ One `DELETE` on the document removes its versions, chunks and embeddings by fore
 
 ### `ingest_pdf` was left in place
 It is covered by existing tests and is how the benchmark book was ingested. Rewriting it on top of the service would change working code for no functional gain. The cost is two paths with different duplicate and metadata rules, recorded in the known limitations.
+
+## Attribution and usage conditions (2026-12-05)
+
+### Two free-text columns on the document
+Source documents carry ownership notices and conditions such as "may be used freely; retain this reference" or "non-commercial use only". They sit in footers and file properties, which extraction does not read, so nothing stored or returned preserved them. `attribution` and `usage_conditions` were added to `source_documents` as nullable text. Structured columns for rights holder or licence type were not added: nothing filters on them, and the notices vary too much to fit fixed categories.
+
+### Source-stated terms are kept apart from the project's basis for use
+A document supplied for a course is not thereby licensed for reuse. `usage_conditions` records what the source itself says (or that it says nothing) and, separately, why the project uses it, so the record never overstates the rights held.
+
+### The fields are required arguments and part of the conflict check
+`DocumentMetadata` requires both, with `None` allowed, so every writer decides explicitly. Because the ingestion service compares all metadata on re-ingestion, an attribution cannot be dropped or reworded by a later ingestion.
+
+### Returned with every chunk, not enforced
+`RetrievedChunk` carries both fields, read in the lookup that already fetched the document's source, so any consumer can show them. The system records conditions; it does not police them. Ranking, scoring and filtering are unchanged.
+
+### Purely additive migration
+Two nullable columns, no backfill, no other table touched. Existing rows, including the benchmark book, hold NULL in both.

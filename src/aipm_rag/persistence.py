@@ -168,6 +168,8 @@ def save_document_version(
             approved=metadata.approved,
             project_id=metadata.project_id,
             user_id=metadata.user_id,
+            attribution=metadata.attribution,
+            usage_conditions=metadata.usage_conditions,
         )
         
         session.add(source_document)
