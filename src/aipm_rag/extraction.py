@@ -41,17 +41,32 @@ def _heading_level(paragraph) -> int | None:
 
 
 def _table_lines(table: Table) -> list[str]:
-    """One line per row. A merged cell is reported once, not once per column."""
+    """One line per row. A merged cell is reported once, at its first position.
+
+    python-docx returns a merged cell once for every grid position it covers,
+    each time wrapping the same underlying XML element. Repeats are recognised
+    by that element, never by text, so separate cells that happen to hold the
+    same value are all kept.
+    """
 
     lines = []
+    # Holding the elements themselves keeps the identity comparison valid.
+    seen_elements = []
 
     for row in table.rows:
         cells = []
 
         for cell in row.cells:
+            element = cell._tc
+
+            if any(element is seen for seen in seen_elements):
+                continue
+
+            seen_elements.append(element)
+
             text = " ".join(cell.text.split())
 
-            if text and (not cells or cells[-1] != text):
+            if text:
                 cells.append(text)
 
         if cells:
@@ -64,7 +79,7 @@ def extract_docx(docx_path: str | Path) -> list[Document]:
     """Extract a Word file as a single section, in reading order.
 
     Headings become Markdown-style `#` lines and each table row becomes one
-    line with cells joined by " | ". Headers, footers, footnotes, comments and
+    line with cells joined by " | "; a merged cell appears once. Headers, footers, footnotes, comments and
     text boxes are not extracted.
     """
 

@@ -96,6 +96,80 @@ def test_extract_docx_reports_merged_cells_once_and_skips_empty_cells(tmp_path):
     ]
 
 
+def write_table(path, rows) -> None:
+    document = docx.Document()
+    table = document.add_table(rows=len(rows), cols=len(rows[0]))
+
+    for table_row, values in zip(table.rows, rows):
+        for cell, value in zip(table_row.cells, values):
+            cell.text = value
+
+    document.save(path)
+
+
+def test_extract_docx_keeps_adjacent_cells_with_identical_text(tmp_path):
+    path = tmp_path / "status.docx"
+    write_table(
+        path,
+        [
+            ("Open", "Open", "Closed"),
+            ("Yes", "Yes", "Yes"),
+        ],
+    )
+
+    assert extract_docx(path)[0].text.split("\n") == [
+        "Open | Open | Closed",
+        "Yes | Yes | Yes",
+    ]
+
+
+def test_extract_docx_keeps_identical_values_separated_by_an_empty_cell(tmp_path):
+    path = tmp_path / "gap.docx"
+    write_table(path, [("Open", "", "Open"), ("", "Done", "Done")])
+
+    assert extract_docx(path)[0].text.split("\n") == [
+        "Open | Open",
+        "Done | Done",
+    ]
+
+
+def test_extract_docx_reports_a_merged_cell_once_next_to_identical_text(tmp_path):
+    path = tmp_path / "merged-and-equal.docx"
+    document = docx.Document()
+
+    table = document.add_table(rows=2, cols=4)
+    # Columns 0-1 are one merged cell; column 2 is a separate cell that
+    # happens to hold the same text.
+    table.cell(0, 0).merge(table.cell(0, 1)).text = "Open"
+    table.cell(0, 2).text = "Open"
+    table.cell(0, 3).text = "Closed"
+    for cell, value in zip(table.rows[1].cells, ("a", "a", "b", "b")):
+        cell.text = value
+    document.save(path)
+
+    assert extract_docx(path)[0].text.split("\n") == [
+        "Open | Open | Closed",
+        "a | a | b | b",
+    ]
+
+
+def test_extract_docx_reports_a_vertically_merged_cell_once(tmp_path):
+    path = tmp_path / "vertical.docx"
+    document = docx.Document()
+
+    table = document.add_table(rows=3, cols=2)
+    table.cell(0, 0).merge(table.cell(2, 0)).text = "Phase 1"
+    for row, value in enumerate(("Plan", "Plan", "Review")):
+        table.cell(row, 1).text = value
+    document.save(path)
+
+    assert extract_docx(path)[0].text.split("\n") == [
+        "Phase 1 | Plan",
+        "Plan",
+        "Review",
+    ]
+
+
 def test_extract_docx_skips_blank_paragraphs(tmp_path):
     path = tmp_path / "blanks.docx"
     document = docx.Document()
