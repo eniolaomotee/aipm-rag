@@ -791,3 +791,47 @@ def test_ingest_pdf_requires_and_stores_metadata(session):
     assert saved.approved is False
     assert saved.project_id is None
     assert saved.user_id is None
+
+
+def test_chunks_without_a_page_are_saved_and_embedded(session):
+    """A Word file's chunks have no page; they must still store and embed."""
+
+    version = DocumentVersion(
+        version_id=str(uuid4()),
+        document_id=f"test-document-{uuid4()}",
+        content_hash="a" * 64,
+        version_number=1,
+    )
+    save_document_version(session, version, "plan.docx", GENERAL_METADATA)
+
+    save_chunks(
+        session,
+        version.version_id,
+        [
+            Chunk(chunk_id="chunk-001", source="plan.docx", page=None, text="First."),
+            Chunk(chunk_id="chunk-002", source="plan.docx", page=None, text="Second."),
+        ],
+    )
+
+    saved_chunks = session.scalars(
+        select(ChunkDB)
+        .where(ChunkDB.version_id == version.version_id)
+        .order_by(ChunkDB.chunk_index)
+    ).all()
+
+    assert [(chunk.page, chunk.chunk_index, chunk.text) for chunk in saved_chunks] == [
+        (None, 1, "First."),
+        (None, 2, "Second."),
+    ]
+
+    saved_embeddings = embed_document_version(
+        session=session,
+        version_id=version.version_id,
+        model=create_mock_embedding_model(),
+        model_name="test-model",
+        model_revision="revision-1",
+    )
+
+    assert [embedding.chunk_id for embedding in saved_embeddings] == [
+        chunk.id for chunk in saved_chunks
+    ]

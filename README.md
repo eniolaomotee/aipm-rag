@@ -1,12 +1,12 @@
 # aipm-rag
 
-A retrieval-augmented generation system for PDF documents, built on PostgreSQL and pgvector. It ingests PDFs, and retrieves the passages most relevant to a question using vector search, BM25, rank fusion and a cross-encoder reranker.
+A retrieval-augmented generation system for documents, built on PostgreSQL and pgvector. It ingests PDFs (Word and Excel extraction is built; their ingestion is in progress), and retrieves the passages most relevant to a question using vector search, BM25, rank fusion and a cross-encoder reranker.
 
 Ingestion and retrieval are built and benchmarked. Answer generation and the API are in progress; see [docs/architecture.md](docs/architecture.md) for status.
 
 ## Setup
 
-Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), and PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension available.
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), and PostgreSQL 15 or newer with the [pgvector](https://github.com/pgvector/pgvector) extension available.
 
 1. Install dependencies:
 
@@ -87,4 +87,4 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 
 ## Known limits
 
-PDF only, no OCR, no answer generation yet, and retrieval is sized for small corpora. The full list is in [docs/known-limitations.md](docs/known-limitations.md).
+PDF ingestion only (Word and Excel can be extracted but not yet ingested), no OCR, no answer generation yet, and retrieval is sized for small corpora. The full list is in [docs/known-limitations.md](docs/known-limitations.md).

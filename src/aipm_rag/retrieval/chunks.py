@@ -20,7 +20,8 @@ LATEST_VERSION_FILTER = """
 class RetrievedChunk:
     chunk_id: int
     text: str
-    page: int
+    # Page number (PDF), sheet position (XLSX) or None (DOCX).
+    page: int | None
     chunk_index: int
     document_id: str
     version_id: str

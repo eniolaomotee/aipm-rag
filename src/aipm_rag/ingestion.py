@@ -54,7 +54,11 @@ def chunk_documents(document: Document, chunk_size: int = 300, overlap: int = 50
         if not chunk_text:
             continue
         
-        chunk_id = f"page-{document.page:03d}-chunk-{chunk_number:03d}"   
+        # A section without a page (a Word file) has no page part in its ID.
+        if document.page is None:
+            chunk_id = f"chunk-{chunk_number:03d}"
+        else:
+            chunk_id = f"page-{document.page:03d}-chunk-{chunk_number:03d}"
         chunk = Chunk(
             chunk_id=chunk_id,
             source=document.source,

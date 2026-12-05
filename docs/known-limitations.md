@@ -4,14 +4,16 @@ Current as of Stage 1 (2026-12-05).
 
 ## Scope
 
-- **PDF only.** No DOCX, HTML, Markdown or plain text. DOCX support is deferred.
+- **PDF, DOCX and XLSX only.** No HTML, Markdown, plain text, or the older `.doc` and `.xls` formats. Word and Excel files can be extracted but not yet ingested end to end; `ingest_pdf` is still PDF-only.
+- **Word and Excel extraction is partial.** Headers, footers, footnotes, comments, text boxes, images and nested tables in Word files are skipped. Excel formulas give their last calculated value, which is empty if the file was never opened in Excel. Table structure is flattened to text.
+- **Word hits have no page.** A Word file has no fixed pages, so its chunks carry no locator. Excel chunks carry the sheet position, not a row.
 - **No OCR.** Scanned PDFs with no text layer are rejected.
 - **No answers yet.** The system retrieves chunks; generation, the orchestration service and the API are not built.
 - **No conversation history.** Each question will be answered on its own. Deferred.
 
 ## Ingestion
 
-- **Chunks never span pages.** An answer split across a page break is split across two chunks.
+- **Chunks never span pages or sheets.** An answer split across a page break is split across two chunks.
 - **Fixed-size word windows.** Chunking ignores headings, paragraphs and tables. Extracted text includes page headers, footers and footnotes.
 - **Ingest and embed are separate calls.** If a version is ingested but not embedded, BM25 can find its chunks and vector search cannot. Run both in one transaction.
 - **Metadata is fixed at first ingestion.** Re-ingesting a document with different metadata keeps the stored values without warning, and nothing can change them afterwards. Nothing yet checks that a `document_id` belongs to the project it is being ingested for.
@@ -34,5 +36,6 @@ Current as of Stage 1 (2026-12-05).
 ## Operations
 
 - **No logging, no configuration module, no CI.** Settings are read from `.env` when `database.py` is imported.
+- **PostgreSQL 15 or newer is required**, because the chunk position constraint uses `NULLS NOT DISTINCT`.
 - **The migrations do not create the `vector` extension.** It must be created by hand before the first migration.
 - **Tests need a live PostgreSQL** with a second database, `aipm_rag_test`, that also has the `vector` extension.

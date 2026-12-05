@@ -70,3 +70,23 @@ Columns are added as nullable, existing rows are filled in, and only then are NO
 
 ### Migration tests run the real migrations
 They migrate `aipm_rag_test` with Alembic instead of building tables from the models, and compare every row of the other tables before and after. `alembic/env.py` accepts a connection from the caller so the tests can never run against the database named in `.env`.
+
+## Word and Excel extraction (2026-12-05)
+
+### `page` means page for a PDF, sheet for Excel, and nothing for Word
+A Word file has no fixed pages; where a page breaks depends on the program and printer that render it. Reporting "page 1" for every Word chunk would be false, so those chunks have no page. A sheet position is a real, stable locator, so Excel chunks keep one, and the sheet name is in the text. This was agreed before implementation.
+
+### `chunks.page` became nullable instead of adding a second column
+The alternative was to keep `page` required and add a column saying what kind of number it is. One nullable column is simpler and the rule can be stated in one sentence. The unique constraint on a chunk's position was recreated with `NULLS NOT DISTINCT` so two page-less chunks at the same index are still rejected as duplicates; without it PostgreSQL would treat every empty page as different. This needs PostgreSQL 15. The migration changes no rows, and the downgrade refuses to run while any chunk has no page rather than inventing page numbers.
+
+### `python-docx` and `openpyxl` were added
+Both formats are zipped XML with enough detail (styles, merged cells, shared strings, date encoding) that hand-written parsing would be larger and less reliable than these two small, widely used libraries. They are the same libraries the earlier application used. No framework was added.
+
+### The text format follows the earlier application
+Headings as `#` lines, table rows joined by ` | `, and a `## <sheet name>` line per sheet match how the corpus was read before, so retrieved text looks familiar to the team. Two things differ on purpose: there is no cap on rows per sheet, because a cap drops content without saying so, and an Excel file is split into one section per sheet so chunks do not mix sheets.
+
+### A Word file is one section
+Chunks never cross a section. With one section per file, the 300-word windows run across headings and paragraphs, as they would within a PDF page. Chunking by heading, as the earlier application did, would be a change to the chunking method and was not made.
+
+### Extraction is separate from ingestion
+`extract_docx`, `extract_xlsx` and `extract_document` only turn a file into sections. `ingest_pdf` is unchanged; wiring the new types into storage belongs to the ingestion service.
