@@ -580,3 +580,71 @@ def test_delete_is_undone_when_the_transaction_rolls_back(SessionLocal, tmp_path
             raise RuntimeError("abort")
 
     assert row_counts(SessionLocal) == (1, 1, 1, 1)
+
+
+@pytest.mark.parametrize("autoflush", [True, False])
+def test_delete_keeps_unsaved_changes_to_other_objects_in_the_session(
+    SessionLocal, tmp_path, autoflush
+):
+    cats, dogs = tmp_path / "cats.pdf", tmp_path / "dogs.pdf"
+    write_pdf(cats, CATS)
+    write_pdf(dogs, DOGS)
+    ingest(SessionLocal, cats, "cats")
+    ingest(SessionLocal, dogs, "dogs")
+
+    with SessionLocal(autoflush=autoflush) as session:
+        with session.begin():
+            unrelated = session.get(SourceDocumentDB, "dogs")
+            unrelated_chunk = session.scalar(
+                select(ChunkDB)
+                .join(DocumentVersionDB)
+                .where(DocumentVersionDB.document_id == "dogs")
+            )
+
+            # Modified but not flushed or committed.
+            unrelated.title = "Renamed while deleting.pdf"
+            unrelated_chunk.text = "Edited chunk text."
+
+            assert delete_shared_document(session, "cats") is True
+
+            # Still the same live objects, with their changes intact.
+            assert unrelated in session and unrelated_chunk in session
+            assert unrelated.title == "Renamed while deleting.pdf"
+            assert unrelated_chunk.text == "Edited chunk text."
+
+    with SessionLocal() as session:
+        assert session.get(SourceDocumentDB, "cats") is None
+        assert session.get(SourceDocumentDB, "dogs").title == "Renamed while deleting.pdf"
+        assert session.scalar(select(ChunkDB.text)) == "Edited chunk text."
+
+    assert row_counts(SessionLocal) == (1, 1, 1, 1)
+
+
+def test_delete_forgets_loaded_objects_of_the_deleted_document(SessionLocal, tmp_path):
+    cats, dogs = tmp_path / "cats.pdf", tmp_path / "dogs.pdf"
+    write_pdf(cats, CATS)
+    write_pdf(dogs, DOGS)
+    ingest(SessionLocal, cats, "cats")
+    ingest(SessionLocal, dogs, "dogs")
+
+    with SessionLocal.begin() as session:
+        loaded = {}
+
+        for document_id in ("cats", "dogs"):
+            document = session.get(SourceDocumentDB, document_id)
+            version = document.versions[0]
+            chunk = version.chunks[0]
+            loaded[document_id] = [document, version, chunk, chunk.embeddings[0]]
+
+        assert delete_shared_document(session, "cats") is True
+
+        # Every loaded row under the deleted document has left the session...
+        assert all(obj not in session for obj in loaded["cats"])
+        assert session.get(SourceDocumentDB, "cats") is None
+        assert session.get(DocumentVersionDB, loaded["cats"][1].version_id) is None
+
+        # ...and everything under the other document is untouched and usable.
+        assert all(obj in session for obj in loaded["dogs"])
+        assert loaded["dogs"][0].versions[0].chunks[0].embeddings[0] is loaded["dogs"][3]
+
+    assert row_counts(SessionLocal) == (1, 1, 1, 1)

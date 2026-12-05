@@ -16,9 +16,15 @@ from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import delete, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 
-from aipm_rag.db_models import DocumentVersionDB, SourceDocumentDB
+from aipm_rag.db_models import (
+    ChunkDB,
+    ChunkEmbeddingDB,
+    DocumentVersionDB,
+    SourceDocumentDB,
+)
 from aipm_rag.embeddings import MODEL_NAME, MODEL_REVISION
 from aipm_rag.extraction import extract_document
 from aipm_rag.identity import calculate_file_hash
@@ -167,27 +173,86 @@ def ingest_shared_document(
     )
 
 
+def _forget_deleted_rows(
+    session: Session,
+    document_id: str,
+    version_ids: set[str],
+    chunk_ids: set[int],
+) -> None:
+    """Remove this document's already-loaded objects from the session.
+
+    The database cascade deletes rows the session may still hold as objects.
+    Only those objects are detached; everything else in the caller's session,
+    including unsaved changes, is left exactly as it was.
+    """
+
+    for obj in list(session.identity_map.values()):
+        # Detaching a parent also detaches its loaded children.
+        if obj not in session:
+            continue
+
+        key = sa_inspect(obj).identity[0]
+
+        if isinstance(obj, SourceDocumentDB):
+            deleted = key == document_id
+        elif isinstance(obj, DocumentVersionDB):
+            deleted = key in version_ids
+        elif isinstance(obj, ChunkDB):
+            deleted = key in chunk_ids
+        elif isinstance(obj, ChunkEmbeddingDB):
+            # Read without triggering a load of a row that no longer exists.
+            deleted = obj.__dict__.get("chunk_id") in chunk_ids
+        else:
+            deleted = False
+
+        if deleted:
+            session.expunge(obj)
+
+
 def delete_shared_document(session: Session, document_id: str) -> bool:
     """Delete a shared document with all its versions, chunks and embeddings.
 
     Returns False when there is no shared document with this ID. A
     project-owned document is never deleted here and is reported the same way
     as a missing one.
+
+    Objects of the deleted document that the session had loaded are detached
+    from it. Other objects in the session are not affected.
     """
 
     _require_document_id(document_id)
 
     lock_document_ingestion(session=session, document_id=document_id)
 
-    # The database cascades the delete to versions, chunks and embeddings.
-    deleted = session.execute(
-        delete(SourceDocumentDB).where(
-            SourceDocumentDB.document_id == document_id,
-            SourceDocumentDB.project_id.is_(None),
+    is_shared_document = (
+        SourceDocumentDB.document_id == document_id,
+        SourceDocumentDB.project_id.is_(None),
+    )
+
+    if session.scalar(
+        select(SourceDocumentDB.document_id).where(*is_shared_document)
+    ) is None:
+        return False
+
+    # IDs of the rows the cascade is about to remove, to tidy the session.
+    version_ids = set(
+        session.scalars(
+            select(DocumentVersionDB.version_id).where(
+                DocumentVersionDB.document_id == document_id
+            )
         )
-    ).rowcount
+    )
+    chunk_ids = set(
+        session.scalars(select(ChunkDB.id).where(ChunkDB.version_id.in_(version_ids)))
+    )
 
-    # Objects already loaded in this session may describe deleted rows.
-    session.expire_all()
+    # The database cascades the delete to versions, chunks and embeddings.
+    session.execute(
+        delete(SourceDocumentDB)
+        .where(*is_shared_document)
+        .execution_options(synchronize_session=False)
+    )
 
-    return deleted > 0
+    _forget_deleted_rows(session, document_id, version_ids, chunk_ids)
+
+    return True
