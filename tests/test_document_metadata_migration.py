@@ -4,19 +4,15 @@ These run the real Alembic migrations against aipm_rag_test, so they check the
 schema a deployed database actually gets rather than one built from the models.
 """
 
-from pathlib import Path
-
 import pytest
-from alembic import command
 from alembic.autogenerate import compare_metadata
-from alembic.config import Config
 from alembic.migration import MigrationContext
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from aipm_rag.database import create_database_engine
 from aipm_rag.db_models import Base, SourceDocumentDB
+from conftest import drop_everything, migrate
 
 PREVIOUS_REVISION = "d164e5daa1ae"
 METADATA_REVISION = "7b3e9c41a2f6"
@@ -52,44 +48,6 @@ UNTOUCHED_TABLES = {
     "embedding_models": "id",
     "chunk_embeddings": "id",
 }
-
-
-def drop_everything(engine) -> None:
-    Base.metadata.drop_all(engine)
-
-    with engine.begin() as connection:
-        connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
-
-
-def migrate(engine, direction: str, revision: str) -> None:
-    """Run Alembic against the given engine, never the configured DB_NAME."""
-
-    config = Config()
-    config.set_main_option(
-        "script_location",
-        str(Path(__file__).resolve().parents[1] / "alembic"),
-    )
-
-    with engine.begin() as connection:
-        config.attributes["connection"] = connection
-        getattr(command, direction)(config, revision)
-
-
-@pytest.fixture
-def engine():
-    engine = create_database_engine(database_name="aipm_rag_test")
-
-    if engine.url.database != "aipm_rag_test":
-        engine.dispose()
-        pytest.fail("Migration tests may only run against aipm_rag_test")
-
-    drop_everything(engine)
-
-    try:
-        yield engine
-    finally:
-        drop_everything(engine)
-        engine.dispose()
 
 
 @pytest.fixture
@@ -294,7 +252,7 @@ def test_downgrade_removes_metadata_and_leaves_rows_intact(engine):
 
 
 def test_upgrade_from_empty_database_reaches_head(engine):
-    migrate(engine, "upgrade", "head")
+    migrate(engine, "upgrade", METADATA_REVISION)
 
     with engine.connect() as connection:
         assert connection.scalar(text("SELECT version_num FROM alembic_version")) == (

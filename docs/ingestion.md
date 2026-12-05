@@ -1,6 +1,6 @@
 # Ingestion
 
-Ingestion turns a PDF into stored chunks and embeddings. Only PDFs with extractable text are supported.
+Ingestion turns a PDF into stored chunks and embeddings. Text can also be extracted from Word and Excel files (see "Extraction by file type"), but only PDFs can be ingested end to end until the ingestion service is built.
 
 ## Steps
 
@@ -14,6 +14,24 @@ Ingestion turns a PDF into stored chunks and embeddings. Only PDFs with extracta
 8. **Embed.** `embed_document_version` embeds every chunk of the version and stores the vectors against the registered embedding model.
 
 Steps 1–7 are `ingest_pdf`; step 8 is a separate call. Run both in the same transaction so a version is never searchable by BM25 without also being searchable by vector search.
+
+## Extraction by file type
+
+`extract_document(path)` in `extraction.py` picks the extractor from the file extension. Each extractor returns a list of sections; chunks never cross a section.
+
+| Type | Sections | `page` of each chunk |
+|---|---|---|
+| `.pdf` | One per page | The page number |
+| `.xlsx` | One per worksheet | The sheet position, starting at 1 |
+| `.docx` | One for the whole file | None: a Word file has no fixed pages |
+
+Any other extension, including the older `.doc` and `.xls`, is rejected.
+
+**Word (`extract_docx`).** Paragraphs and tables are read in the order they appear. A title or heading becomes a line starting with `#` (one `#` per level, at most four). Each table row becomes one line with cells joined by ` | `; a merged cell appears once and empty cells are skipped. Headers, footers, footnotes, comments, text boxes and tables nested inside table cells are not extracted. A file with no text is rejected.
+
+**Excel (`extract_xlsx`).** Each sheet's text is a `## <sheet name>` line followed by one line per non-empty row, with non-empty cells joined by ` | `. Formulas contribute the value Excel last calculated; a workbook that has never been opened in Excel has no calculated values and those cells are empty. Whole numbers are written without a decimal point and dates in ISO form. A sheet with no values gives an empty section, so later sheets keep their position. Hidden sheets are included; chart sheets are not counted. A workbook with no values at all is rejected.
+
+Chunking is the same for every type: 300-word windows with a 50-word overlap. Line breaks are not kept inside chunks, so a table row and the next row are separated only by a space.
 
 ## Documents and versions
 

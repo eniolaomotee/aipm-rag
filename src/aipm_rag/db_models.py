@@ -145,7 +145,8 @@ class ChunkDB(Base):
         ForeignKey("document_versions.version_id", ondelete="CASCADE"),
         nullable=False,
     )
-    page: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Page number (PDF), sheet position (XLSX) or NULL (DOCX has no pages).
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -164,6 +165,9 @@ class ChunkDB(Base):
         UniqueConstraint(
             "version_id", "page", "chunk_index",
             name="uq_version_page_chunk",
+            # Without this, chunks with no page would never count as
+            # duplicates of each other. Needs PostgreSQL 15 or newer.
+            postgresql_nulls_not_distinct=True,
         ),
     )
     

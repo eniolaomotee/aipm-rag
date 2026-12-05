@@ -33,6 +33,7 @@ All code is under `src/aipm_rag/`.
 | Module | Responsibility |
 |---|---|
 | `ingestion.py` | Extract PDF pages, split into chunks, validate both |
+| `extraction.py` | Extract Word and Excel files; choose the extractor by file type |
 | `identity.py` | File hashing and in-memory version bookkeeping |
 | `persistence.py` | Database-backed ingestion, versioning, and embedding storage |
 | `embeddings.py` | Load the embedding model, generate and validate vectors |
@@ -54,7 +55,7 @@ All code is under `src/aipm_rag/`.
 |---|---|
 | `source_documents` | One row per logical document: `document_id`, original path and the document metadata below |
 | `document_versions` | One row per distinct file content of a document, numbered from 1 |
-| `chunks` | Text passages of a version, with page and index within the page |
+| `chunks` | Text passages of a version, with page and index within the page. `page` is the page number for a PDF, the sheet position for an Excel file, and empty for a Word file |
 | `embedding_models` | Registered embedding models (name, revision, dimensions) |
 | `chunk_embeddings` | One 384-dimension vector per chunk and model |
 

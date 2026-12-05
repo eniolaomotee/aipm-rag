@@ -3,7 +3,8 @@ from dataclasses import dataclass
 @dataclass
 class Document:
     source: str
-    page: int
+    # Page number (PDF), sheet position (XLSX) or None (DOCX has no pages).
+    page: int | None
     text: str
 
 # Repr a passage extracted from a particular version
@@ -11,7 +12,7 @@ class Document:
 class Chunk:
     chunk_id: str
     source: str
-    page: int
+    page: int | None
     text: str
     
 # Repr the logical Identity
