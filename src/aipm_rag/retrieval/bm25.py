@@ -1,44 +1,59 @@
 import math
 import re
 from collections import Counter
-from collections.abc import Callable
+from dataclasses import dataclass
 
 from sqlalchemy import text
+
+from aipm_rag.retrieval.chunks import LATEST_VERSION_FILTER
 
 
 def tokenize(text: str) -> list[str]:
     return re.findall(r"\b\w+\b", text.lower())
 
 
-def make_bm25_retriever(
-    SessionLocal,
-    k1: float = 1.5,
-    b: float = 0.75,
-) -> Callable[[str, int], list[int]]:
+@dataclass(frozen=True)
+class BM25Index:
+    """An immutable snapshot of the corpus statistics BM25 needs."""
 
-    statement = text("""
-        SELECT id, text
-        FROM chunks
-        ORDER BY id;
-    """)
+    chunk_ids: list[int]
+    tokenized_documents: list[list[str]]
+    document_frequencies: Counter
+    average_document_length: float
+    fingerprint: tuple[int, int]
+
+
+_CORPUS_STATEMENT = text(f"""
+    SELECT c.id, c.text
+    FROM chunks c
+    JOIN document_versions dv ON dv.version_id = c.version_id
+    WHERE {LATEST_VERSION_FILTER}
+    ORDER BY c.id;
+""")
+
+_FINGERPRINT_STATEMENT = text(f"""
+    SELECT count(*), coalesce(max(c.id), 0)
+    FROM chunks c
+    JOIN document_versions dv ON dv.version_id = c.version_id
+    WHERE {LATEST_VERSION_FILTER};
+""")
+
+
+def load_bm25_index(SessionLocal) -> BM25Index:
+    """Build the index from the latest version of every document."""
 
     with SessionLocal() as session:
-        rows = session.execute(statement).all()
+        rows = session.execute(_CORPUS_STATEMENT).all()
 
     chunk_ids = [row.id for row in rows]
     tokenized_documents = [tokenize(row.text) for row in rows]
 
     document_count = len(tokenized_documents)
 
-    if document_count == 0:
-        raise ValueError("Cannot build BM25 index from an empty corpus.")
-
-    document_lengths = [
-        len(document) for document in tokenized_documents
-    ]
-
     average_document_length = (
-        sum(document_lengths) / document_count
+        sum(len(document) for document in tokenized_documents) / document_count
+        if document_count
+        else 0.0
     )
 
     document_frequencies = Counter()
@@ -46,22 +61,65 @@ def make_bm25_retriever(
     for document in tokenized_documents:
         document_frequencies.update(set(document))
 
-    
-    def retrieve_chunks(question: str, k: int) -> list[int]:
-        return rank_documents(
-        query=question,
+    return BM25Index(
         chunk_ids=chunk_ids,
         tokenized_documents=tokenized_documents,
         document_frequencies=document_frequencies,
         average_document_length=average_document_length,
-        k=k,
-        k1=k1,
-        b=b,
+        fingerprint=(document_count, max(chunk_ids, default=0)),
     )
 
-    return retrieve_chunks
+
+class BM25Retriever:
+    """BM25 over an in-memory index that can be rebuilt after ingestion.
+
+    Calling the retriever never touches the database. `refresh` swaps in a new
+    snapshot in one assignment, so concurrent calls see either the old index or
+    the new one, never a mix.
+    """
+
+    def __init__(self, SessionLocal, k1: float = 1.5, b: float = 0.75):
+        self._SessionLocal = SessionLocal
+        self._k1 = k1
+        self._b = b
+        self._index = load_bm25_index(SessionLocal)
+
+    def __call__(self, question: str, k: int) -> list[int]:
+        index = self._index
+
+        return rank_documents(
+            query=question,
+            chunk_ids=index.chunk_ids,
+            tokenized_documents=index.tokenized_documents,
+            document_frequencies=index.document_frequencies,
+            average_document_length=index.average_document_length,
+            k=k,
+            k1=self._k1,
+            b=self._b,
+        )
+
+    def refresh(self) -> None:
+        self._index = load_bm25_index(self._SessionLocal)
+
+    def refresh_if_stale(self) -> bool:
+        """Rebuild only if the searchable chunks changed. Returns True if rebuilt."""
+
+        with self._SessionLocal() as session:
+            count, max_id = session.execute(_FINGERPRINT_STATEMENT).one()
+
+        if (count, max_id) == self._index.fingerprint:
+            return False
+
+        self.refresh()
+        return True
 
 
+def make_bm25_retriever(
+    SessionLocal,
+    k1: float = 1.5,
+    b: float = 0.75,
+) -> BM25Retriever:
+    return BM25Retriever(SessionLocal, k1=k1, b=b)
 
 
 def calculate_bm25_score(
