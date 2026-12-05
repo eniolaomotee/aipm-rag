@@ -14,6 +14,7 @@ Current as of Stage 1 (2026-12-05).
 - **Chunks never span pages.** An answer split across a page break is split across two chunks.
 - **Fixed-size word windows.** Chunking ignores headings, paragraphs and tables. Extracted text includes page headers, footers and footnotes.
 - **Ingest and embed are separate calls.** If a version is ingested but not embedded, BM25 can find its chunks and vector search cannot. Run both in one transaction.
+- **Metadata is fixed at first ingestion.** Re-ingesting a document with different metadata keeps the stored values without warning, and nothing can change them afterwards. Nothing yet checks that a `document_id` belongs to the project it is being ingested for.
 - **Old versions are kept forever.** Replaced versions are excluded from retrieval but nothing deletes them.
 - **Scripts are specific to the sample book.** `ingest_sample.py` and `embed_sample.py` have the file path, document ID and version ID written in the code.
 
@@ -22,7 +23,7 @@ Current as of Stage 1 (2026-12-05).
 - **BM25 lives in memory.** The whole searchable corpus is tokenized and held in each process, and every query scores every chunk. This is fine for hundreds of chunks and will not scale to very large corpora.
 - **No vector index.** Vector search scans all embeddings exactly. Results are exact; cost grows linearly with the corpus.
 - **Embedding dimension is fixed at 384** in the table definition. A model with a different dimension needs a migration.
-- **No filtering by document.** A question searches every ingested document.
+- **No filtering by document or metadata.** A question searches every ingested document, whatever its source type, collection, approval or owner. The columns exist; retrieval does not use them yet.
 - **Reranker scores are discarded.** The pipeline returns ranked chunks without scores, so nothing downstream can yet tell a strong match from a weak one.
 
 ## Evaluation

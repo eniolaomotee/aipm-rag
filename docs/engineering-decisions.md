@@ -47,3 +47,26 @@ The two-document, duplicate-ingestion and version-replacement tests create small
 
 ### Chunk metadata is fetched after ranking
 Retrievers keep returning IDs, which the evaluator needs. Text and metadata are looked up once for the final five chunks.
+
+## Document metadata (2026-12-05)
+
+### Metadata lives on the document, not on versions or chunks
+Title, source type, collection, approval and ownership describe the logical document and do not change when its file is replaced. Storing them once on `source_documents` avoids copying them to every chunk and keeps the chunk table, and therefore the benchmark's chunk IDs, untouched.
+
+### `collection` is separate from `source_type`
+The legacy application grouped results by collection (school, general) and labelled them by type (for example template). A template can belong to either collection, so one column cannot carry both.
+
+### The database enforces the two valid shapes
+Seven check constraints make a row either a shared document or a project file, never something in between. A project file cannot be stored with a collection or without both owners, so it cannot be mistaken for shared content even if application code has a bug. Search-time filtering is a second, independent guard and comes later.
+
+### `approved` has no default anywhere
+Neither the column nor the model nor `DocumentMetadata` supplies a value. Whoever writes a document must state whether it is approved.
+
+### Metadata is a required argument, with every field required
+`ingest_pdf` and `save_document_version` take a `DocumentMetadata`. A temporary default inside `ingest_pdf` would have been a smaller change but would have quietly labelled documents. `DocumentMetadata` does not repeat the database rules in Python; the constraints are the single definition.
+
+### The migration backfills, then tightens
+Columns are added as nullable, existing rows are filled in, and only then are NOT NULL and the constraints applied, so the migration works on a database that already holds documents. Existing documents become approved `general` documents. The title is the file name from the stored path with the directory removed, so no machine-specific path is used; a path with no file name, or one that is only whitespace, falls back to the document ID. The migration names no database and touches no other table.
+
+### Migration tests run the real migrations
+They migrate `aipm_rag_test` with Alembic instead of building tables from the models, and compare every row of the other tables before and after. `alembic/env.py` accepts a connection from the caller so the tests can never run against the database named in `.env`.

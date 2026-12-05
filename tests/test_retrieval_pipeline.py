@@ -17,6 +17,7 @@ from sqlalchemy.orm import sessionmaker
 from aipm_rag.database import create_database_engine
 from aipm_rag.db_models import Base, ChunkDB, ChunkEmbeddingDB, DocumentVersionDB
 from aipm_rag.embeddings import MODEL_NAME, MODEL_REVISION
+from aipm_rag.models import DocumentMetadata
 from aipm_rag.persistence import embed_document_version, ingest_pdf
 from aipm_rag.retrieval.bm25 import make_bm25_retriever
 from aipm_rag.retrieval.chunks import RetrievedChunk, fetch_chunks
@@ -95,6 +96,14 @@ def ingest_and_embed(SessionLocal, pdf_path, document_id) -> tuple[bool, str, in
             session=session,
             pdf_path=pdf_path,
             document_id=document_id,
+            metadata=DocumentMetadata(
+                title=pdf_path.name,
+                source_type="general",
+                collection="general",
+                approved=True,
+                project_id=None,
+                user_id=None,
+            ),
         )
 
         if created:

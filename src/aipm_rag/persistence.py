@@ -13,7 +13,7 @@ from aipm_rag.db_models import (
 )
 from aipm_rag.identity import calculate_file_hash
 from aipm_rag.ingestion import chunk_documents, extract_pdf, validate_chunks, validate_documents
-from aipm_rag.models import Chunk, DocumentVersion
+from aipm_rag.models import Chunk, DocumentMetadata, DocumentVersion
 from aipm_rag.embeddings import EMBEDDING_CONFIGURATION, SentenceTransformer, generate_embeddings
 
 
@@ -148,15 +148,26 @@ def save_embeddings(
 def save_document_version(
     session: Session,
     version: DocumentVersion,
-    source: str
+    source: str,
+    metadata: DocumentMetadata,
 ) -> None:
-    "Save a source document and its version in the current transaction"
+    """Save a source document and its version in the current transaction.
+
+    `metadata` is stored when the document is first created. Like `source`, it
+    is not applied to a document that already exists.
+    """
     source_document = session.get(SourceDocumentDB, version.document_id)
     
     if source_document is None:
         source_document = SourceDocumentDB(
             document_id=version.document_id,
             source=source,
+            title=metadata.title,
+            source_type=metadata.source_type,
+            collection=metadata.collection,
+            approved=metadata.approved,
+            project_id=metadata.project_id,
+            user_id=metadata.user_id,
         )
         
         session.add(source_document)
@@ -212,6 +223,7 @@ def ingest_pdf(
     session: Session,
     pdf_path: str | Path,
     document_id: str,
+    metadata: DocumentMetadata,
     chunk_size: int = 300,
     overlap: int = 50,
 ) -> tuple[bool, str, int]:
@@ -272,7 +284,7 @@ def ingest_pdf(
     )
     
     # 5. Save the version and its chunks 
-    save_document_version(session,version,source)
+    save_document_version(session, version, source, metadata)
     save_chunks(session, version.version_id, chunks)
     
     

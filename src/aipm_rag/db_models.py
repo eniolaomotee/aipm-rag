@@ -2,16 +2,24 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from pgvector.sqlalchemy import Vector
+
+SOURCE_TYPES = ("school", "general", "template", "approved_faq", "project_file")
+COLLECTIONS = ("school", "general")
+
 
 class Base(DeclarativeBase):
     """Base class for all database models"""
@@ -22,13 +30,75 @@ class SourceDocumentDB(Base):
     
     document_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     source: Mapped[str] = mapped_column(String(1024), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    # "school" or "general" for shared documents; NULL for project files.
+    collection: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Eligible for retrieval within its scope. Deliberately has no default:
+    # every writer must state it.
+    approved: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # Both set for a project file, both NULL for a shared document.
+    project_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    user_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
-    
+
     versions: Mapped[list["DocumentVersionDB"]] = relationship(
         back_populates="document",
         cascade="all, delete-orphan",
+    )
+
+    # Together these leave exactly two valid shapes: a shared document (has a
+    # collection, no owner) and a project file (has both owners, no collection).
+    __table_args__ = (
+        # At least one non-whitespace character: rejects empty titles and
+        # titles made only of spaces, tabs or newlines.
+        CheckConstraint(
+            r"title ~ '\S'",
+            name="ck_source_documents_title_not_blank",
+        ),
+        CheckConstraint(
+            "source_type IN "
+            "('school', 'general', 'template', 'approved_faq', 'project_file')",
+            name="ck_source_documents_source_type",
+        ),
+        CheckConstraint(
+            "collection IS NULL OR collection IN ('school', 'general')",
+            name="ck_source_documents_collection",
+        ),
+        CheckConstraint(
+            "(project_id IS NULL) = (user_id IS NULL)",
+            name="ck_source_documents_owner_pair",
+        ),
+        CheckConstraint(
+            "project_id <> '' AND user_id <> ''",
+            name="ck_source_documents_owner_not_blank",
+        ),
+        CheckConstraint(
+            "(source_type = 'project_file') = (project_id IS NOT NULL)",
+            name="ck_source_documents_project_file_owned",
+        ),
+        CheckConstraint(
+            "(collection IS NULL) = (project_id IS NOT NULL)",
+            name="ck_source_documents_collection_scope",
+        ),
+        # A title is unique within one user's project. Shared documents are
+        # not covered.
+        Index(
+            "uq_source_documents_project_title",
+            "user_id",
+            "project_id",
+            "title",
+            unique=True,
+            postgresql_where=text("project_id IS NOT NULL"),
+        ),
+        Index(
+            "ix_source_documents_shared_filter",
+            "collection",
+            "source_type",
+            postgresql_where=text("project_id IS NULL"),
+        ),
     )
     
 class DocumentVersionDB(Base):

@@ -52,13 +52,34 @@ All code is under `src/aipm_rag/`.
 
 | Table | Holds |
 |---|---|
-| `source_documents` | One row per logical document (`document_id`, original path) |
+| `source_documents` | One row per logical document: `document_id`, original path and the document metadata below |
 | `document_versions` | One row per distinct file content of a document, numbered from 1 |
 | `chunks` | Text passages of a version, with page and index within the page |
 | `embedding_models` | Registered embedding models (name, revision, dimensions) |
 | `chunk_embeddings` | One 384-dimension vector per chunk and model |
 
 Deleting a document cascades to its versions, chunks and embeddings.
+
+### Document metadata
+
+Metadata is stored once per document, on `source_documents`. Versions and chunks reach it through their document, so a new version of a file keeps the same metadata.
+
+| Column | Meaning |
+|---|---|
+| `title` | Display name. Required, with at least one non-whitespace character. |
+| `source_type` | One of `school`, `general`, `template`, `approved_faq`, `project_file`. |
+| `collection` | `school` or `general` for shared documents; empty for project files. |
+| `approved` | Whether the document is eligible for retrieval within its scope. Required, with no default. |
+| `project_id`, `user_id` | The owning project and user of a project file; both empty for shared documents. |
+
+Check constraints allow exactly two shapes:
+
+- **Shared document:** has a collection, has no owner, and is not a `project_file`.
+- **Project file:** has both `user_id` and `project_id`, has no collection, and is a `project_file`.
+
+A title is unique within one user's project (a partial unique index on `user_id, project_id, title`). Shared documents may repeat titles.
+
+Retrieval does not use these columns yet. Filtering by them, and keeping project files out of shared searches, arrives with the search interface.
 
 ## How the pieces fit together
 
