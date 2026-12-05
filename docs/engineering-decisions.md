@@ -1,0 +1,49 @@
+# Engineering decisions
+
+A running log of decisions and their reasons. Newest first within each stage.
+
+## Project-wide
+
+### The retrieval baseline is frozen
+Algorithms and parameters do not change unless a concrete defect is demonstrated. This keeps later measurements (generation quality, latency) comparable, and stops retrieval being tuned to the 50-question dataset. A test pins the configuration values.
+
+### No LangChain or LlamaIndex
+The pipeline is a few hundred lines of plain Python that the team wrote and benchmarked. A framework would add a dependency and hide the parts we need to measure.
+
+### LLM provider is not chosen yet
+Generation will sit behind a provider-independent `LLMClient` interface. The team's proposal is Gemma; the exact model and serving interface are to be agreed with the LLM teammate before an adapter is written.
+
+### Abstention starts at the prompt level
+The first version will instruct the model to say when the retrieved evidence is insufficient. A reranker-score threshold will be considered only if end-to-end evaluation shows the prompt rule is not enough, because a threshold needs tuning data we do not have yet.
+
+### Initial scope is PDF and single-question RAG
+DOCX support and conversation history are deferred.
+
+## Stage 1: retrieval foundation
+
+### Fixed the duplicate guard in `save_embeddings`
+The guard selected two conditions as columns instead of filtering by them, so it reported a duplicate whenever any embedding existed. Embedding a second document always failed. The existing test passed because it ran against an empty table; the new tests embed a second document and a second model.
+
+### Retrieval searches only the newest version of each document
+Without this, re-ingesting a changed document would return both old and new text. The alternative was deleting old versions on re-ingestion; filtering was chosen because it loses no data and leaves version history available. The filter is one SQL fragment shared by vector search and BM25 so the two cannot drift apart. With one version per document it changes no results, which the benchmark re-run confirmed.
+
+### BM25 index is an immutable snapshot that is swapped on refresh
+The index was built once inside a closure and could not be updated. It is now a frozen snapshot held by a `BM25Retriever`; a refresh builds a new snapshot and replaces the old one in a single assignment, so a query running at the same time sees one complete index. Scoring code is untouched and the retriever is still called as `(question, k)`.
+
+### Staleness is detected by a fingerprint, not only by an explicit call
+`pipeline.retrieve()` compares the count and highest ID of searchable chunks with the snapshot and rebuilds on a mismatch. An explicit "refresh after ingestion" call alone would only update the process that did the ingesting; with several API workers the others would stay stale. The cost is one small query per question.
+
+### An empty corpus returns no results instead of raising
+Building the BM25 index on an empty database used to raise. The API has to be able to start before any document is ingested.
+
+### One factory builds the pipeline
+The same construction code was copied into five scripts with `model_id=1` written in. `build_retrieval_pipeline` holds the frozen parameters in one `RetrievalConfig` and looks the embedding model up by name and revision, registering it if the database is new. Models are injectable so tests run with fakes and need no downloads.
+
+### Existing evaluation scripts were left in place
+They still work. `scripts/evaluate_all.py` was added as the single command for the benchmark table. `scripts/evaluate_hybrid.py` was changed from `vector_weight=2.0` to `1.0` so it reports the frozen configuration.
+
+### Integration tests use the test database and generated PDFs
+The two-document, duplicate-ingestion and version-replacement tests create small PDFs and run against `aipm_rag_test`, so the real corpus and its chunk IDs (which the evaluation labels depend on) are never touched.
+
+### Chunk metadata is fetched after ranking
+Retrievers keep returning IDs, which the evaluator needs. Text and metadata are looked up once for the final five chunks.

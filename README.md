@@ -1,0 +1,90 @@
+# aipm-rag
+
+A retrieval-augmented generation system for PDF documents, built on PostgreSQL and pgvector. It ingests PDFs, and retrieves the passages most relevant to a question using vector search, BM25, rank fusion and a cross-encoder reranker.
+
+Ingestion and retrieval are built and benchmarked. Answer generation and the API are in progress; see [docs/architecture.md](docs/architecture.md) for status.
+
+## Setup
+
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), and PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension available.
+
+1. Install dependencies:
+
+   ```
+   uv sync
+   ```
+
+2. Create two databases, one for data and one for tests, and enable pgvector in both:
+
+   ```
+   createdb aipm_rag
+   createdb aipm_rag_test
+   psql -d aipm_rag -c "CREATE EXTENSION vector;"
+   psql -d aipm_rag_test -c "CREATE EXTENSION vector;"
+   ```
+
+3. Create a `.env` file in the project root:
+
+   ```
+   DB_HOST=localhost
+   DB_PORT=5432
+   DB_NAME=aipm_rag
+   DB_USER=your_user
+   DB_PASSWORD=your_password
+   ```
+
+4. Create the tables:
+
+   ```
+   uv run alembic upgrade head
+   ```
+
+## First run
+
+Source documents are not in the repository. Put a PDF in `data/samples/` and set its path and a `document_id` in `scripts/ingest_sample.py`.
+
+```
+uv run python -m scripts.ingest_sample    # prints the new version ID
+```
+
+Put that version ID in `scripts/embed_sample.py`, then:
+
+```
+uv run python -m scripts.embed_sample
+```
+
+Retrieve from Python:
+
+```python
+from aipm_rag.database import create_database_engine, create_session_factory
+from aipm_rag.retrieval.pipeline import build_retrieval_pipeline
+
+pipeline = build_retrieval_pipeline(create_session_factory(create_database_engine()))
+
+for chunk in pipeline.retrieve("What is greedy decoding?"):
+    print(chunk.page, chunk.text[:100])
+```
+
+The first run downloads the embedding and reranker models from Hugging Face.
+
+## Tests and evaluation
+
+```
+uv run pytest                               # needs the aipm_rag_test database
+uv run python -m scripts.evaluate_all       # retrieval benchmark table
+```
+
+The evaluation dataset labels chunks of one specific book by database ID, so the benchmark only reproduces with that book ingested first into an empty database.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Ingestion](docs/ingestion.md)
+- [Retrieval](docs/retrieval.md)
+- [Benchmark](docs/benchmark.md)
+- [Known limitations](docs/known-limitations.md)
+- [Engineering decisions](docs/engineering-decisions.md)
+
+## Known limits
+
+PDF only, no OCR, no answer generation yet, and retrieval is sized for small corpora. The full list is in [docs/known-limitations.md](docs/known-limitations.md).
