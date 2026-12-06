@@ -78,6 +78,7 @@ The first run downloads the embedding and reranker models from Hugging Face.
 ```
 uv run pytest                               # needs the aipm_rag_test database
 uv run python -m scripts.evaluate_all       # retrieval benchmark table
+uv run python -m scripts.evaluate_knowledge --validate-only   # knowledge corpus dataset check
 ```
 
 The evaluation dataset labels chunks of one specific book by database ID, so the benchmark only reproduces with that book ingested first into an empty database.
@@ -88,6 +89,7 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 - [Ingestion](docs/ingestion.md)
 - [Retrieval](docs/retrieval.md)
 - [Benchmark](docs/benchmark.md)
+- [Knowledge corpus evaluation](docs/knowledge-evaluation.md)
 - [Known limitations](docs/known-limitations.md)
 - [Engineering decisions](docs/engineering-decisions.md)
 

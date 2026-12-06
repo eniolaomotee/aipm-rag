@@ -158,3 +158,24 @@ Hashes are recorded once, and every run checks all files against them, including
 
 ### Read in the lookup that already joins the document
 `RetrievedChunk` gained `source_type` and `collection`, selected in the same query that fetches the chunk's text, source and attribution. The four retrievers still return ranked chunk IDs and were not touched, so every stage carries the fields without any change to ranking, scoring or the evaluation. The search interface will use them for filters, source display and the legacy `type` field.
+
+## Knowledge corpus evaluation framework (2026-12-06)
+
+### A separate evaluator beside the V2 one
+The V2 dataset, loader, metrics and scripts are unchanged. The PM corpus gets its own module (`knowledge_evaluation.py`), dataset format and runner. It reuses `evaluate_query` so precision, recall, F1 and reciprocal rank mean the same in both, and adds what V2 lacks: results keyed by question ID, hit rates, categories, and unanswerable questions kept out of the averages.
+
+### Labels are positions, resolved at run time
+V2 labels are database chunk IDs, which only hold if the book is the first document ingested into an empty database. PM labels are document, page and chunk index, resolved to IDs on every run.
+
+### The dataset is bound to a fingerprint of the indexed corpus
+V2 chunk IDs 1 to 502 and PM chunk IDs 1 to 193 overlap, so a dataset run against the wrong corpus would give plausible numbers instead of an error. The fingerprint covers document IDs, version content hashes, chunk positions, a hash of every chunk's text, the counts and the chunking configuration, and the runner refuses to score on a mismatch. Database IDs are excluded so a faithful re-ingestion still matches.
+
+### Chunk hit and document hit are separate numbers
+Finding the right document is not finding the evidence. Both rates are reported, overall and per category, and `relevant_documents` must equal the documents of the relevant chunks so the two are judged against the same labels.
+
+### Unanswerable questions are recorded, not scored
+Retrieval returns its top 5 for any question and returns no scores, so there is nothing to measure abstention with. Their retrieved chunks are kept by question ID for inspection and they are left out of every average.
+
+### The evaluation connection is read-only at the server
+The runner connects with `default_transaction_read_only=on` and names `aipm_rag_knowledge` in code. As with corpus ingestion, tests reach the test database through keyword arguments of `run`, which `main` never passes.
+
