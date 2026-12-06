@@ -25,3 +25,7 @@ packages = ["src/aipm_rag"]
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+# Lets the tests import the scripts/ folder however pytest is started.
+pythonpath = ["."]

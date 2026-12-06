@@ -24,6 +24,8 @@ Current as of Stage 1 (2026-12-05).
 - **The stored path is the first one.** `source` records the path of the first ingestion and is not updated when a later version comes from another location.
 - **Document IDs are chosen by the caller.** Two different files given the same ID become versions of one document.
 - **Scripts are specific to the sample book.** `ingest_sample.py` and `embed_sample.py` have the file path, document ID and version ID written in the code.
+- **Corpus ingestion trusts the manifest's wording.** `ingest_corpus.py` checks that the manifest is well formed, that the approved set is the reviewed one and that files match the recorded hashes. It cannot check that a title or attribution is correct, and the inventory only detects changes made after it was written.
+- **The corpus script serves one corpus.** It accepts only the `aipm_rag_knowledge` database and one reviewed approval set, whose fingerprint is in the code.
 
 ## Retrieval
 
