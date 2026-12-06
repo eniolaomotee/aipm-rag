@@ -33,14 +33,18 @@ Current as of Stage 1 (2026-12-05).
 - **No vector index.** Vector search scans all embeddings exactly. Results are exact; cost grows linearly with the corpus.
 - **Embedding dimension is fixed at 384** in the table definition. A model with a different dimension needs a migration.
 - **No filtering by document or metadata.** A question searches every ingested document, whatever its source type, collection, approval or owner. The columns exist; retrieval does not use them yet.
+- **Questions in one language do not reliably find text in another.** On the knowledge corpus, English questions about the French school document get nothing from BM25, and the reranker's scores for them barely separate relevant from irrelevant chunks. Neither model was chosen for multilingual use. See `docs/knowledge-evaluation.md`.
+- **BM25 has no stopword list.** When no content word of a question matches, it still fills its candidates with chunks that share common words, and fusion gives those the same weight as vector results.
+- **The reranker only reorders 20 candidates.** Evidence that hybrid RRF ranks below 20 cannot be returned, however relevant.
 - **Reranker scores are discarded.** The pipeline returns ranked chunks without scores, so nothing downstream can yet tell a strong match from a weak one.
 
 ## Evaluation
 
 - **One document, 50 questions.** See `docs/benchmark.md` for what that does and does not support.
-- **No knowledge corpus results yet.** The evaluation framework and the v1 question dataset for the PM corpus exist (`docs/knowledge-evaluation.md`); no baseline has been run.
+- **The knowledge corpus baseline is one run on a small dataset.** See `docs/knowledge-evaluation.md`. Category figures rest on 4 to 14 questions each, and latency was measured once on one laptop over 193 chunks.
 - **The knowledge dataset is small and labelled by one reader.** 32 answerable questions over 26 of 42 documents, with no second labeller. The school category rests on a single French document.
 - **The chunking configuration in a fingerprint is declared, not measured.** The database does not record how chunks were produced; the fingerprint's text hashes detect a corpus that was chunked differently.
+- **Model revisions are recorded, not pinned.** Both models are loaded at their default revision. The knowledge evaluation records which snapshot was loaded; nothing stops a later run from loading a newer one.
 - **Unanswerable questions cannot be scored.** Retrieval returns no scores, so nothing measures whether the system would decline to answer.
 - **Chunk IDs in the dataset are database IDs.** Re-ingesting the book into a fresh database gives the same IDs only if it is the first document ingested. Otherwise the labels no longer match.
 

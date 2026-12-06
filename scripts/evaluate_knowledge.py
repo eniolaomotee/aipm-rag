@@ -7,6 +7,9 @@ Run with:
 
 Options: --dataset <path> (default data/evaluation/knowledge_questions_v1.json)
 and --output <path> to also write the results as JSON, without any chunk text.
+The results file records, per question, the retrieved chunk IDs with their
+positions, how long each retriever call took, and what the run was made with
+(commit, dataset hash, library versions, model revisions, device).
 
 This always targets the `aipm_rag_knowledge` database, whatever DB_NAME or
 `.env` say, over a read-only connection. It creates, migrates, ingests and
@@ -19,16 +22,25 @@ Exit status: 0 on success, 2 if the run was refused.
 """
 
 import argparse
+import hashlib
 import json
+import platform
+import statistics
+import subprocess
+import time
+from collections.abc import Callable
 from dataclasses import asdict
+from importlib import metadata
 from pathlib import Path
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
 
 from aipm_rag.database import create_database_engine, create_session_factory
+from aipm_rag.embeddings import load_embedding_model
 from aipm_rag.knowledge_evaluation import (
     CATEGORIES,
+    CorpusSnapshot,
     DatasetError,
     check_corpus_matches,
     corpus_fingerprint,
@@ -52,6 +64,28 @@ DEFAULT_DATASET = (
 K = 5
 EXIT_OK = 0
 EXIT_REFUSED = 2
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+
+# Recorded with the results so a run can be traced to what produced it.
+RECORDED_PACKAGES = (
+    "sentence-transformers",
+    "transformers",
+    "torch",
+    "huggingface-hub",
+    "numpy",
+    "sqlalchemy",
+    "pgvector",
+    "psycopg",
+)
+
+LATENCY_NOTE = (
+    "Wall-clock seconds for each retriever call, from time.perf_counter. Loading "
+    "the models and building the BM25 index happen before the first call and are "
+    "not included. The first calls include model warm-up. Hybrid RRF runs vector "
+    "search and BM25 itself, and the reranker runs Hybrid RRF itself, so their "
+    "times include those stages. Indicative only: one machine, one pass."
+)
 
 
 class Refused(Exception):
@@ -142,6 +176,190 @@ def check_every_chunk_is_embedded(SessionLocal) -> None:
         )
 
 
+def chunk_positions(snapshot: CorpusSnapshot) -> dict[int, dict]:
+    """The position of every chunk in the snapshot, keyed by chunk ID.
+
+    Positions are how results stay meaningful after a re-ingestion, so a chunk
+    ID listed twice or a position shared by two chunks is refused, not guessed.
+    """
+
+    positions: dict[int, dict] = {}
+    chunk_at: dict[tuple, int] = {}
+    problems = []
+
+    for chunk in snapshot.chunks:
+        if chunk.chunk_id in positions:
+            problems.append(f"chunk {chunk.chunk_id} appears more than once in the corpus")
+            continue
+
+        if chunk.position in chunk_at:
+            page = "none" if chunk.page is None else chunk.page
+            problems.append(
+                f"chunks {chunk_at[chunk.position]} and {chunk.chunk_id} share the position "
+                f"{chunk.document_id}, page {page}, chunk {chunk.chunk_index}"
+            )
+            continue
+
+        chunk_at[chunk.position] = chunk.chunk_id
+        positions[chunk.chunk_id] = {
+            "document_id": chunk.document_id,
+            "page": chunk.page,
+            "chunk_index": chunk.chunk_index,
+        }
+
+    if problems:
+        raise Refused("Chunk positions are ambiguous", problems)
+
+    return positions
+
+
+def positions_of(chunk_ids: list[int], positions: dict[int, dict], where: str) -> list[dict]:
+    """Positions in the order of `chunk_ids`. An ID with no position is refused."""
+
+    missing = [chunk_id for chunk_id in chunk_ids if chunk_id not in positions]
+
+    if missing:
+        raise Refused(
+            "A chunk has no position in the corpus",
+            [f"{where}: chunk IDs {missing} are not in the corpus snapshot"],
+        )
+
+    return [positions[chunk_id] for chunk_id in chunk_ids]
+
+
+def add_positions(name: str, result: dict, positions: dict[int, dict]) -> None:
+    """Add positions beside the chunk IDs of one retriever's results, in rank order."""
+
+    for question_id, entry in result["per_question"].items():
+        where = f"{name}, {question_id}"
+        entry["relevant_positions"] = positions_of(entry["relevant_chunk_ids"], positions, where)
+        entry["retrieved_positions"] = positions_of(entry["retrieved_chunk_ids"], positions, where)
+
+    for question_id, entry in result["unanswerable"].items():
+        entry["retrieved_positions"] = positions_of(
+            entry["retrieved_chunk_ids"], positions, f"{name}, {question_id}"
+        )
+
+
+def timed(retrieve_fn: Callable[[str, int], list[int]], seconds: list[float]):
+    """Wrap a retriever so each call's duration is appended to `seconds`.
+
+    The retriever is called with the same arguments and its result is returned
+    unchanged.
+    """
+
+    def retrieve(question: str, k: int) -> list[int]:
+        started = time.perf_counter()
+        retrieved = retrieve_fn(question, k)
+        seconds.append(time.perf_counter() - started)
+        return retrieved
+
+    return retrieve
+
+
+def summarise_latency(seconds: list[float]) -> dict:
+    return {
+        "calls": len(seconds),
+        "mean_seconds": round(statistics.fmean(seconds), 6),
+        "median_seconds": round(statistics.median(seconds), 6),
+        "max_seconds": round(max(seconds), 6),
+    }
+
+
+def add_latency(name: str, result: dict, dataset, seconds: list[float]) -> None:
+    """Record each question's retrieval time and the retriever's summary.
+
+    The evaluator calls the retriever once per question, in dataset order.
+    """
+
+    if len(seconds) != len(dataset.questions):
+        raise Refused(
+            "Latency could not be matched to questions",
+            [f"{name}: {len(seconds)} retriever calls for {len(dataset.questions)} questions"],
+        )
+
+    for question, duration in zip(dataset.questions, seconds, strict=True):
+        group = "per_question" if question.answerable else "unanswerable"
+        result[group][question.id]["latency_seconds"] = round(duration, 6)
+
+    result["latency"] = summarise_latency(seconds)
+
+
+def _git(*arguments: str) -> str | None:
+    try:
+        completed = subprocess.run(
+            ["git", *arguments],
+            cwd=REPOSITORY,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+    return completed.stdout.strip()
+
+
+def package_versions() -> dict[str, str | None]:
+    versions = {}
+
+    for package in RECORDED_PACKAGES:
+        try:
+            versions[package] = metadata.version(package)
+        except metadata.PackageNotFoundError:
+            versions[package] = None
+
+    return versions
+
+
+def describe_model(name: str, model) -> dict:
+    """The model's identifier, the snapshot actually loaded, and where it runs.
+
+    The revision is the commit hash the library resolved when it loaded the
+    model. It is None when the model does not report one (a test fake).
+    """
+
+    card = getattr(model, "model_card_data", None)
+    revision = getattr(card, "base_model_revision", None)
+    device = getattr(model, "device", None)
+
+    return {
+        "name": name,
+        "loaded_revision": revision if isinstance(revision, str) else None,
+        "device": str(device) if device is not None else None,
+    }
+
+
+def run_metadata(dataset_path: Path, SessionLocal, embedding_model, cross_encoder) -> dict:
+    """What produced these results. No paths, credentials or environment values."""
+
+    status = _git("status", "--porcelain")
+
+    with SessionLocal() as session:
+        server_version = session.scalar(text("SHOW server_version"))
+        pgvector_version = session.scalar(
+            text("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+        )
+
+    return {
+        "git_commit": _git("rev-parse", "HEAD"),
+        # False means the results were produced by code that differs from the commit.
+        "git_working_tree_clean": None if status is None else status == "",
+        "dataset_sha256": hashlib.sha256(dataset_path.read_bytes()).hexdigest(),
+        "python": platform.python_version(),
+        "platform": f"{platform.system()} {platform.machine()}",
+        "packages": package_versions(),
+        "postgresql": server_version,
+        "pgvector_extension": pgvector_version,
+        "embedding_model": {
+            **describe_model(FROZEN_BASELINE.embedding_model_name, embedding_model),
+            "configured_revision": FROZEN_BASELINE.embedding_model_revision,
+        },
+        "cross_encoder": describe_model(FROZEN_BASELINE.reranker_model_name, cross_encoder),
+    }
+
+
 def print_results(dataset, results: dict) -> None:
     names = metric_names(K)
     headers = ["P@5", "R@5", "F1@5", "MRR@5", "ChunkHit", "DocHit"]
@@ -183,6 +401,17 @@ def print_results(dataset, results: dict) -> None:
         for question_id, retrieved in final.items():
             documents = list(dict.fromkeys(retrieved["retrieved_document_ids"]))
             print(f"  {question_id}: {', '.join(documents) or '(nothing retrieved)'}")
+
+    print(
+        f"\nSeconds per retriever call (model loading and BM25 index build excluded)"
+        f"\n{'':<20}{'n':>4}{'mean':>10}{'median':>10}{'max':>10}"
+    )
+    for retriever, result in results.items():
+        latency = result["latency"]
+        print(
+            f"{retriever:<20}{latency['calls']:>4}{latency['mean_seconds']:>10.4f}"
+            f"{latency['median_seconds']:>10.4f}{latency['max_seconds']:>10.4f}"
+        )
 
 
 def run(
@@ -248,6 +477,18 @@ def run(
             print("Valid. No retrieval was run.")
             return EXIT_OK
 
+        positions = chunk_positions(snapshot)
+
+        # Loaded here, exactly as the pipeline would, so the results can record
+        # which snapshot of each model was used and on which device.
+        if embedding_model is None:
+            embedding_model = load_embedding_model()
+
+        if cross_encoder is None:
+            from sentence_transformers import CrossEncoder
+
+            cross_encoder = CrossEncoder(FROZEN_BASELINE.reranker_model_name)
+
         pipeline = build_retrieval_pipeline(
             SessionLocal,
             embedding_model=embedding_model,
@@ -255,17 +496,23 @@ def run(
         )
         chunk_documents = snapshot.chunk_documents()
 
-        results = {
-            name: evaluate_knowledge_retriever(
-                dataset, relevant_chunk_ids, chunk_documents, retriever, K
+        results = {}
+
+        for name, retriever in (
+            ("Vector", pipeline.vector),
+            ("BM25", pipeline.bm25),
+            ("Hybrid RRF", pipeline.hybrid),
+            ("Hybrid + reranker", pipeline.reranked),
+        ):
+            seconds: list[float] = []
+            result = evaluate_knowledge_retriever(
+                dataset, relevant_chunk_ids, chunk_documents, timed(retriever, seconds), K
             )
-            for name, retriever in (
-                ("Vector", pipeline.vector),
-                ("BM25", pipeline.bm25),
-                ("Hybrid RRF", pipeline.hybrid),
-                ("Hybrid + reranker", pipeline.reranked),
-            )
-        }
+            add_positions(name, result, positions)
+            add_latency(name, result, dataset, seconds)
+            results[name] = result
+
+        run_information = run_metadata(dataset_path, SessionLocal, embedding_model, cross_encoder)
 
     except (Refused, DatasetError) as refusal:
         print(f"Refused: {refusal.heading}. Nothing was evaluated.")
@@ -286,6 +533,8 @@ def run(
             "corpus_fingerprint_sha256": dataset.corpus.fingerprint_sha256,
             "retrieval_configuration": asdict(FROZEN_BASELINE),
             "k": K,
+            "run": run_information,
+            "latency_note": LATENCY_NOTE,
             "answerable_questions": len(dataset.answerable),
             "unanswerable_questions": len(dataset.unanswerable),
             "unanswerable_note": (

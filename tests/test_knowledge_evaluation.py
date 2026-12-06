@@ -4,6 +4,10 @@ import copy
 import hashlib
 import inspect
 import json
+import platform
+import re
+from dataclasses import asdict
+from pathlib import Path
 
 import pymupdf
 import pytest
@@ -28,6 +32,7 @@ from aipm_rag.knowledge_evaluation import (
     score_question,
 )
 from aipm_rag.models import DocumentMetadata
+from aipm_rag.retrieval.pipeline import FROZEN_BASELINE, build_retrieval_pipeline
 from conftest import FakeCrossEncoder, FakeEmbeddingModel
 from scripts import evaluate_knowledge
 from test_ingestion_service import write_docx, write_xlsx
@@ -965,6 +970,327 @@ def test_missing_database_is_refused(tmp_path, capsys):
 
     assert run(dataset_path, database=name) == 2
     assert f"Cannot connect to database '{name}'" in capsys.readouterr().out
+
+
+# --- Positions, latency and run information in the results ----------------------
+
+
+def chunk(chunk_id, document_id, page, chunk_index) -> CorpusChunk:
+    return CorpusChunk(chunk_id, document_id, page, chunk_index, text_sha256="0" * 64)
+
+
+def stored_positions(SessionLocal) -> dict[int, dict]:
+    """Chunk positions read straight from the tables, independent of the runner."""
+
+    with SessionLocal() as session:
+        rows = session.execute(
+            text(
+                "SELECT c.id, dv.document_id, c.page, c.chunk_index FROM chunks c"
+                " JOIN document_versions dv ON dv.version_id = c.version_id"
+            )
+        ).all()
+
+    return {
+        row.id: {"document_id": row.document_id, "page": row.page, "chunk_index": row.chunk_index}
+        for row in rows
+    }
+
+
+def run_report(corpus, tmp_path) -> dict:
+    output_path = tmp_path / "results.json"
+
+    assert run(write_dataset(tmp_path, raw_dataset(corpus)), output_path) == 0
+
+    return json.loads(output_path.read_text())
+
+
+def test_results_record_positions_in_ranked_order(corpus, tmp_path):
+    raw = raw_dataset(corpus)
+    report = run_report(corpus, tmp_path)
+    stored = stored_positions(corpus)
+    labelled = {q["id"]: q["relevant_chunks"] for q in raw["questions"]}
+
+    for result in report["retrievers"].values():
+        for question_id, entry in result["per_question"].items():
+            # One position per retrieved chunk, in the same rank order as the IDs.
+            assert entry["retrieved_positions"] == [
+                stored[chunk_id] for chunk_id in entry["retrieved_chunk_ids"]
+            ]
+            assert [p["document_id"] for p in entry["retrieved_positions"]] == entry[
+                "retrieved_document_ids"
+            ]
+            # Relevant positions are the dataset's labels, in the dataset's order.
+            assert entry["relevant_positions"] == labelled[question_id]
+            assert entry["relevant_positions"] == [
+                stored[chunk_id] for chunk_id in entry["relevant_chunk_ids"]
+            ]
+
+        for entry in result["unanswerable"].values():
+            assert entry["retrieved_positions"] == [
+                stored[chunk_id] for chunk_id in entry["retrieved_chunk_ids"]
+            ]
+
+    # The Word document has no page: its position says so explicitly.
+    charter = report["retrievers"]["BM25"]["per_question"]["kq002"]["retrieved_positions"][0]
+    assert charter == {"document_id": GENERAL, "page": None, "chunk_index": 1}
+
+
+def test_positions_keep_the_order_of_the_chunk_ids():
+    positions = evaluate_knowledge.chunk_positions(
+        CorpusSnapshot(
+            documents={"a": "h", "b": "h"},
+            chunks=(chunk(7, "a", 1, 1), chunk(3, "a", 1, 2), chunk(9, "b", None, 1)),
+        )
+    )
+
+    assert evaluate_knowledge.positions_of([9, 7, 3], positions, "test") == [
+        {"document_id": "b", "page": None, "chunk_index": 1},
+        {"document_id": "a", "page": 1, "chunk_index": 1},
+        {"document_id": "a", "page": 1, "chunk_index": 2},
+    ]
+
+
+def test_chunk_without_a_position_is_refused():
+    positions = evaluate_knowledge.chunk_positions(
+        CorpusSnapshot(documents={"a": "h"}, chunks=(chunk(7, "a", 1, 1),))
+    )
+
+    with pytest.raises(evaluate_knowledge.Refused) as refusal:
+        evaluate_knowledge.positions_of([7, 8], positions, "BM25, kq001")
+
+    assert refusal.value.problems == ["BM25, kq001: chunk IDs [8] are not in the corpus snapshot"]
+
+
+def test_ambiguous_positions_are_refused():
+    snapshot = CorpusSnapshot(
+        documents={"a": "h"},
+        chunks=(chunk(1, "a", 2, 1), chunk(2, "a", 2, 1), chunk(3, "a", None, 1), chunk(3, "a", 4, 1)),
+    )
+
+    with pytest.raises(evaluate_knowledge.Refused) as refusal:
+        evaluate_knowledge.chunk_positions(snapshot)
+
+    assert refusal.value.heading == "Chunk positions are ambiguous"
+    assert refusal.value.problems == [
+        "chunks 1 and 2 share the position a, page 2, chunk 1",
+        "chunk 3 appears more than once in the corpus",
+    ]
+
+
+def test_ambiguous_positions_stop_the_run_before_retrieval(
+    corpus, tmp_path, capsys, monkeypatch, no_retrieval
+):
+    def ambiguous(snapshot):
+        raise evaluate_knowledge.Refused(
+            "Chunk positions are ambiguous", ["chunks 1 and 2 share the position x, page 1, chunk 1"]
+        )
+
+    monkeypatch.setattr(evaluate_knowledge, "chunk_positions", ambiguous)
+    output_path = tmp_path / "results.json"
+
+    assert run(write_dataset(tmp_path, raw_dataset(corpus)), output_path) == 2
+
+    printed = capsys.readouterr().out
+    assert "Refused: Chunk positions are ambiguous. Nothing was evaluated." in printed
+    assert "chunks 1 and 2 share the position" in printed
+    assert not output_path.exists()
+
+
+def test_timer_measures_each_call_and_leaves_the_retriever_alone(monkeypatch):
+    clock = iter([10.0, 10.25, 20.0, 21.5])
+    monkeypatch.setattr(evaluate_knowledge.time, "perf_counter", lambda: next(clock))
+    calls = []
+
+    def retriever(question, k):
+        calls.append((question, k))
+        return [4, 2, 9]
+
+    seconds = []
+    wrapped = evaluate_knowledge.timed(retriever, seconds)
+
+    assert wrapped("first question", 5) == [4, 2, 9]
+    assert wrapped("second question", 3) == [4, 2, 9]
+    assert calls == [("first question", 5), ("second question", 3)]
+    assert seconds == [0.25, 1.5]
+
+
+def test_latency_summary():
+    assert evaluate_knowledge.summarise_latency([0.1, 0.2, 0.6]) == {
+        "calls": 3,
+        "mean_seconds": 0.3,
+        "median_seconds": 0.2,
+        "max_seconds": 0.6,
+    }
+    assert evaluate_knowledge.summarise_latency([0.4, 0.1, 0.2, 0.3])["median_seconds"] == 0.25
+
+
+def test_latency_is_recorded_for_every_question(corpus, tmp_path, capsys):
+    report = run_report(corpus, tmp_path)
+
+    for note in ("Loading the models", "building the BM25 index", "not included"):
+        assert note in report["latency_note"]
+
+    for result in report["retrievers"].values():
+        answerable = [e["latency_seconds"] for e in result["per_question"].values()]
+        unanswerable = [e["latency_seconds"] for e in result["unanswerable"].values()]
+        every = answerable + unanswerable
+
+        assert (len(answerable), len(unanswerable)) == (4, 1)
+        assert all(seconds >= 0 for seconds in every)
+
+        latency = result["latency"]
+        assert latency["calls"] == 5
+        assert latency["max_seconds"] == max(every)
+        assert latency["mean_seconds"] == pytest.approx(sum(every) / 5, abs=1e-5)
+        assert min(every) <= latency["median_seconds"] <= latency["max_seconds"]
+
+    printed = capsys.readouterr().out
+    assert "Seconds per retriever call (model loading and BM25 index build excluded)" in printed
+
+
+def test_latency_that_cannot_be_matched_to_questions_is_refused(corpus):
+    dataset = parse_knowledge_dataset(raw_dataset(corpus))
+
+    with pytest.raises(evaluate_knowledge.Refused) as refusal:
+        evaluate_knowledge.add_latency("Vector", {}, dataset, [0.1, 0.2])
+
+    assert refusal.value.problems == ["Vector: 2 retriever calls for 5 questions"]
+
+
+def test_results_record_what_produced_them(corpus, tmp_path):
+    dataset_path = write_dataset(tmp_path, raw_dataset(corpus))
+    output_path = tmp_path / "results.json"
+
+    assert run(dataset_path, output_path) == 0
+
+    report = json.loads(output_path.read_text())
+    information = report["run"]
+
+    assert re.fullmatch(r"[0-9a-f]{40}", information["git_commit"])
+    assert information["git_working_tree_clean"] in (True, False)
+    assert information["dataset_sha256"] == hashlib.sha256(dataset_path.read_bytes()).hexdigest()
+    assert report["corpus_fingerprint_sha256"] == json.loads(dataset_path.read_text())["corpus"][
+        "fingerprint_sha256"
+    ]
+    assert information["python"] == platform.python_version()
+    assert set(information["packages"]) == set(evaluate_knowledge.RECORDED_PACKAGES)
+    assert information["packages"]["sentence-transformers"]
+    assert information["packages"]["torch"]
+    assert information["postgresql"]
+    assert information["pgvector_extension"]
+
+    # The fakes report no snapshot and no device; the identifiers are the frozen ones.
+    assert information["embedding_model"] == {
+        "name": "sentence-transformers/all-MiniLM-L6-v2",
+        "loaded_revision": None,
+        "device": None,
+        "configured_revision": "main",
+    }
+    assert information["cross_encoder"] == {
+        "name": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+        "loaded_revision": None,
+        "device": None,
+    }
+
+    assert report["k"] == 5
+    assert report["retrieval_configuration"] == asdict(FROZEN_BASELINE)
+    assert report["retrieval_configuration"] == {
+        "embedding_model_name": "sentence-transformers/all-MiniLM-L6-v2",
+        "embedding_model_revision": "main",
+        "reranker_model_name": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+        "candidate_k": 20,
+        "rrf_k": 60,
+        "vector_weight": 1.0,
+        "bm25_weight": 1.0,
+        "bm25_k1": 1.5,
+        "bm25_b": 0.75,
+        "top_k": 5,
+    }
+
+
+def test_results_expose_no_paths_or_credentials(corpus, tmp_path):
+    output_path = tmp_path / "results.json"
+
+    assert run(write_dataset(tmp_path, raw_dataset(corpus)), output_path) == 0
+
+    written = output_path.read_text()
+    url = corpus.kw["bind"].url
+
+    for private in (str(Path.home()), str(tmp_path), str(evaluate_knowledge.REPOSITORY)):
+        assert private not in written
+
+    if url.password:
+        assert url.password not in written
+
+    assert "password" not in written.lower()
+    assert url.host is None or f'"{url.host}"' not in written
+
+
+def test_loaded_model_revision_and_device_are_reported():
+    class Card:
+        base_model_revision = "abc123"
+
+    class Loaded:
+        model_card_data = Card()
+        device = "mps:0"
+
+    assert evaluate_knowledge.describe_model("some/model", Loaded()) == {
+        "name": "some/model",
+        "loaded_revision": "abc123",
+        "device": "mps:0",
+    }
+
+
+ADDED_BY_THE_RUNNER = {"relevant_positions", "retrieved_positions", "latency_seconds"}
+
+
+def test_runner_additions_leave_the_evaluator_results_unchanged(corpus, tmp_path):
+    """Positions, latency and run information are added beside the scores, not into them."""
+
+    report = run_report(corpus, tmp_path)
+
+    dataset = parse_knowledge_dataset(raw_dataset(corpus))
+    snapshot = load_corpus_snapshot(corpus)
+    pipeline = build_retrieval_pipeline(
+        corpus, embedding_model=FakeEmbeddingModel(), cross_encoder=FakeCrossEncoder()
+    )
+
+    for name, retriever in (
+        ("Vector", pipeline.vector),
+        ("BM25", pipeline.bm25),
+        ("Hybrid RRF", pipeline.hybrid),
+        ("Hybrid + reranker", pipeline.reranked),
+    ):
+        expected = evaluate_knowledge_retriever(
+            dataset,
+            resolve_relevant_chunks(dataset, snapshot),
+            snapshot.chunk_documents(),
+            retriever,
+            5,
+        )
+        result = report["retrievers"][name]
+
+        assert result["k"] == expected["k"]
+        assert result["summary"] == expected["summary"]
+        assert result["by_category"] == expected["by_category"]
+        assert set(result) - set(expected) == {"latency"}
+
+        for group in ("per_question", "unanswerable"):
+            assert list(result[group]) == list(expected[group])
+
+            for question_id, entry in result[group].items():
+                assert set(entry) - set(expected[group][question_id]) <= ADDED_BY_THE_RUNNER
+                assert {
+                    key: value for key, value in entry.items() if key not in ADDED_BY_THE_RUNNER
+                } == expected[group][question_id]
+
+        # Unanswerable questions are still retrieved for and still carry no score.
+        assert set(result["unanswerable"]["kq005"]) == {
+            "retrieved_chunk_ids",
+            "retrieved_document_ids",
+            "retrieved_positions",
+            "latency_seconds",
+        }
 
 
 # --- The V2 benchmark is untouched -------------------------------------------
