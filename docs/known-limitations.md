@@ -41,6 +41,7 @@ Current as of Stage 1 (2026-12-05).
 - **No knowledge corpus results yet.** The evaluation framework and the v1 question dataset for the PM corpus exist (`docs/knowledge-evaluation.md`); no baseline has been run.
 - **The knowledge dataset is small and labelled by one reader.** 32 answerable questions over 26 of 42 documents, with no second labeller. The school category rests on a single French document.
 - **The chunking configuration in a fingerprint is declared, not measured.** The database does not record how chunks were produced; the fingerprint's text hashes detect a corpus that was chunked differently.
+- **Model revisions are recorded, not pinned.** Both models are loaded at their default revision. The knowledge evaluation records which snapshot was loaded; nothing stops a later run from loading a newer one.
 - **Unanswerable questions cannot be scored.** Retrieval returns no scores, so nothing measures whether the system would decline to answer.
 - **Chunk IDs in the dataset are database IDs.** Re-ingesting the book into a fresh database gives the same IDs only if it is the first document ingested. Otherwise the labels no longer match.
 

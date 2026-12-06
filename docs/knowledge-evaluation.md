@@ -140,7 +140,43 @@ Precision, recall, F1 and reciprocal rank are computed by the V2 function `evalu
 
 **Reading precision.** A question with one relevant chunk can score at most 0.2 on precision@5. Many documents in this corpus are a single chunk, so recall, MRR and the hit rates are the informative numbers.
 
-Results are reported overall, per category, and per question keyed by question ID. The optional results file records chunk IDs, document IDs and metrics, and no question or chunk text.
+Results are reported overall, per category, and per question keyed by question ID.
+
+## Results file
+
+`--output <path>` writes everything the run produced as JSON. It holds no question text and no chunk text.
+
+For each of the four retrievers:
+
+- `summary` and `by_category`: the averages above.
+- `per_question`, keyed by question ID: the six per-question values, `relevant_chunk_ids` with `relevant_positions`, and `retrieved_chunk_ids` with `retrieved_document_ids` and `retrieved_positions`, all in rank order.
+- `unanswerable`, keyed by question ID: the retrieved IDs, documents and positions, and no score.
+- `latency` and a `latency_seconds` on every question.
+
+**Positions.** A position is `{document_id, page, chunk_index}`, the same form the dataset's labels use. Chunk IDs belong to one ingestion; positions stay meaningful if the corpus is ingested again. They come from the same corpus snapshot that resolves the labels. The run is refused, before any retrieval, if a chunk ID appears twice in the snapshot or two chunks share a position, and it is refused if a retrieved or relevant chunk has no position.
+
+**Latency.** Each retriever call is timed with `time.perf_counter`, and the file gives the mean, median and maximum per retriever over all 40 questions.
+
+- Loading the two models and building the BM25 index happen before the first call and are **not** included.
+- The first calls include model warm-up.
+- Hybrid RRF calls vector search and BM25 itself, and the reranker calls Hybrid RRF itself, so their times include those stages.
+- These are wall-clock times from one pass on one machine. They show the relative cost of the stages, not a performance guarantee.
+
+The timer wraps the retriever from outside. The retrievers, the order in which they are called and the scores are unchanged; a test compares the runner's results with the evaluator's own.
+
+**What produced the results** (`run`, `k`, `retrieval_configuration`, `corpus_fingerprint_sha256`):
+
+| Field | Content |
+|---|---|
+| `git_commit`, `git_working_tree_clean` | The commit of the code that ran, and whether the working tree matched it. |
+| `dataset_sha256` | SHA256 of the dataset file's bytes. |
+| `python`, `platform`, `packages` | Python version, operating system and architecture, and the versions of sentence-transformers, transformers, torch, huggingface-hub, numpy, sqlalchemy, pgvector and psycopg. |
+| `postgresql`, `pgvector_extension` | Server and extension versions. |
+| `embedding_model`, `cross_encoder` | Model identifier, the snapshot revision the library actually loaded, and the device it ran on. |
+
+No file path, host name, user name, credential or environment value is recorded.
+
+The model revisions are recorded, not pinned: the code loads the embedding model at `main` and the cross-encoder at its default revision, as the V2 benchmark does. A run on another machine can therefore load a different snapshot; the recorded revision shows whether it did. Scores from different devices (CPU, GPU) can differ in the last decimal places, which can reorder near-ties.
 
 ## Unanswerable questions
 
