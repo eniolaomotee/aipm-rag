@@ -1,0 +1,862 @@
+{
+  "dataset": "knowledge_questions_v1",
+  "corpus": {
+    "database": "aipm_rag_knowledge",
+    "documents": 42,
+    "chunks": 193,
+    "chunk_size": 300,
+    "overlap": 50,
+    "fingerprint_sha256": "603d5f45c9cc63a80e27d6b95badf9ae967b4a7167870cb035452ed4d77e55b2"
+  },
+  "questions": [
+    {
+      "id": "kq001",
+      "question": "What does the critical thinking white paper actually mean by 'critical thinking'?",
+      "category": "general",
+      "question_type": "definition",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Bringing the normally unnoticed parts of your own reasoning into conscious view and taking control of how you think, so that you understand what feeds your thinking and the route it takes. Doing so lets you manage hidden influences on decisions, recognise what you do not know, and decide better.",
+      "relevant_documents": [
+        "pm-general/critical-thinking"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/critical-thinking",
+          "page": 2,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Page 2, first chunk opens with the paper's definition and its consequences for decision making. The second chunk of that page only repeats the closing lines about judging other people's reasoning and the author credit, so it is not labelled. Other pages discuss components, history and standards rather than defining the term."
+    },
+    {
+      "id": "kq002",
+      "question": "How is weak-sense critical thinking different from strong-sense critical thinking?",
+      "category": "general",
+      "question_type": "comparison",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Weak-sense critical thinking is self-centred: it applies careful analysis only to part of the argument, ignores opposing views and aims to win, often through emotional appeals and trickery; its traditional name is sophistry. Strong-sense critical thinking is fair-minded: it takes the ethics of reasoning seriously, includes other people's viewpoints, acknowledges good reasoning in others and changes its position when shown better reasoning.",
+      "relevant_documents": [
+        "pm-general/critical-thinking"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/critical-thinking",
+          "page": 13,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "pm-general/critical-thinking",
+          "page": 13,
+          "chunk_index": 2
+        }
+      ],
+      "rationale": "Page 13, first chunk defines the weak sense, explains why it is unbalanced and names it sophistry. Page 13, second chunk describes what weak-sense thinkers do to win arguments and then characterises strong-sense thinkers. Both are needed for the full contrast. A keyword search for both terms found no other chunk."
+    },
+    {
+      "id": "kq003",
+      "question": "What stages does the white paper on productive meetings break meeting management into?",
+      "category": "general",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Planning, preparation, process management and follow-up.",
+      "relevant_documents": [
+        "pm-general/got-to-have-meeting"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/got-to-have-meeting",
+          "page": 2,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "pm-general/got-to-have-meeting",
+          "page": 3,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "pm-general/got-to-have-meeting",
+          "page": 4,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Three chunks support the answer. Page 2, first chunk is the introduction and names all the stages in one sentence, so it is sufficient alone. Page 3, first chunk gives numbered headings and short definitions for the first two stages, and page 4, first chunk does the same for the last two; each supplies half of the answer and the pair together supply all of it, so both are labelled. Page 5, first chunk only refers to the stages and then starts the detailed section on the first one, so it is not labelled. Page 3, second chunk and the chunks on pages 10, 13 and 15 carry at most one stage heading each and are not labelled."
+    },
+    {
+      "id": "kq004",
+      "question": "What categories should I sort meeting invitees into, and how should the most important group be handled?",
+      "category": "general",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Three categories: essential, desirable and optional. Essential people are those without whom the meeting has no point; it is postponed or cancelled if they do not commit, and they are contacted repeatedly during preparation to secure their agreement. The other two groups are invited but their attendance is not critical, and people should be told which group they are in.",
+      "relevant_documents": [
+        "pm-general/got-to-have-meeting"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/got-to-have-meeting",
+          "page": 7,
+          "chunk_index": 2
+        },
+        {
+          "document_id": "pm-general/got-to-have-meeting",
+          "page": 8,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Page 7, second chunk names the three categories and explains how essential participants are treated. Page 8 states that the participant register lists people under the same three categories, which independently supports the first half of the answer. Page 7, first chunk only hints at three kinds of attendee without naming the categories and is not labelled."
+    },
+    {
+      "id": "kq005",
+      "question": "We cannot split a full-day meeting over two days. How should lunch and breaks be scheduled?",
+      "category": "general",
+      "question_type": "procedure",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Plan a two-hour lunch and a quarter-hour break in every hour. Breaks make the working time more productive. If the evening is free, do not lengthen the day; spread the eight hours out and leave the afternoon free, since it is the least productive part of the day.",
+      "relevant_documents": [
+        "pm-general/got-to-have-meeting"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/got-to-have-meeting",
+          "page": 9,
+          "chunk_index": 2
+        }
+      ],
+      "rationale": "Page 9, second chunk gives the lunch and break guidance. Page 9, first chunk ends just before the recommendation (it stops mid-sentence), so it does not contain the answer. Keyword searches for lunch and break lengths found no other chunk."
+    },
+    {
+      "id": "kq006",
+      "question": "What can an organisation do to get staff to actually adopt new meeting guidelines?",
+      "category": "general",
+      "question_type": "procedure",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Introduce them visibly and formally: involve everyone from senior management down, have managers lead by example, discuss the value with staff and seek their agreement, train facilitators, state expectations and goals, make clear it is not punitive, build the practice into normal process and objectives, and provide templates. Then reinforce adoption: make good meetings an organisational goal, hold each other accountable, use light-hearted penalties for lateness, recognise good facilitators, measure adoption and its effect, display the guidelines in meeting rooms and use peer pressure.",
+      "relevant_documents": [
+        "pm-general/good-meetings-practice-document"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/good-meetings-practice-document",
+          "page": null,
+          "chunk_index": 4
+        },
+        {
+          "document_id": "pm-general/good-meetings-practice-document",
+          "page": null,
+          "chunk_index": 5
+        }
+      ],
+      "rationale": "The fourth chunk contains the rollout actions (high profile, management example, formal rollout, training, templates). The fifth chunk repeats the end of that list and contains the whole list of actions for encouraging adoption. The third chunk only starts the section heading and the sixth holds only the tail of one bullet and web links, so neither is labelled."
+    },
+    {
+      "id": "kq007",
+      "question": "In the risk management plan's scoring table, which probability range goes with each score from 4 down to 1?",
+      "category": "general",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Score 4 is highly likely, 76 to 100 percent; score 3 is likely, 51 to 75 percent; score 2 is somewhat likely, 26 to 50 percent; score 1 is unlikely, 0 to 25 percent.",
+      "relevant_documents": [
+        "pm-general/risk-management-plan"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/risk-management-plan",
+          "page": null,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "pm-general/risk-management-plan",
+          "page": null,
+          "chunk_index": 2
+        }
+      ],
+      "rationale": "The scoring table is split across the two chunks of this document. The first chunk has the rows for scores 4, 3 and 2; the second repeats 3 and 2 and adds the row for score 1. Both are required for the complete scale. The percentage ranges appear in no other document; the risk response plan template uses a different scale."
+    },
+    {
+      "id": "kq008",
+      "question": "What is the difference between a risk and an issue according to the project workbook?",
+      "category": "general",
+      "question_type": "comparison",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "A risk is an uncertain event that may occur, whereas an issue is an unplanned event that has already occurred. Risks are identified, assessed, prioritised and given mitigation and contingency plans and owners in the risk matrix; issues are recorded and monitored in the issues log.",
+      "relevant_documents": [
+        "pm-general/project-workbook"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/project-workbook",
+          "page": 1,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Sheet 1 (the information sheet), first chunk describes the Risks and Issues sheets and gives the two parenthetical definitions. The Risks and Issues sheets themselves (sheets 7 and 8) and the stand-alone risk register contain only column headings and prompts, not the distinction, so they are not labelled."
+    },
+    {
+      "id": "kq009",
+      "question": "What do the codes C1, C2, I, R, A, N and O stand for in the resource assignment matrix?",
+      "category": "general",
+      "question_type": "definition",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "C1 is the primary creator of a deliverable and C2 a contributor to it; I means input is required from that resource; R reviews the deliverable; A approves it; N is notified when it is complete; O owns it once complete.",
+      "relevant_documents": [
+        "pm-general/project-workbook"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/project-workbook",
+          "page": 14,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Sheet 14 is the resource assignment matrix and ends with the legend that defines every code. The information sheet describes the purpose of this sheet but not the codes, and a search for the legend wording found no other chunk."
+    },
+    {
+      "id": "kq010",
+      "question": "Which sheet of the project workbook is meant for recording what each stakeholder expects from the project?",
+      "category": "general",
+      "question_type": "locate",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "The Expectations sheet. It is for identifying and tracking stakeholder expectations, and it records a description, the source, whether each item is a must-have, a want or a nice-to-have, and the date it was identified.",
+      "relevant_documents": [
+        "pm-general/project-workbook"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/project-workbook",
+          "page": 1,
+          "chunk_index": 2
+        },
+        {
+          "document_id": "pm-general/project-workbook",
+          "page": 1,
+          "chunk_index": 3
+        },
+        {
+          "document_id": "pm-general/project-workbook",
+          "page": 20,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Sheet 1, second chunk describes the Expectations sheet's purpose; sheet 1, third chunk begins with the same description because of chunk overlap. Sheet 20 is the Expectations sheet itself and shows its columns. The Stakeholder Analysis sheet (sheet 19) covers roles and needs rather than expectations and is not labelled."
+    },
+    {
+      "id": "kq011",
+      "question": "What are the steps of the collaborative negotiation method?",
+      "category": "general",
+      "question_type": "procedure",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Seven steps: build rapport and trust; analyse the situation; frame a bridging question; generate options that benefit both sides; agree objective criteria for judging the options; choose among the options; then close and document what was agreed.",
+      "relevant_documents": [
+        "pm-general/collaborative-methodology-worksheet",
+        "pm-general/collaborative-negotiation-worksheet"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/collaborative-methodology-worksheet",
+          "page": null,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "pm-general/collaborative-negotiation-worksheet",
+          "page": null,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Both worksheets list the same seven steps, so each is sufficient evidence on its own and both are labelled as duplicates. The negotiation worksheet additionally spells out the bridging question and the prerequisites for step four."
+    },
+    {
+      "id": "kq012",
+      "question": "In a cost-benefit analysis, what kinds of cost count as non-recurring and what kinds as recurring?",
+      "category": "general",
+      "question_type": "comparison",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Non-recurring costs are additional development or implementation costs that occur once, such as one-off charges and capital spending. Recurring costs are additional costs that keep occurring, such as monthly facility charges, tax payments and salaries.",
+      "relevant_documents": [
+        "pm-general/cost-benefit-analysis"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/cost-benefit-analysis",
+          "page": null,
+          "chunk_index": 2
+        },
+        {
+          "document_id": "pm-general/cost-benefit-analysis",
+          "page": null,
+          "chunk_index": 3
+        }
+      ],
+      "rationale": "The second and third chunks of the cost-benefit analysis document both contain the prompts for the two cost types with their examples (the section repeats for each alternative). The first chunk is a table of contents, the fourth covers benefits only and the fifth is a comparison table without examples. The workbook's cost-benefit sheet names the two cost types but gives no examples, so it is not labelled."
+    },
+    {
+      "id": "kq013",
+      "question": "Which project constraints does a flexibility matrix ask me to rank?",
+      "category": "general",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Scope, schedule and cost. The project charter ranks them as most, moderately or least flexible.",
+      "relevant_documents": [
+        "pm-general/project-charter",
+        "pm-general/project-workbook"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/project-charter",
+          "page": null,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "pm-general/project-workbook",
+          "page": 3,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "The project charter's first chunk contains the flexibility matrix with its three rows and the three flexibility levels. The workbook's minicharter (sheet 3) contains the same matrix with the same three constraints, so it is equivalent evidence. The charter's second chunk does not reach this section. A search for the term found no other chunk."
+    },
+    {
+      "id": "kq014",
+      "question": "When observing how a team works together, which styles of influence should I look out for?",
+      "category": "general",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Four styles: autocratic, peacemaker, laissez-faire and democratic.",
+      "relevant_documents": [
+        "pm-general/groups-checklist"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/groups-checklist",
+          "page": null,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "The group observation checklist is a single chunk and lists these four items under its influence-styles heading. A search for the style names found no other chunk."
+    },
+    {
+      "id": "kq015",
+      "question": "How should issue numbers be formatted in the issue log template?",
+      "category": "template",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "As the date the issue was logged, written year-month-day in six digits, followed by a letter that orders the issues logged that day; the first issue logged on 11 March 2002 would be 020311a.",
+      "relevant_documents": [
+        "templates/issue-log-template"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "templates/issue-log-template",
+          "page": 2,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Sheet 2 of the issue log is its definitions sheet and gives the numbering format with an example. Sheet 1 only refers the reader to the definitions. The risk response plan template uses the same pattern for risk identifiers, but that is about risks, not issues, so it is not labelled."
+    },
+    {
+      "id": "kq016",
+      "question": "What does a yellow status mean on the monthly status report template, compared with green and red?",
+      "category": "template",
+      "question_type": "definition",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Yellow means caution: the project has drifted a little from plan but is expected to recover. Green means controlled: within budget and scope and on schedule. Red means critical: significantly late, forecast to be well over budget, or doing out-of-scope work.",
+      "relevant_documents": [
+        "templates/monthly-status-report-template"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "templates/monthly-status-report-template",
+          "page": null,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "The first chunk of the monthly status report contains the three status labels and the three numbered definitions. The second chunk covers milestones, plans and signatures only. The workbook's stoplight sheet was checked and does not define the colours."
+    },
+    {
+      "id": "kq017",
+      "question": "How do I work out the present value of an amount I will receive in a future year?",
+      "category": "template",
+      "question_type": "procedure",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Divide the future value by one plus the interest rate raised to the number of periods. For net present value across several years, the template says to use the spreadsheet NPV function with the rate and the range of cash-flow cells.",
+      "relevant_documents": [
+        "templates/net-present-value-template"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "templates/net-present-value-template",
+          "page": null,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "The net present value template is one chunk and states the present value formula and the spreadsheet function. The workbook's cost-benefit sheet has present and future value cells but no formula, and the cost-benefit analysis document only names net present value in a table heading, so neither is labelled."
+    },
+    {
+      "id": "kq018",
+      "question": "When does a project count as an enterprise project on the project charter form?",
+      "category": "template",
+      "question_type": "definition",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "When it has a significant impact on three or more departments.",
+      "relevant_documents": [
+        "templates/project-charter-form-template"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "templates/project-charter-form-template",
+          "page": null,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "The first chunk of the charter form holds the general project information section with this definition. A search for the term found no other chunk in the corpus."
+    },
+    {
+      "id": "kq019",
+      "question": "How is a risk score worked out in the risk response plan template?",
+      "category": "template",
+      "question_type": "procedure",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Multiply the impact score by the probability. Impact is scored 1, 3, 5, 7 or 9 from very low to very high, and probability on a matching scale from 0.1 to 0.9 in steps of 0.2. Priority is then set by the cut-offs on the priority chart sheet.",
+      "relevant_documents": [
+        "templates/risk-response-plan-template"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "templates/risk-response-plan-template",
+          "page": 4,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Sheet 4 is the definitions sheet and states the scales and the multiplication rule. The register sheets show a worked example row and the priority chart shows the resulting grid, but neither states the rule, so they are not labelled (see uncertainties)."
+    },
+    {
+      "id": "kq020",
+      "question": "If the project charter and the scope statement disagree, which one takes precedence?",
+      "category": "template",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "The scope statement. Where the two differ, the scope statement is treated as authoritative.",
+      "relevant_documents": [
+        "templates/scope-statement-lite-template",
+        "templates/scope-statement-template"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "templates/scope-statement-lite-template",
+          "page": null,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "templates/scope-statement-template",
+          "page": null,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "The first chunk of the full scope statement template and the first chunk of the lite version both carry the same note, so both are labelled as duplicate evidence. The instructions document for the scope statement was checked and does not repeat the note."
+    },
+    {
+      "id": "kq021",
+      "question": "What do the high, medium and low priority levels mean in the use case template?",
+      "category": "template",
+      "question_type": "definition",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "High: the use case is central to what the application is for, and if it failed the whole system would be unusable. Medium: it matters, and a failure would be seriously disruptive although the application could still be used. Low: a failure would be only a minor nuisance.",
+      "relevant_documents": [
+        "templates/use-case-template"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "templates/use-case-template",
+          "page": null,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "The first chunk of the use case template defines the three levels in its priority field. The second chunk covers post-conditions onward. Other templates use high, medium and low for issues and risks with different meanings."
+    },
+    {
+      "id": "kq022",
+      "question": "Which template should I use to record what has to be completed and accepted before a project can move to its next phase?",
+      "category": "template",
+      "question_type": "locate",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "The phase exit plan. For each phase it lists exit criteria, meaning which deliverables need acceptance and which tasks need finishing before moving on; for example, initiation ends when the charter is approved and a project manager assigned. The project plan template lists it as the document that confirms each phase is finished, reviewed and signed off.",
+      "relevant_documents": [
+        "templates/phase-exit-plan-template",
+        "templates/project-plan-template"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "templates/phase-exit-plan-template",
+          "page": null,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "templates/project-plan-template",
+          "page": null,
+          "chunk_index": 3
+        }
+      ],
+      "rationale": "The phase exit plan template is one chunk and states its purpose with sample criteria per phase. The third chunk of the project plan template describes the same document's purpose. The scope statement instructions only mention it as something to link to, which does not explain what it is, so those chunks are not labelled."
+    },
+    {
+      "id": "kq023",
+      "question": "Combien de caractères mon mot de passe doit-il contenir au minimum, et quels types de caractères faut-il utiliser ?",
+      "category": "school",
+      "question_type": "fact",
+      "language": "fr",
+      "answerable": true,
+      "expected_answer": "Au moins douze caractères, en mélangeant majuscules, minuscules, chiffres et caractères spéciaux. Il doit aussi être difficile à deviner, réservé au compte de l'école et ne jamais être communiqué à qui que ce soit.",
+      "relevant_documents": [
+        "school/charte-informatique-fr"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "school/charte-informatique-fr",
+          "page": 3,
+          "chunk_index": 2
+        }
+      ],
+      "rationale": "Page 3, second chunk contains the password rules (length, character types, complexity, no reuse, never shared). Page 3, first chunk only says a reliable password must be used, and page 4 covers changing a compromised password, so neither is labelled."
+    },
+    {
+      "id": "kq024",
+      "question": "Que se passe-t-il si je refuse d'installer le logiciel demandé pour un examen à distance ?",
+      "category": "school",
+      "question_type": "procedure",
+      "language": "fr",
+      "answerable": true,
+      "expected_answer": "L'étudiant qui ne donne pas son consentement doit alors passer l'examen sur place, dans les locaux de l'école.",
+      "relevant_documents": [
+        "school/charte-informatique-fr"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "school/charte-informatique-fr",
+          "page": 6,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Page 6, first chunk covers remote exams and states the consequence of refusing consent. Page 6, second chunk starts at remote classes and does not contain this rule."
+    },
+    {
+      "id": "kq025",
+      "question": "Au bout de combien de temps d'inactivité mon compte est-il désactivé, et suis-je prévenu avant ?",
+      "category": "school",
+      "question_type": "fact",
+      "language": "fr",
+      "answerable": true,
+      "expected_answer": "Après cinq ans sans connexion. Le titulaire est averti à l'avance par un e-mail envoyé à son adresse personnelle ; un compte désactivé peut ensuite être supprimé sans autre information.",
+      "relevant_documents": [
+        "school/charte-informatique-fr"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "school/charte-informatique-fr",
+          "page": 3,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Page 3, first chunk states the inactivity period, the prior warning and possible later deletion. A search for the inactivity wording found no other chunk. Page 2 covers a different case (access removed when leaving without a diploma) and is not labelled."
+    },
+    {
+      "id": "kq026",
+      "question": "Is multi-factor authentication compulsory for student accounts, and how is the second step done?",
+      "category": "school",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Yes, it is required for all student accounts. Besides the usual password, the student confirms the sign-in on a personal device, either with the Microsoft Authenticator app or by text message.",
+      "relevant_documents": [
+        "school/charte-informatique-fr"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "school/charte-informatique-fr",
+          "page": 2,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Page 2, first chunk (in French) states that multi-factor authentication is imposed on every student account and names the two confirmation methods. A search for the term found no other chunk. This is a cross-language question: the evidence is French."
+    },
+    {
+      "id": "kq027",
+      "question": "Am I allowed to record a class and share the recording on social media?",
+      "category": "school",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "A student may record classes for strictly personal use unless the teaching staff say otherwise. Copying or distributing a class without express authorisation is forbidden, and classes may not be shared on social networks without prior permission from the teaching staff. Doing so can lead to disciplinary measures as well as legal consequences.",
+      "relevant_documents": [
+        "school/charte-informatique-fr"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "school/charte-informatique-fr",
+          "page": 8,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "school/charte-informatique-fr",
+          "page": 8,
+          "chunk_index": 2
+        }
+      ],
+      "rationale": "Page 8, first chunk allows personal-use recording, forbids unauthorised reproduction or distribution and begins the social-network rule; page 8, second chunk repeats the prohibition, completes the social-network rule with its permission condition and gives the consequences. Together they answer both halves of the question. Page 5 (both chunks, through overlap) has a single related sentence about recording without the teacher's authorisation; it says nothing about sharing and is not needed for this answer, so it was considered and left unlabelled. Cross-language question: the evidence is French."
+    },
+    {
+      "id": "kq028",
+      "question": "If IT administrators suspect I have broken the IT charter, can they look at my private files, and what safeguards apply?",
+      "category": "school",
+      "question_type": "procedure",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Yes. Administrators are bound by confidentiality but have a right of investigation when a breach is suspected, and may access private data held on the school's resources such as e-mails, files and connection logs. Unless there is a real risk that evidence would be destroyed, the student is told beforehand, the search is carried out in their presence and a formal written record is made. Findings can be used in disciplinary or criminal proceedings and passed to school management or the police.",
+      "relevant_documents": [
+        "school/charte-informatique-fr"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "school/charte-informatique-fr",
+          "page": 7,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "school/charte-informatique-fr",
+          "page": 7,
+          "chunk_index": 2
+        }
+      ],
+      "rationale": "Page 7, first chunk states the confidentiality duty, the right of investigation and the start of the access rule. Page 7, second chunk gives the access rule in full, the prior information and presence safeguards, and how the findings may be used. Both are needed. Page 6 mentions referral to the disciplinary board only. Cross-language question: the evidence is French."
+    },
+    {
+      "id": "kq029",
+      "question": "How soon do the meeting practice guidelines and the minutes template each say minutes should go out, and what else does the template require?",
+      "category": "multi_evidence",
+      "question_type": "comparison",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Both point to 24 hours: the practice guidelines suggest sending minutes to participants shortly after the meeting, giving 24 hours as the example, and the template says to publish them within 24 hours. The template also asks for the minutes to be posted somewhere all stakeholders can reach, e-mailed to all stakeholders with the action items in the message body, and for the action items to be reviewed at the next meeting.",
+      "relevant_documents": [
+        "pm-general/good-meetings-practice-document",
+        "templates/meeting-minutes-template"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/good-meetings-practice-document",
+          "page": null,
+          "chunk_index": 3
+        },
+        {
+          "document_id": "templates/meeting-minutes-template",
+          "page": null,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "The third chunk of the practice document has the follow-up section with the timing suggestion. The minutes template (one chunk) opens with its guidelines. Evidence from both documents is needed to compare them. A search for the time limit found no other chunk; the white paper on productive meetings discusses meeting records without a deadline."
+    },
+    {
+      "id": "kq030",
+      "question": "How are the SWOT outline and the SWOT worksheet meant to be used together?",
+      "category": "multi_evidence",
+      "question_type": "procedure",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Start with the outline: it lists parameters such as skills, costs, operations or finance, and for each one you note what you believe about strengths, weaknesses, opportunities and threats. Use it to pick out the parameters that matter most and need deeper analysis, then record the results of that analysis in the four quadrants of the worksheet.",
+      "relevant_documents": [
+        "templates/swot-outline-template",
+        "templates/swot-worksheet-template"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "templates/swot-outline-template",
+          "page": null,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "templates/swot-worksheet-template",
+          "page": null,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "The outline template explains how to fill in the table and lists the parameters. The worksheet template explains that it is used alongside the outline, what the outline is for and where results are recorded. Each is a single chunk and neither is sufficient alone."
+    },
+    {
+      "id": "kq031",
+      "question": "What are sponsors expected to approve in the communication, cost and risk management plans?",
+      "category": "multi_evidence",
+      "question_type": "comparison",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "In the communication management plan, sponsors approve the plan itself. In the cost management plan they approve the plan and the budget. In the risk management plan they approve the risk thresholds and the plan.",
+      "relevant_documents": [
+        "pm-general/communication-management-plan",
+        "pm-general/cost-management-plan",
+        "pm-general/risk-management-plan"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "pm-general/communication-management-plan",
+          "page": null,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "pm-general/cost-management-plan",
+          "page": null,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "pm-general/risk-management-plan",
+          "page": null,
+          "chunk_index": 1
+        }
+      ],
+      "rationale": "Each plan has a roles and responsibilities table with a sponsor row: the communication management plan (one chunk), the cost management plan (one chunk) and the first chunk of the risk management plan. The risk plan's second chunk starts after that table. All three are needed. A search for the approval wording found only these three chunks."
+    },
+    {
+      "id": "kq032",
+      "question": "In the project plan template, which documents are baseline documents and which are subsidiary planning documents?",
+      "category": "multi_evidence",
+      "question_type": "comparison",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Baseline documents, which change only after review and approval: scope statement, work breakdown structure, full schedule, milestone schedule, budget, quality plan, risk management plan and change management plan. Subsidiary planning documents, which the project manager may update as needed: risk response plan, change request log, resource plan, cost-benefit analysis and ROI, procurement plan, communications plan, configuration management plan and phase exit plan.",
+      "relevant_documents": [
+        "templates/project-plan-template"
+      ],
+      "relevant_chunks": [
+        {
+          "document_id": "templates/project-plan-template",
+          "page": null,
+          "chunk_index": 1
+        },
+        {
+          "document_id": "templates/project-plan-template",
+          "page": null,
+          "chunk_index": 2
+        },
+        {
+          "document_id": "templates/project-plan-template",
+          "page": null,
+          "chunk_index": 3
+        }
+      ],
+      "rationale": "The list runs across all three chunks. The first has the baseline heading and its first items; the second finishes the baseline list and starts the subsidiary list under its heading; the third holds the remaining subsidiary documents. No single chunk has both lists in full."
+    },
+    {
+      "id": "kq033",
+      "question": "How do I calculate the CPI and SPI values shown on the portfolio review sheet?",
+      "category": "unanswerable",
+      "question_type": "procedure",
+      "language": "en",
+      "answerable": false,
+      "expected_answer": "The corpus does not contain enough evidence to answer this. The workbook only uses CPI and SPI as labels; no formula, definition or earned value method is given.",
+      "relevant_documents": [],
+      "relevant_chunks": [],
+      "rationale": "Missing: the definitions and formulas for the cost and schedule performance indices (earned value, planned value, actual cost). Checked by reading the workbook's information sheet and portfolio review sheet, where the abbreviations appear only as a description and as column headings, and by keyword searches for the abbreviations and for earned value across all 193 chunks (the abbreviations occur in those two chunks only; earned value does not occur)."
+    },
+    {
+      "id": "kq034",
+      "question": "Why does the net present value template use 6.69% as its second interest rate?",
+      "category": "unanswerable",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": false,
+      "expected_answer": "The corpus does not contain enough evidence to answer this. The template itself asks what the significance of that rate is and leaves the question open.",
+      "relevant_documents": [],
+      "relevant_chunks": [],
+      "rationale": "Missing: any explanation of the rate (for example that it is a break-even or internal rate of return). Checked by reading the template, which poses the question as an exercise without answering it, and by keyword searches for the figure, for internal rate of return and for discount rate across the corpus; the figure occurs only in that one chunk and the other terms do not occur. The related calculator documents were not ingested."
+    },
+    {
+      "id": "kq035",
+      "question": "How many rounds of estimating does the Delphi technique involve, and should the estimates be anonymous?",
+      "category": "unanswerable",
+      "question_type": "procedure",
+      "language": "en",
+      "answerable": false,
+      "expected_answer": "The corpus does not contain enough evidence to answer this. The workbook provides a Delphi exercise form but does not describe how the technique is run.",
+      "relevant_documents": [],
+      "relevant_chunks": [],
+      "rationale": "Missing: a description of the Delphi process (rounds, anonymity, convergence). Checked by reading the workbook's information sheet, which says only that the sheet develops task estimates through the technique, and the Delphi sheet (sheet 24, three chunks), which holds only a grid of team-member estimates. Keyword searches for the technique's name, rounds and anonymity found nothing else relevant."
+    },
+    {
+      "id": "kq036",
+      "question": "What is the difference between a fixed-price and a time-and-materials contract, and when should each be used?",
+      "category": "unanswerable",
+      "question_type": "comparison",
+      "language": "en",
+      "answerable": false,
+      "expected_answer": "The corpus does not contain enough evidence to answer this. Both appear only as tick-box options on a charter form, with no explanation.",
+      "relevant_documents": [],
+      "relevant_chunks": [],
+      "rationale": "Missing: definitions of the contract types and guidance on choosing between them. Checked by reading the charter form's vendor assistance options, where the two terms are bare labels, and the scope statement templates, which say a procurement plan will record the contract types required without describing any. Keyword searches for both contract terms and for contract across the corpus found no explanatory text."
+    },
+    {
+      "id": "kq037",
+      "question": "What size or budget makes a project Tier 1, so that the lite scope statement can be used?",
+      "category": "unanswerable",
+      "question_type": "definition",
+      "language": "en",
+      "answerable": false,
+      "expected_answer": "The corpus does not contain enough evidence to answer this. The lite scope statement says it is for Tier 1 small projects but the tiers are never defined.",
+      "relevant_documents": [],
+      "relevant_chunks": [],
+      "rationale": "Missing: the criteria that classify a project into tiers. Checked by reading the lite scope statement and lite charter templates, neither of which gives thresholds (the charter templates ask whether a charter is required without answering), and by keyword searches for tier and small across the corpus; the tier label occurs in one chunk only and the workbook mentions small projects without defining them."
+    },
+    {
+      "id": "kq038",
+      "question": "What formula does the PERT analysis sheet use to turn the minimum, most likely and maximum estimates into a PERT estimate?",
+      "category": "unanswerable",
+      "question_type": "procedure",
+      "language": "en",
+      "answerable": false,
+      "expected_answer": "The corpus does not contain enough evidence to answer this. The sheet shows column headings and empty cells only; the weighting formula is not stated anywhere.",
+      "relevant_documents": [],
+      "relevant_chunks": [],
+      "rationale": "Missing: the PERT weighting formula and the standard deviation calculation. Checked by reading the workbook's information sheet, which says only that the sheet performs the analysis, and the PERT sheet (sheet 23, five chunks), which contains headings and zero values because spreadsheet formulas are not extracted. Keyword searches for optimistic, pessimistic and most likely found only headings."
+    },
+    {
+      "id": "kq039",
+      "question": "Quelles sanctions disciplinaires précises le règlement intérieur prévoit-il, et qui siège au conseil de discipline ?",
+      "category": "unanswerable",
+      "question_type": "fact",
+      "language": "fr",
+      "answerable": false,
+      "expected_answer": "Le corpus ne contient pas assez d'éléments pour répondre. La charte informatique renvoie au règlement intérieur et au conseil de discipline sans en donner le contenu ni la composition.",
+      "relevant_documents": [],
+      "relevant_chunks": [],
+      "rationale": "Missing: the content of the school's internal regulations (the list of disciplinary sanctions and the make-up of the disciplinary board). Checked by reading all nine pages of the IT charter: it says breaches may lead to restricted access, to the disciplinary sanctions set out in the internal regulations and to legal penalties, and that administrators may refer a case to the disciplinary board, but it never details either. Keyword searches for sanction, disciplinary and the regulations' name found only those references. The internal regulations document was held back and is not in the corpus."
+    },
+    {
+      "id": "kq040",
+      "question": "How long does the school keep the logs of my activity on its IT resources?",
+      "category": "unanswerable",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": false,
+      "expected_answer": "The corpus does not contain enough evidence to answer this. The IT charter says administrators may create and consult event logs and record traces of user activity, but gives no retention period.",
+      "relevant_documents": [],
+      "relevant_chunks": [],
+      "rationale": "Missing: a retention period for logs or activity traces. Checked by reading the charter's sections on the administrators' role and on personal data (pages 7 and 8), and by keyword searches for the French words for duration, retention, logs and traces; the only durations stated concern account inactivity, temporary service suspension and the charter's validity."
+    }
+  ]
+}
