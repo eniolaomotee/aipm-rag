@@ -2,7 +2,7 @@
 
 How retrieval is evaluated on the PM knowledge corpus in `aipm_rag_knowledge`. This is separate from the V2 benchmark in [benchmark.md](benchmark.md): different database, different dataset, different scripts. Nothing here reads or changes the V2 data, scripts or results.
 
-Status: the framework and the v1 question dataset (`data/evaluation/knowledge_questions_v1.json`) exist. No baseline has been run on it yet.
+Status: the framework, the v1 question dataset (`data/evaluation/knowledge_questions_v1.json`) and a first baseline (`data/evaluation/results/knowledge_baseline_v1.json`) exist. The numbers are in [Baseline results](#baseline-results-v1).
 
 ## Running it
 
@@ -218,3 +218,105 @@ The unanswerable questions are near-misses: each asks about something the corpus
 For v1, every chunk of the indexed corpus was read before any question was written. For each question, the labelled chunks were chosen by reading, and plain keyword searches over the chunk text were then used to look for the same evidence elsewhere (overlapping neighbours, near-identical forms in two documents). No retriever was run at any point, so the labels cannot favour one. A rationale also names nearby chunks that were considered and left out, and why.
 
 The dataset holds no passages from the corpus. It was checked for runs of consecutive words shared with any chunk; the longest are short lists of terms that an answer has to name.
+
+## Baseline results (v1)
+
+The four frozen retrievers, measured once on the v1 dataset with no change to any algorithm, parameter or model. The full output is `data/evaluation/results/knowledge_baseline_v1.json`.
+
+This is a baseline to compare later changes against. It does not show that retrieval is ready for production use, and it does not show that retrieval works across languages.
+
+### Overall
+
+32 answerable questions, top 5.
+
+| Configuration | P@5 | R@5 | F1@5 | MRR@5 | Chunk hit | Doc hit |
+|---|---:|---:|---:|---:|---:|---:|
+| Vector | 0.2500 | 0.8125 | 0.3713 | 0.6937 | 0.9062 | 1.0000 |
+| BM25 | 0.2438 | 0.7708 | 0.3586 | 0.7344 | 0.8750 | 0.9062 |
+| Hybrid RRF | 0.2500 | 0.8021 | 0.3690 | 0.7016 | 0.9062 | 0.9688 |
+| Hybrid + reranker | 0.2687 | 0.8646 | 0.3973 | 0.8594 | 0.9688 | 0.9688 |
+
+Hybrid RRF with the reranker is the best configuration on every metric except document hit rate, where vector search reaches the right document for all 32 questions. Unlike on the V2 benchmark, hybrid RRF without the reranker does not beat vector search; the school category below is why.
+
+**A reference point for precision.** The dataset labels 53 positions across the 32 answerable questions. Every retriever returned five chunks for every question in this run, so 160 chunks were scored per retriever. If all 53 labelled chunks had been returned, mean P@5 would have been 53 / 160 ≈ 0.33. That figure holds for this dataset and for runs that return five chunks per question. It is not a general ceiling: precision divides by the number of chunks actually returned, so a retriever that returned fewer could score higher.
+
+### By category
+
+| Category (questions) | Configuration | P@5 | R@5 | F1@5 | MRR@5 | Chunk hit | Doc hit |
+|---|---|---:|---:|---:|---:|---:|---:|
+| General (14) | Vector | 0.3000 | 0.8690 | 0.4328 | 0.7286 | 0.9286 | 1.0000 |
+| | BM25 | 0.2714 | 0.7738 | 0.3912 | 0.7440 | 0.9286 | 1.0000 |
+| | Hybrid RRF | 0.3000 | 0.8690 | 0.4328 | 0.6869 | 1.0000 | 1.0000 |
+| | Hybrid + reranker | 0.3000 | 0.8810 | 0.4354 | 0.9167 | 1.0000 | 1.0000 |
+| Templates (8) | Vector | 0.2250 | 0.9375 | 0.3571 | 0.6771 | 1.0000 | 1.0000 |
+| | BM25 | 0.2500 | 1.0000 | 0.3929 | 1.0000 | 1.0000 | 1.0000 |
+| | Hybrid RRF | 0.2250 | 0.9375 | 0.3571 | 0.9375 | 1.0000 | 1.0000 |
+| | Hybrid + reranker | 0.2250 | 0.9375 | 0.3571 | 0.9375 | 1.0000 | 1.0000 |
+| School (6) | Vector | 0.1667 | 0.6667 | 0.2619 | 0.5972 | 0.8333 | 1.0000 |
+| | BM25 | 0.1000 | 0.5000 | 0.1667 | 0.3750 | 0.5000 | 0.5000 |
+| | Hybrid RRF | 0.1000 | 0.5000 | 0.1667 | 0.4167 | 0.5000 | 0.8333 |
+| | Hybrid + reranker | 0.1667 | 0.7500 | 0.2698 | 0.6389 | 0.8333 | 0.8333 |
+| Multi-evidence (4) | Vector | 0.2500 | 0.5833 | 0.3482 | 0.7500 | 0.7500 | 1.0000 |
+| | BM25 | 0.3500 | 0.7083 | 0.4643 | 0.7083 | 1.0000 | 1.0000 |
+| | Hybrid RRF | 0.3500 | 0.7500 | 0.4732 | 0.7083 | 1.0000 | 1.0000 |
+| | Hybrid + reranker | 0.4000 | 0.8333 | 0.5357 | 0.8333 | 1.0000 | 1.0000 |
+
+The school category has three questions in French and three in English, all answered by the same French document:
+
+| School questions | Vector | BM25 | Hybrid RRF | Hybrid + reranker |
+|---|---|---|---|---|
+| French (kq023–kq025): mean recall, chunk hits | 1.00, 3 of 3 | 1.00, 3 of 3 | 1.00, 3 of 3 | 1.00, 3 of 3 |
+| English (kq026–kq028): mean recall, chunk hits | 0.33, 2 of 3 | 0.00, 0 of 3 | 0.00, 0 of 3 | 0.50, 2 of 3 |
+
+With three questions per row, these describe one document and should not be read as rates.
+
+Questions with no labelled chunk in the top 5: vector kq002, kq026, kq031; BM25 kq001, kq026, kq027, kq028; hybrid RRF kq026, kq027, kq028; hybrid with the reranker kq027 only.
+
+### Latency
+
+Median time per retriever call over the 40 questions:
+
+| Configuration | Median |
+|---|---:|
+| Vector | 9.6 ms |
+| BM25 | 2.3 ms |
+| Hybrid RRF | 12.8 ms |
+| Hybrid + reranker | 350.5 ms |
+
+These come from one pass on one laptop, with both models on the Apple GPU (`mps:0`), over a 193-chunk corpus. They show the relative cost of the stages and are not a production latency guarantee. The caveats under [Results file](#results-file) apply: model loading and BM25 index construction are excluded, the first calls include warm-up (which is why the medians are quoted and not the means), and the hybrid and reranker times include the stages they call.
+
+### What the failures show
+
+After the baseline, six questions were retrieved for again at the same commit, with the intermediate rankings and cross-encoder scores printed, to see where evidence was lost. The stage rankings matched the saved results for every retriever. The scores quoted below come from that inspection; the results file holds rankings only. Nothing in the dataset, the results or the retrieval code was changed as a result.
+
+1. **English questions against the French school document are the main weakness.** The three questions above account for three of BM25's four misses, all three of hybrid RRF's, and the reranker's only one.
+2. **BM25 finds no evidence for them.** No word of two of the questions occurs anywhere in the school document, and for the third only "a" and "on" do, in chunks that are not labelled. Every labelled chunk scores zero, and BM25 drops zero-score chunks. BM25 has no stopword list, so it still returns 20 English chunks that match on common words.
+3. **RRF fusion can push useful vector candidates down.** When the vector and BM25 lists share few chunks (1 to 4 of 20 for these questions), equal-weight fusion interleaves them, and a chunk at vector rank r lands near hybrid rank 2r. Only about the first ten vector results then reach the 20-chunk candidate pool.
+4. **The cross-encoder only reranks the hybrid candidate pool.** It scores each (question, chunk text) pair for the 20 chunks hybrid RRF returns and keeps the best five. It does not search the corpus and cannot return a chunk that is not in the pool. Two labelled chunks for these questions, at vector ranks 40 and 50, never entered the pool.
+5. **kq027: the evidence enters the pool and falls outside the top five.** One labelled chunk is at vector rank 4 and hybrid rank 8, and the reranker places it 7th. The cross-encoder scored every candidate for the three English school questions between −9.8 and −11.5, labelled chunks included, where clearly relevant same-language pairs scored +1.7 to +3.6. In that band, differences of less than 0.1 decide the order.
+6. **kq003: reranking loses one labelled chunk.** All three labelled chunks are in hybrid RRF's top five. The reranker moves one from hybrid rank 4 to rank 6, behind three chunks of the same document that carry stage headings, so recall falls from 1.00 to 0.67. This follows from the scores alone; no filter or deduplication is involved. The chunk that answers the question on its own stays at rank 1.
+7. **kq026: reranking can also recover evidence.** The labelled chunk is at vector rank 9 and hybrid rank 16, outside every earlier top five, and the reranker moves it to rank 2. It was promoted from within the pool, not found by a new search.
+8. **The unanswerable questions do not show abstention.** For each of them the reranker's first result is a chunk from the near-miss source the question was written around, so the near-misses work as distractors. Retrieval still returns five chunks for every question and discards its scores, so this run says nothing about whether the system would decline to answer.
+
+Why the cross-encoder and the embedding model behave this way across languages was not tested. Both are presumed to have been trained mainly on English text; that is a likely explanation, not a finding.
+
+**kq003, page 5, chunk 1.** The inspection raised this chunk as possibly relevant: it says the paper's four stages are outlined below and carries the first stage heading. It was reviewed and stays unlabelled. It gives supporting context and cannot answer the question by itself, since it names one stage as a stage and never mentions the last one. The dataset's rationale for kq003 had already considered and excluded it, so the inspection overstated it as an open question. The labels are unchanged.
+
+### Reproducing it
+
+| | |
+|---|---|
+| Dataset SHA256 | `fa09355822aceca8334cd892a9cde2ede7e93f80b25f6f19ed683357bcd96e31` |
+| Corpus fingerprint | `603d5f45c9cc63a80e27d6b95badf9ae967b4a7167870cb035452ed4d77e55b2` |
+| Runner commit | `f57fa11` |
+| Python | 3.12.8, on macOS arm64 |
+| PostgreSQL, pgvector extension | 16.15, 0.8.7 |
+| Embedding model snapshot | `sentence-transformers/all-MiniLM-L6-v2` at `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` |
+| Cross-encoder snapshot | `cross-encoder/ms-marco-MiniLM-L-6-v2` at `233902d25c440f23af6f7d6e94d2946bac0bee0a` |
+| Device | `mps:0` for both models |
+
+Library versions are in the results file.
+
+- **The working tree was not clean.** The file records `git_working_tree_clean: false`. The only difference from the commit was an uncommitted import-order change in `src/aipm_rag/db_models.py`, unrelated to retrieval and evaluation.
+- **A second run gave the same rankings.** All 160 retriever-question results (4 retrievers × 40 questions) were compared: ranked chunk IDs, positions, documents, per-question scores and averages were identical. Only the latency values differed.
+- **Nothing was written.** Row-level snapshots of `aipm_rag` and `aipm_rag_knowledge` taken before and after the run were identical, and the V2 datasets and results were unchanged.
