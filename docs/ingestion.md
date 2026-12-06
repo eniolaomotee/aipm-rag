@@ -144,6 +144,39 @@ python -m scripts.embed_sample     # embed one version
 
 Both scripts are written for the sample book: the first has the file path and `document_id` in the code, and the second has a version ID in the code that must be replaced with the one printed by the first.
 
+## Ingesting a corpus from a manifest
+
+`scripts/ingest_corpus.py` ingests a folder of documents described by a manifest, using the ingestion service:
+
+```
+python -m scripts.corpus_dry_run <manifest.json>                    # extract and chunk only, no database
+python -m scripts.ingest_corpus  <manifest.json> --write-inventory  # once: record every file's SHA256
+python -m scripts.ingest_corpus  <manifest.json> --write-approvals  # once: record the reviewed approvals
+python -m scripts.ingest_corpus  <manifest.json> --database aipm_rag_knowledge
+```
+
+The manifest is a JSON file `{"documents": [...]}`. Each entry must give `path` (relative to the manifest), `document_id`, `title`, `source_type`, `collection`, `approved`, `attribution` and `usage_conditions`. Other keys are ignored. The manifest, the two records written beside it and the documents stay out of Git.
+
+The dry run reports a malformed entry or a file it cannot extract as a failure and carries on with the rest. It exits with status 1 if anything failed and 2 if the manifest itself cannot be used.
+
+Before anything is ingested, and before any database connection is opened, the script checks the following, and refuses to start (exit status 2) if any check fails:
+
+- **The whole manifest.** Every entry must have all eight keys with valid values, and every problem is listed at once. `approved` must be exactly `true` or `false`. `attribution` and `usage_conditions` must be `null` or real text; `null` is stored as NULL and nothing is filled in for a missing value.
+- **The inventory.** `sha256_inventory.json` beside the manifest must list exactly the manifest's files, and every file must still have its recorded hash. The inventory is never overwritten; delete it by hand to record files that were changed on purpose.
+- **The approvals.** The manifest's approved and held document IDs must be exactly those in `reviewed_approvals.json` beside the manifest, and that record must match the fingerprint `REVIEWED_APPROVALS_SHA256` in the script. Approving a held document, holding an approved one, or adding or removing a document is refused and the differing IDs are listed. Editing the record to match is refused too, because its fingerprint no longer matches the code.
+- **The database name.** `--database` is required and must be exactly `aipm_rag_knowledge`. `aipm_rag` (the benchmark), `aipm_rag_test` and every other name are refused. `DB_NAME` and `.env` are not used for the name.
+
+The database must already exist with the migrations applied; the script creates nothing and refuses a database with no schema.
+
+To change which documents are approved: review the change, edit the manifest, delete `reviewed_approvals.json`, run `--write-approvals`, and commit the new fingerprint it prints as `REVIEWED_APPROVALS_SHA256`. The fingerprint is a SHA256 of the sorted decisions and reveals no document names.
+
+Then:
+
+- Entries with `approved: false` are skipped and listed. Retrieval does not filter on approval, so a document that must not be retrieved is not stored at all.
+- Each approved document is ingested in its own transaction. A failure rolls back that document only, the rest continue, and the script exits with status 1.
+- Running it again stores nothing new: unchanged documents are reported as already stored, and only missing or changed ones are ingested. If a manifest entry's metadata no longer matches what is stored, that document fails with a metadata conflict.
+- The stored `source` is the manifest-relative path, such as `knowledge/guide.docx`, never a path on the machine that ran the script.
+
 ## After ingesting into a running process
 
 The BM25 index is held in memory. `RetrievalPipeline.retrieve` checks whether the searchable chunks have changed and rebuilds the index when they have, so new documents become searchable on the next question. `RetrievalPipeline.refresh()` forces a rebuild immediately.

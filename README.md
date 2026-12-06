@@ -23,6 +23,8 @@ Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), and PostgreSQL 15 
    psql -d aipm_rag_test -c "CREATE EXTENSION vector;"
    ```
 
+   `CREATE EXTENSION` needs a PostgreSQL superuser; add `-U postgres` (or another superuser) if your own role is not one. The knowledge corpus uses a third database, `aipm_rag_knowledge`, created the same way and migrated with `DB_NAME=aipm_rag_knowledge uv run alembic upgrade head`.
+
 3. Create a `.env` file in the project root:
 
    ```
@@ -54,6 +56,8 @@ uv run python -m scripts.embed_sample
 ```
 
 Those two scripts are the original PDF path. To ingest a PDF, Word or Excel file from your own code in one step, use `ingest_shared_document`; see [docs/ingestion.md](docs/ingestion.md).
+
+To ingest the knowledge corpus from its manifest, use `scripts/ingest_corpus.py`; see [docs/ingestion.md](docs/ingestion.md#ingesting-a-corpus-from-a-manifest). It ingests only into `aipm_rag_knowledge` and refuses every other database, including the `aipm_rag` benchmark.
 
 Retrieve from Python:
 

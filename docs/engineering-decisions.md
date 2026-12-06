@@ -127,3 +127,29 @@ A document supplied for a course is not thereby licensed for reuse. `usage_condi
 
 ### Purely additive migration
 Two nullable columns, no backfill, no other table touched. Existing rows, including the benchmark book, hold NULL in both.
+
+## Corpus ingestion script (2026-12-06)
+
+### One allowed database, named on the command line
+`.env` points at `aipm_rag`, so a script that used the configured database would put corpus documents into the benchmark by default. `ingest_corpus.py` takes a required `--database`, ignores `DB_NAME`, accepts only `aipm_rag_knowledge`, and confirms the name of the database it actually connected to. It does not create databases: creating one is a deliberate, separate step.
+
+### Tests reach the test database through a function argument, not the command line
+`main` parses the command line and passes nothing but the manifest and the database name, so no flag or environment variable can widen what it accepts. `run`, which `main` calls, takes the allowed database and the approvals fingerprint as keyword arguments with the production values as defaults; only the tests pass others. The benchmark name is refused even there.
+
+### The approved set is pinned by a fingerprint in the code
+The reviewed decision (which IDs are approved, which are held) is recorded beside the manifest, and its SHA256 is a constant in the script. Flipping a held document to approved in the manifest is refused; editing the record as well is refused because the fingerprint no longer matches; changing the fingerprint is a visible, reviewable commit. The IDs stay out of Git, since some derive from school file names; the fingerprint reveals nothing.
+
+### Unapproved documents are skipped, not stored with `approved = false`
+No retriever filters on approval yet, so anything stored is searchable. Until that filter exists, keeping a held document out of the database is the only way to keep it out of results.
+
+### Validate everything, then ingest
+The whole manifest and the hash inventory are checked before the first write, so a bad entry near the end cannot leave a half-ingested corpus. Missing attribution or usage conditions are an error unless the manifest says `null` explicitly; the script never supplies a value of its own.
+
+### One transaction per document
+A failure rolls back one document and the others are kept. The service already treats unchanged content as a no-op, so a second run finishes the job without duplicates.
+
+### Paths are stored relative to the manifest
+The script works from the manifest's folder and passes each relative path to the ingestion service unchanged. This kept the service's signature as it was and keeps local paths out of the database.
+
+### A hash inventory beside the manifest
+Hashes are recorded once, and every run checks all files against them, including files that will be skipped. Changed files stop the run instead of quietly becoming new versions.
