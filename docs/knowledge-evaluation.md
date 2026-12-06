@@ -2,7 +2,7 @@
 
 How retrieval is evaluated on the PM knowledge corpus in `aipm_rag_knowledge`. This is separate from the V2 benchmark in [benchmark.md](benchmark.md): different database, different dataset, different scripts. Nothing here reads or changes the V2 data, scripts or results.
 
-Status: the framework exists. The question dataset and the baseline results come in later changes.
+Status: the framework and the v1 question dataset (`data/evaluation/knowledge_questions_v1.json`) exist. No baseline has been run on it yet.
 
 ## Running it
 
@@ -152,7 +152,7 @@ Questions the corpus cannot answer are kept in the dataset with `answerable: fal
 
 ## Sampling rules for the v1 dataset
 
-The planned dataset has 40 questions: 32 answerable and 8 unanswerable.
+The dataset has 40 questions: 32 answerable and 8 unanswerable.
 
 | Category | Questions |
 |---|---:|
@@ -166,9 +166,19 @@ The planned dataset has 40 questions: 32 answerable and 8 unanswerable.
 - **Exception:** the corpus contains one school document, and it has 6 questions, 3 asked in French and 3 in English. Results for the `school` category therefore describe that one French document, not school documents in general.
 - At least 25 of the 42 documents should be covered.
 
+As written, v1 has relevant chunks in 26 of the 42 documents and labels 53 chunk positions: 15 questions have one relevant chunk, 13 have two and 4 have three. The answerable questions are 11 facts, 8 procedures, 6 comparisons, 5 definitions and 2 that ask where something is recorded. `tests/test_knowledge_dataset.py` checks the counts and the per-document limits from the file alone.
+
+The three English school questions are answered by French text, so they also measure cross-language retrieval. One further question in French is among the unanswerable ones.
+
+The unanswerable questions are near-misses: each asks about something the corpus names (an abbreviation, a column heading, a document it refers to) without giving enough to answer. Their `rationale` says what is missing and how the absence was checked.
+
 ## Labelling principles
 
 - Labels are made by reading the chunks, not from what a retriever returns.
 - A chunk is relevant only if it contains evidence that answers the question or materially contributes to the answer. Being in the right document is not enough.
 - Where the same evidence appears in several chunks (overlapping chunks, duplicated text across documents), every such chunk is labelled.
 - `expected_answer` and `rationale` are written in the labeller's own words.
+
+For v1, every chunk of the indexed corpus was read before any question was written. For each question, the labelled chunks were chosen by reading, and plain keyword searches over the chunk text were then used to look for the same evidence elsewhere (overlapping neighbours, near-identical forms in two documents). No retriever was run at any point, so the labels cannot favour one. A rationale also names nearby chunks that were considered and left out, and why.
+
+The dataset holds no passages from the corpus. It was checked for runs of consecutive words shared with any chunk; the longest are short lists of terms that an answer has to name.
