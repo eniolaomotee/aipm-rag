@@ -153,3 +153,8 @@ The script works from the manifest's folder and passes each relative path to the
 
 ### A hash inventory beside the manifest
 Hashes are recorded once, and every run checks all files against them, including files that will be skipped. Changed files stop the run instead of quietly becoming new versions.
+
+## Source type and collection on retrieval results (2026-12-06)
+
+### Read in the lookup that already joins the document
+`RetrievedChunk` gained `source_type` and `collection`, selected in the same query that fetches the chunk's text, source and attribution. The four retrievers still return ranked chunk IDs and were not touched, so every stage carries the fields without any change to ranking, scoring or the evaluation. The search interface will use them for filters, source display and the legacy `type` field.
