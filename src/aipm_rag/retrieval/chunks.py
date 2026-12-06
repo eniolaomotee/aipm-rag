@@ -27,6 +27,10 @@ class RetrievedChunk:
     version_id: str
     version_number: int
     source: str
+    # What kind of document the chunk comes from, and which shared collection
+    # it belongs to. `collection` is None for a project file.
+    source_type: str
+    collection: str | None
     # Ownership notice and usage terms recorded for the document, if any.
     attribution: str | None
     usage_conditions: str | None
@@ -42,6 +46,8 @@ _FETCH_STATEMENT = text("""
         dv.version_id,
         dv.version_number,
         sd.source,
+        sd.source_type,
+        sd.collection,
         sd.attribution,
         sd.usage_conditions
     FROM chunks c
