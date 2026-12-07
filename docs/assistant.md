@@ -1,0 +1,259 @@
+# PM Assistant
+
+The assistant answers a question from the PM knowledge corpus: it retrieves evidence, asks a language model to answer from that evidence only, checks the citations, and returns the answer with its sources.
+
+Status: built and covered by automated tests that use a scripted model in place of a real one. It has **not** been run against a real Gemma. Until the [live smoke test](#live-smoke-test) has been run, treat everything here about model behaviour as untested.
+
+## Architecture
+
+```
+                    aipm_rag (this repository's own code)             aipm_generation
+                 ┌────────────────────────────────────────┐        ┌──────────────────────┐
+ question ──────▶│ assistant.answer()                      │        │                      │
+                 │   1. pipeline.retrieve(question, k)     │        │                      │
+                 │        │                                │        │                      │
+                 │        ▼                                │        │                      │
+                 │   aipm_rag_knowledge  (read-only,       │        │                      │
+                 │   approved documents, latest versions)  │        │                      │
+                 │        │                                │        │                      │
+                 │        ▼  ranked chunk records          │        │                      │
+                 │   2. keep the records; send only        │ ─────▶ │ generate_answer()    │
+                 │      {chunk_id, text}, best first       │        │   prompt → Ollama    │
+                 │                                         │        │   → validate output  │
+                 │   3. check every cited chunk ID         │ ◀───── │ answer + chunk IDs   │
+                 │      against the retrieved records      │        │                      │
+                 │   4. build sources from the records     │        └──────────────────────┘
+ AssistantAnswer ◀│                                        │
+                 └────────────────────────────────────────┘
+```
+
+Retrieval and generation stay separate:
+
+| Part | Where | Knows about |
+|---|---|---|
+| Retrieval | `aipm_rag.retrieval`, `aipm_rag.serving` | The database, ranking, document metadata. Nothing about prompts or models. |
+| Generation | `aipm_generation` | The prompt, the model, output validation, the decision to decline. Nothing about the database or how chunks were found. |
+| Adapter | `aipm_rag.assistant` | Both, and only through their public functions. It holds no retrieval logic and no prompt. |
+
+`aipm_generation` was written by Nicolas for this project and brought into the repository; `src/aipm_generation/NOTICE.md` records its origin and what was changed.
+
+## Installing
+
+Retrieval, ingestion and evaluation need nothing new. Generating answers needs the optional `llm` extra, which adds the `ollama` Python package:
+
+```
+uv sync --extra llm
+```
+
+Importing `aipm_rag.assistant` works without it. The package is only needed when a model is actually called.
+
+## Ollama
+
+The model is served by [Ollama](https://ollama.com), which must be installed and running separately. This repository never downloads a model or starts a server.
+
+```
+ollama pull gemma4:e4b      # once; several gigabytes
+ollama serve                # if it is not already running
+```
+
+Settings are read from environment variables, all optional:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AIPM_GEN_MODEL` | `gemma4:e4b` | Ollama model tag |
+| `AIPM_GEN_HOST` | Ollama's default, `http://localhost:11434` | Where Ollama listens |
+| `AIPM_GEN_REQUEST_TIMEOUT_S` | `180` | Seconds before one model call is abandoned |
+| `AIPM_GEN_MAX_RETRIES` | `2` | Extra attempts when the model's output is unusable |
+| `AIPM_GEN_NUM_CTX` | `8192` | Context window requested from Ollama |
+| `AIPM_GEN_TEMPERATURE` | `0.1` | Sampling temperature |
+
+Every field of `GenerationConfig` (`src/aipm_generation/config.py`) can be set the same way, as `AIPM_GEN_<FIELD>`. In code, pass `config=GenerationConfig(...)` to `answer`.
+
+## The knowledge database
+
+The assistant reads the PM knowledge corpus in the PostgreSQL database `aipm_rag_knowledge`. Host, port, user and password come from `DB_HOST`, `DB_PORT`, `DB_USER` and `DB_PASSWORD` in `.env`, as for the rest of the project. `DB_NAME` must be set but is not used here: the database name is fixed in `aipm_rag.serving`. Setting both `SERVING_DB_USER` and `SERVING_DB_PASSWORD` makes the assistant connect as a dedicated role instead; setting only one is refused.
+
+`build_pm_assistant()` refuses to start, with a `ServingConfigurationError`, unless all of these hold:
+
+- the server confirms the connection is to `aipm_rag_knowledge`;
+- the connection is read-only (`default_transaction_read_only=on`, so PostgreSQL itself rejects any write);
+- the embedding model is registered and every searchable chunk has an embedding.
+
+The benchmark database `aipm_rag` is refused by name before any connection is made. There is no argument or environment variable that points the assistant at another database.
+
+The read-only setting is applied by the connection, so it works with the project's ordinary database user, but a session can switch it off again. A dedicated role with only `SELECT` rights is the real boundary and is recommended for any shared deployment. [serving-role.md](serving-role.md) gives the SQL for one and explains how to configure it. Creating the role is an administrator's manual step; this repository does not do it. When a dedicated role is configured, its privileges are checked at startup and the assistant refuses to start if the role can do more than read the five serving tables. Setting `AIPM_ENV=production` makes the dedicated role compulsory; the default, `development`, allows the project's own user and logs a warning that its privileges have not been verified.
+
+## Approved documents only
+
+Every document has an `approved` flag. When the assistant builds its pipeline, vector search and BM25 are both restricted to approved documents, in the same SQL condition that already restricts them to each document's latest version (`candidate_filter` in `retrieval/chunks.py`). An unapproved document's chunks are never scored, so they cannot reach fusion, reranking or the model.
+
+The approval is checked a second time when the retrieved chunk IDs are turned into records: `fetch_chunks(..., approved_only=True)` asks the database, at that moment, whether each chunk belongs to the latest version of an approved document, and skips any that does not. BM25 keeps its index in memory and refreshes it when the chunk count or highest chunk ID changes; an approval changed directly in the database can leave both unchanged. The second check does not depend on the index, so a withdrawn document is not returned even then. When it catches one, the index is rebuilt and the search is run once more.
+
+The pipeline records the setting as `pipeline.approved_only`, and `answer()` refuses any pipeline for which it is not `True`. There is no argument or environment variable that lifts this.
+
+This is a serving safeguard, switched on by `approved_only=True` in `build_retrieval_pipeline`. It is off by default, so the V2 benchmark and the knowledge evaluation search exactly what they did before, and ranking is unchanged. All 42 documents in the current corpus are approved, so today the assistant searches the same 193 chunks as the evaluation.
+
+`approved` means approved for retrieval under the project's corpus policy. It says nothing about copyright or about whether the content is current.
+
+## Running it
+
+From the command line:
+
+```
+uv run python -m scripts.ask "What stages does the white paper break meeting management into?"
+uv run python -m scripts.ask --k 5 --json "..."
+```
+
+Exit status: 0 answered or declined, 2 invalid question or option, 3 retrieval failed, 4 generation failed, 5 configuration error.
+
+From Python:
+
+```python
+from aipm_rag.assistant import answer, build_pm_assistant
+
+pipeline = build_pm_assistant()          # loads the retrieval models once; reuse it
+
+result = answer("What stages does the white paper break meeting management into?", pipeline)
+
+print(result.answer)
+
+for source in result.sources:
+    print(source.document_title, source.page)
+```
+
+The first run downloads the embedding and reranker models from Hugging Face, as retrieval always has.
+
+## Contracts
+
+### Input
+
+```python
+answer(question, pipeline, k=5, *, config=None, client=None, generate=generate_answer)
+```
+
+| Argument | Meaning |
+|---|---|
+| `question` | Non-empty text, at most 4,000 characters. |
+| `pipeline` | From `build_pm_assistant()`. Anything with `retrieve(question, k)` returning ranked `RetrievedChunk` records works. |
+| `k` | How many chunks to retrieve and offer as evidence. Default 5, the benchmarked value. |
+| `config` | A `GenerationConfig`. Default: read from the environment. |
+| `client` | The model client. Default: Ollama. Tests pass a scripted one. |
+
+### What generation receives
+
+A list, best match first, of exactly:
+
+```python
+{"chunk_id": 128, "text": "…"}
+```
+
+Nothing else leaves retrieval: no title, page, document ID, file path, attribution, usage conditions or database detail. The model therefore cannot quote or invent any of them.
+
+### Output
+
+`AssistantAnswer`:
+
+| Field | Meaning |
+|---|---|
+| `answer` | The answer. A fixed message when the assistant declines. |
+| `sources` | The cited chunks, in citation order, without duplicates. Empty when declining. |
+| `insufficient_context` | `True` when the assistant declined to answer. |
+| `evidence_level` | `"sufficient"`, `"partial"` or `"none"`. |
+| `limitation` | Partial: what the documents do not cover. None: why there is no answer. Otherwise `None`. |
+| `retrieved_chunk_ids` | Every chunk retrieval returned, best first, cited or not. |
+| `rejected_citations` | References the model gave that match no retrieved chunk. |
+
+Each `Source` has `chunk_id`, `document_id`, `document_title`, `page`, `chunk_index`, `version_number`, `source_type`, `collection`, `attribution` and `usage_conditions`. `page` is a page number for a PDF, a sheet position for a workbook and `None` for a Word file. The stored file path is never included. `result.to_dict()` gives plain data for JSON.
+
+Show `attribution` and `usage_conditions` wherever a source is displayed.
+
+## Citations
+
+1. The model is told to cite chunk IDs and is shown only IDs and text.
+2. Generation keeps a cited ID only if that chunk was shown to the model. Others are discarded and listed in `rejected_citations`.
+3. An answer left with no valid citation is retried, and if it still has none it is an error, not an answer.
+4. The adapter then checks every ID again against the records it retrieved, exactly (an ID of the wrong type does not match). A mismatch raises `InvalidCitationError`. This second check does not depend on generation behaving.
+5. Each source is built from the retrieved database record. No text written by the model is used as a title, page or location.
+
+What this guarantees is that a source is a real chunk that was retrieved for this question and shown to the model. It does not guarantee that the chunk supports the sentence that cites it.
+
+Chunk IDs belong to one ingestion of the corpus. A stored answer's `chunk_id` values stop being meaningful if the corpus is ingested again; `document_id`, `page` and `chunk_index` remain.
+
+## When there is not enough evidence
+
+| Situation | Result |
+|---|---|
+| Retrieval returns nothing | Declines without calling the model. |
+| The model says the context does not answer the question | Declines. Whatever the model wrote is discarded. |
+| The model says the context answers part of it | Answers that part; `evidence_level` is `"partial"` and `limitation` says what is missing. |
+
+When declining, `insufficient_context` is `True`, `sources` is empty and `answer` is one fixed English sentence, whatever the language of the question.
+
+Retrieval returns its nearest chunks for every question, relevant or not, and returns no relevance scores. So in practice the decision to decline is made by the model alone. How reliably Gemma makes it on this corpus has not been measured.
+
+## Errors
+
+| Situation | Raised |
+|---|---|
+| Empty or non-text question, `k` below 1, question too long | `ValueError` |
+| A pipeline not restricted to approved documents, an invalid generation setting, or the `ollama` package missing | `AssistantConfigurationError` |
+| Database unreachable or any other retrieval failure | `RetrievalError` |
+| Ollama not running, timed out, or model not installed | `ModelUnavailableError` |
+| Model output unusable after all retries, or a malformed result | `InvalidGenerationOutputError` |
+| A citation that is not a retrieved chunk | `InvalidCitationError` |
+| Wrong database, writable connection, missing settings, corpus not embedded | `ServingConfigurationError` (from `build_pm_assistant`) |
+
+The three generation errors share the base class `GenerationError`; it, `RetrievalError` and `AssistantConfigurationError` share `AssistantError`.
+
+The question, `k`, the pipeline and the generation settings are all checked before retrieval starts, so a bad `AIPM_GEN_*` value costs no database query and is reported as a configuration error, not as a bad question. The settings checked are: values that cannot be parsed, a context window too small for the prompt, a negative retry count, a timeout of zero or less, an empty model name, and field names other than `chunk_id` and `text`. None of these is ever returned as "not enough evidence": a database outage or a model timeout is not a statement about the documents. The original exception is kept as the cause. A retrieval error's message names the kind of failure and not the database's own message, which can contain a host or user name.
+
+Generation by itself reports unusable model output as a declined answer. The adapter turns that case into `InvalidGenerationOutputError`.
+
+A model call can be retried twice, and each attempt can take up to the timeout, so the worst case is three times `AIPM_GEN_REQUEST_TIMEOUT_S`.
+
+## Database sessions
+
+Retrieval opens short sessions and closes each one before returning. By the time the model is called no connection is checked out, so a slow model never holds a transaction open. A test asserts this.
+
+## Tests
+
+```
+uv run pytest
+```
+
+needs the `aipm_rag_test` database, as before, and no model. The `llm` extra is optional: without it, the handful of tests that exercise the real Ollama client's error handling are skipped.
+
+| File | Covers |
+|---|---|
+| `tests/test_assistant.py` | The adapter end to end on generated documents: answers, citations, errors, metadata, prompt content, the session boundary, the command line. |
+| `tests/test_serving.py` | Read-only access, the database check, approval filtering, titles, Word and Excel positions. |
+| `tests/test_serving_credentials.py` | The `SERVING_DB_*` settings: both, neither, one only; credentials kept out of errors and logs; serving sends only `SELECT` on five tables. |
+| `tests/test_serving_privileges.py` | The startup check on the serving role: each excess or missing privilege is refused, and nothing is served when it fails. Development and production behaviour under `AIPM_ENV`. |
+| `tests/test_serving_role.py` | Opt-in check of a dedicated serving role's privileges. Skipped unless `AIPM_SERVING_ROLE_TEST=1`. |
+| `tests/test_generation_*.py` | The generation package's own tests. |
+
+These tests replace Gemma with a scripted client that returns whatever each test dictates. They show that the parts are connected correctly and that bad output is caught. They show nothing about the quality of a real model's answers.
+
+### Live smoke test
+
+Opt-in, and skipped in a normal run. It needs Ollama running with the model installed, the `llm` extra, and the knowledge corpus:
+
+```
+AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_gemma.py -v -s
+```
+
+It asks one question the corpus answers and one it cannot (unrelated to project management), and checks that the model is called, the response is well formed, every citation resolves to a retrieved chunk, and the second question is declined. `-s` prints both answers so they can be read.
+
+Passing it shows that the integration works with a real model. Two questions are not an evaluation.
+
+## Known limitations
+
+- **Not yet run against a real model.** See the status line above.
+- **Answer correctness is not evaluated.** Nothing measures whether answers are right or faithful to the evidence.
+- **Citation relevance is not checked.** A citation is a real retrieved chunk; whether it supports the claim is not verified.
+- **Declining depends on the model.** Retrieval always supplies its nearest chunks, and the baseline showed that unanswerable questions retrieve plausible near-misses.
+- **Retrieval limits carry over.** English questions about the French school document often retrieve poor evidence (see [knowledge-evaluation.md](knowledge-evaluation.md)); generation cannot repair that.
+- **One language for the declining message.** It is English even for a French question.
+- **No streaming, no conversation history.** Each question is answered whole and on its own.
+- **Slow in the worst case.** Up to three model calls per question.
+- **Not all of the generation package was brought in.** Its evaluation harness and benchmark scripts were left out; see `src/aipm_generation/NOTICE.md`.

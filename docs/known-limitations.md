@@ -8,7 +8,9 @@ Current as of Stage 1 (2026-12-05).
 - **Word and Excel extraction is partial.** Headers, footers, footnotes, comments, text boxes, images and nested tables in Word files are skipped. Excel formulas give their last calculated value, which is empty if the file was never opened in Excel. Table structure is flattened to text.
 - **Word hits have no page.** A Word file has no fixed pages, so its chunks carry no locator. Excel chunks carry the sheet position, not a row.
 - **No OCR.** Scanned PDFs with no text layer are rejected.
-- **No answers yet.** The system retrieves chunks; generation, the orchestration service and the API are not built.
+- **Answers are untested with a real model.** The PM Assistant is built and tested with a scripted model only. It has not been run against Gemma, and nothing evaluates whether its answers are correct or its citations support them. See `docs/assistant.md`.
+- **The serving role is not created.** The assistant can connect as a dedicated read-only role, but creating it is a manual administrative step that has not been carried out. Until then it connects as the project's own user, whose read-only setting a session can switch off. The startup privilege check applies only to a dedicated role, so it has run against descriptions of roles and against the project's own user, never against a real restricted role. See `docs/serving-role.md`.
+- **No API.** The assistant is a Python function and a command-line script.
 - **No conversation history.** Each question will be answered on its own. Deferred.
 
 ## Ingestion
@@ -32,7 +34,7 @@ Current as of Stage 1 (2026-12-05).
 - **BM25 lives in memory.** The whole searchable corpus is tokenized and held in each process, and every query scores every chunk. This is fine for hundreds of chunks and will not scale to very large corpora.
 - **No vector index.** Vector search scans all embeddings exactly. Results are exact; cost grows linearly with the corpus.
 - **Embedding dimension is fixed at 384** in the table definition. A model with a different dimension needs a migration.
-- **No filtering by document or metadata.** A question searches every ingested document, whatever its source type, collection, approval or owner. The columns exist; retrieval does not use them yet.
+- **Filtering is by approval only, and only for the assistant.** The PM Assistant searches approved documents. Nothing filters by source type, collection or owner, and the default pipeline used by the benchmark and the evaluations searches every ingested document.
 - **Questions in one language do not reliably find text in another.** On the knowledge corpus, English questions about the French school document get nothing from BM25, and the reranker's scores for them barely separate relevant from irrelevant chunks. Neither model was chosen for multilingual use. See `docs/knowledge-evaluation.md`.
 - **BM25 has no stopword list.** When no content word of a question matches, it still fills its candidates with chunks that share common words, and fusion gives those the same weight as vector results.
 - **The reranker only reorders 20 candidates.** Evidence that hybrid RRF ranks below 20 cannot be returned, however relevant.

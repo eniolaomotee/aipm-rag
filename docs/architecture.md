@@ -1,6 +1,6 @@
 # Architecture
 
-The system answers questions about ingested PDF documents. Ingestion and retrieval are built; generation, orchestration and the API are planned.
+The system answers questions about ingested documents. Ingestion, retrieval, generation and the adapter that joins them are built; the API is planned.
 
 ## Status
 
@@ -10,8 +10,8 @@ The system answers questions about ingested PDF documents. Ingestion and retriev
 | Embeddings in PostgreSQL (pgvector) | Built |
 | Vector, BM25, hybrid and reranked retrieval | Built, benchmarked, frozen |
 | Retrieval pipeline factory with chunk metadata | Built (Stage 1) |
-| Generation behind an `LLMClient` interface | Planned (Stage 2) |
-| RAG orchestration service | Planned (Stage 3) |
+| Generation behind an `LLMClient` interface (`aipm_generation`) | Built; tested with a scripted model, not yet with a real one |
+| PM Assistant adapter, read-only serving, approved-only retrieval | Built; see [assistant.md](assistant.md) |
 | FastAPI endpoints | Planned (Stage 4) |
 | End-to-end evaluation | Planned (Stage 5) |
 
@@ -44,9 +44,12 @@ All code is under `src/aipm_rag/`.
 | `retrieval/bm25.py` | BM25 scoring and the refreshable in-memory index |
 | `retrieval/hybrid.py` | Reciprocal Rank Fusion |
 | `retrieval/reranker.py` | Cross-encoder reranking |
-| `retrieval/chunks.py` | Chunk text and metadata lookup, latest-version filter |
+| `retrieval/chunks.py` | Chunk text and metadata lookup, latest-version and approved-document filters |
 | `retrieval/pipeline.py` | Factory that assembles the frozen pipeline |
 | `evaluation.py`, `evaluation_data.py` | Retrieval metrics and dataset loading |
+| `serving.py` | Read-only access to `aipm_rag_knowledge`, restricted to approved documents |
+| `assistant.py` | Retrieve, generate, check citations, build sources |
+| `aipm_generation/` (separate package) | Prompt, model client, output validation; see its `NOTICE.md` |
 
 `scripts/` holds runnable entry points for ingestion, embedding, evaluation and inspection. `alembic/` holds the migrations.
 
@@ -85,16 +88,16 @@ A title is unique within one user's project (a partial unique index on `user_id,
 
 `attribution` and `usage_conditions` are returned with every retrieved chunk so a result can always show where its text came from and on what terms. They are recorded, not enforced: nothing in the system blocks a use that the conditions forbid. `approved` means approved for retrieval under the project's corpus policy; it is not a statement about copyright or about whether the content is current.
 
-Retrieval does not filter on any of these columns yet. Filtering by them, and keeping project files out of shared searches, arrives with the search interface.
+By default retrieval does not filter on any of these columns, which is how the benchmark and the evaluations run. The assistant builds its pipeline with `approved_only=True`, which keeps unapproved documents out of the candidates. Filtering by the other columns, and keeping project files out of shared searches, is not built.
 
 ## How the pieces fit together
 
 Every retriever is a function `(question, k) -> list of chunk IDs`. That shared shape is what lets the hybrid retriever wrap vector and BM25, the reranker wrap the hybrid, and the evaluator score any of them.
 
-`build_retrieval_pipeline(SessionLocal)` assembles all four and returns a `RetrievalPipeline`. Its `retrieve(question)` method runs the reranked retriever and returns `RetrievedChunk` objects (text, page, document, version, source), which is what generation will consume. Models can be passed in, so tests use small fakes and the API can load each model once.
+`build_retrieval_pipeline(SessionLocal)` assembles all four and returns a `RetrievalPipeline`. Its `retrieve(question)` method runs the reranked retriever and returns `RetrievedChunk` objects (text, page, document, title, version, source). The assistant passes their IDs and text to generation and keeps the rest to describe the sources. Models can be passed in, so tests use small fakes and the API can load each model once.
 
-## Planned boundaries
+## Boundaries
 
-- Generation will depend only on a list of `RetrievedChunk` and an `LLMClient` interface. It will not know how chunks were retrieved or which model provider is used.
-- The orchestration service will be the only place that calls both retrieval and generation.
-- The API will call the service and the ingestion functions; it will hold no retrieval or prompt logic.
+- Generation depends only on a list of `{chunk_id, text}` and an `LLMClient` interface. It does not know how chunks were retrieved or which model provider is used.
+- `assistant.py` is the only place that calls both retrieval and generation.
+- Planned: the API will call the assistant and the ingestion functions; it will hold no retrieval or prompt logic.

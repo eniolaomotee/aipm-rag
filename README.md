@@ -2,7 +2,7 @@
 
 A retrieval-augmented generation system for documents, built on PostgreSQL and pgvector. It ingests PDF, Word and Excel files, and retrieves the passages most relevant to a question using vector search, BM25, rank fusion and a cross-encoder reranker.
 
-Ingestion and retrieval are built and benchmarked. Answer generation and the API are in progress; see [docs/architecture.md](docs/architecture.md) for status.
+Ingestion and retrieval are built and benchmarked. A PM Assistant that answers from the knowledge corpus with cited sources is built and tested with a scripted model; it has not yet been run against a real one. The API is planned. See [docs/architecture.md](docs/architecture.md) for status.
 
 ## Setup
 
@@ -73,12 +73,19 @@ for chunk in pipeline.retrieve("What is greedy decoding?"):
 
 The first run downloads the embedding and reranker models from Hugging Face.
 
+Ask the PM Assistant a question (needs `uv sync --extra llm` and a running Ollama with the model installed; see [docs/assistant.md](docs/assistant.md)):
+
+```
+uv run python -m scripts.ask "What does a project charter contain?"
+```
+
 ## Tests and evaluation
 
 ```
 uv run pytest                               # needs the aipm_rag_test database
 uv run python -m scripts.evaluate_all       # retrieval benchmark table
 uv run python -m scripts.evaluate_knowledge --validate-only   # knowledge corpus dataset check
+AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_gemma.py -v -s   # opt-in: needs Ollama and the model
 ```
 
 The evaluation dataset labels chunks of one specific book by database ID, so the benchmark only reproduces with that book ingested first into an empty database.
@@ -88,6 +95,8 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 - [Architecture](docs/architecture.md)
 - [Ingestion](docs/ingestion.md)
 - [Retrieval](docs/retrieval.md)
+- [PM Assistant](docs/assistant.md)
+- [Read-only serving role](docs/serving-role.md)
 - [Benchmark](docs/benchmark.md)
 - [Knowledge corpus evaluation](docs/knowledge-evaluation.md)
 - [Known limitations](docs/known-limitations.md)
@@ -95,4 +104,4 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 
 ## Known limits
 
-PDF, DOCX and XLSX only, no OCR, no answer generation yet, and retrieval is sized for small corpora. The full list is in [docs/known-limitations.md](docs/known-limitations.md).
+PDF, DOCX and XLSX only, no OCR, answers not yet tested with a real model or evaluated for correctness, and retrieval is sized for small corpora. The full list is in [docs/known-limitations.md](docs/known-limitations.md).

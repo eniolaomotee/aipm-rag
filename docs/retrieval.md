@@ -17,7 +17,7 @@ for chunk in pipeline.retrieve("What is greedy decoding?"):
 
 `build_retrieval_pipeline` loads the embedding model and the cross-encoder, so build it once and reuse it. Pass `embedding_model=` and `cross_encoder=` to supply models that are already loaded.
 
-Each `RetrievedChunk` has `chunk_id`, `text`, `page`, `chunk_index`, `document_id`, `version_id`, `version_number`, `source`, `source_type`, `collection`, `attribution` and `usage_conditions`. `source_type` and `collection` come from the chunk's document; `collection` is `None` for a project file. They are returned for display and for the planned search filters; retrieval itself does not filter on them. `page` is the page number for a PDF, the sheet position for an Excel file, and `None` for a Word file. Each chunk also has `attribution` and `usage_conditions`, taken from its document and `None` where nothing was recorded; show them wherever a result is presented.
+Each `RetrievedChunk` has `chunk_id`, `text`, `page`, `chunk_index`, `document_id`, `title`, `version_id`, `version_number`, `source`, `source_type`, `collection`, `attribution` and `usage_conditions`. `source_type` and `collection` come from the chunk's document; `collection` is `None` for a project file. They are returned for display and for the planned search filters; retrieval itself does not filter on them. `page` is the page number for a PDF, the sheet position for an Excel file, and `None` for a Word file. Each chunk also has `attribution` and `usage_conditions`, taken from its document and `None` where nothing was recorded; show them wherever a result is presented.
 
 An empty question or `k <= 0` raises `ValueError`. An empty database returns an empty list.
 
@@ -33,6 +33,8 @@ Each stage is also available on its own as `pipeline.vector`, `pipeline.bm25`, `
 ## What is searched
 
 Only the newest version of each document. When a document is re-ingested with new content, its old chunks stop appearing in both vector and BM25 results. The rule is defined once, in `LATEST_VERSION_FILTER` in `retrieval/chunks.py`, and used by both queries.
+
+`build_retrieval_pipeline(..., approved_only=True)` adds a second condition: only documents whose `approved` flag is set. It is applied in the same place, before anything is scored, and does not change ranking. With it set, `retrieve` also re-checks approval and latest version in the database when it resolves the final chunk IDs, and the pipeline's `approved_only` attribute is `True`. It is off by default, so the benchmark and the evaluations are unaffected; the PM Assistant turns it on (see [assistant.md](assistant.md)).
 
 ## BM25 index freshness
 

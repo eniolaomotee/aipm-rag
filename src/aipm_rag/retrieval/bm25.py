@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import text
 
-from aipm_rag.retrieval.chunks import LATEST_VERSION_FILTER
+from aipm_rag.retrieval.chunks import candidate_filter
 
 
 def tokenize(text: str) -> list[str]:
@@ -23,27 +23,34 @@ class BM25Index:
     fingerprint: tuple[int, int]
 
 
-_CORPUS_STATEMENT = text(f"""
+def _corpus_statement(approved_only: bool = False):
+    return text(f"""
     SELECT c.id, c.text
     FROM chunks c
     JOIN document_versions dv ON dv.version_id = c.version_id
-    WHERE {LATEST_VERSION_FILTER}
+    WHERE {candidate_filter(approved_only)}
     ORDER BY c.id;
 """)
 
-_FINGERPRINT_STATEMENT = text(f"""
+
+def _fingerprint_statement(approved_only: bool = False):
+    return text(f"""
     SELECT count(*), coalesce(max(c.id), 0)
     FROM chunks c
     JOIN document_versions dv ON dv.version_id = c.version_id
-    WHERE {LATEST_VERSION_FILTER};
+    WHERE {candidate_filter(approved_only)};
 """)
 
 
-def load_bm25_index(SessionLocal) -> BM25Index:
-    """Build the index from the latest version of every document."""
+def load_bm25_index(SessionLocal, approved_only: bool = False) -> BM25Index:
+    """Build the index from the latest version of every document.
+
+    With `approved_only`, documents not marked approved are left out, so their
+    chunks can never be scored.
+    """
 
     with SessionLocal() as session:
-        rows = session.execute(_CORPUS_STATEMENT).all()
+        rows = session.execute(_corpus_statement(approved_only)).all()
 
     chunk_ids = [row.id for row in rows]
     tokenized_documents = [tokenize(row.text) for row in rows]
@@ -78,11 +85,18 @@ class BM25Retriever:
     the new one, never a mix.
     """
 
-    def __init__(self, SessionLocal, k1: float = 1.5, b: float = 0.75):
+    def __init__(
+        self,
+        SessionLocal,
+        k1: float = 1.5,
+        b: float = 0.75,
+        approved_only: bool = False,
+    ):
         self._SessionLocal = SessionLocal
         self._k1 = k1
         self._b = b
-        self._index = load_bm25_index(SessionLocal)
+        self._approved_only = approved_only
+        self._index = load_bm25_index(SessionLocal, approved_only)
 
     def __call__(self, question: str, k: int) -> list[int]:
         index = self._index
@@ -99,13 +113,15 @@ class BM25Retriever:
         )
 
     def refresh(self) -> None:
-        self._index = load_bm25_index(self._SessionLocal)
+        self._index = load_bm25_index(self._SessionLocal, self._approved_only)
 
     def refresh_if_stale(self) -> bool:
         """Rebuild only if the searchable chunks changed. Returns True if rebuilt."""
 
         with self._SessionLocal() as session:
-            count, max_id = session.execute(_FINGERPRINT_STATEMENT).one()
+            count, max_id = session.execute(
+                _fingerprint_statement(self._approved_only)
+            ).one()
 
         if (count, max_id) == self._index.fingerprint:
             return False
@@ -118,8 +134,9 @@ def make_bm25_retriever(
     SessionLocal,
     k1: float = 1.5,
     b: float = 0.75,
+    approved_only: bool = False,
 ) -> BM25Retriever:
-    return BM25Retriever(SessionLocal, k1=k1, b=b)
+    return BM25Retriever(SessionLocal, k1=k1, b=b, approved_only=approved_only)
 
 
 def calculate_bm25_score(

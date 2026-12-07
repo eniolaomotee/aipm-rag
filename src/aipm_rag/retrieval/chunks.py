@@ -15,6 +15,27 @@ LATEST_VERSION_FILTER = """
     )
 """
 
+# Serving only: restricts candidates to documents marked approved. It expects
+# `document_versions` aliased as `dv`, like the fragment above. The benchmark
+# and the evaluations do not use it.
+APPROVED_DOCUMENT_FILTER = """
+    EXISTS (
+        SELECT 1
+        FROM source_documents approved_sd
+        WHERE approved_sd.document_id = dv.document_id
+            AND approved_sd.approved
+    )
+"""
+
+
+def candidate_filter(approved_only: bool = False) -> str:
+    """The WHERE condition every candidate query applies to `dv`."""
+
+    if approved_only:
+        return f"{LATEST_VERSION_FILTER} AND {APPROVED_DOCUMENT_FILTER}"
+
+    return LATEST_VERSION_FILTER
+
 
 @dataclass(frozen=True)
 class RetrievedChunk:
@@ -24,6 +45,8 @@ class RetrievedChunk:
     page: int | None
     chunk_index: int
     document_id: str
+    # The document's title as recorded at ingestion (`source_documents.title`).
+    title: str
     version_id: str
     version_number: int
     source: str
@@ -36,13 +59,14 @@ class RetrievedChunk:
     usage_conditions: str | None
 
 
-_FETCH_STATEMENT = text("""
+_FETCH_SQL = """
     SELECT
         c.id AS chunk_id,
         c.text,
         c.page,
         c.chunk_index,
         dv.document_id,
+        sd.title,
         dv.version_id,
         dv.version_number,
         sd.source,
@@ -53,19 +77,34 @@ _FETCH_STATEMENT = text("""
     FROM chunks c
     JOIN document_versions dv ON dv.version_id = c.version_id
     JOIN source_documents sd ON sd.document_id = dv.document_id
-    WHERE c.id = ANY(:chunk_ids);
-""").bindparams(bindparam("chunk_ids", type_=ARRAY(Integer)))
+    WHERE c.id = ANY(:chunk_ids)"""
 
 
-def fetch_chunks(SessionLocal, chunk_ids: list[int]) -> list[RetrievedChunk]:
-    """Return chunks in the order of `chunk_ids`, skipping IDs that no longer exist."""
+def _fetch_statement(approved_only: bool = False):
+    condition = f"\n        AND {candidate_filter(approved_only=True)}" if approved_only else ""
+
+    return text(f"{_FETCH_SQL}{condition};\n").bindparams(
+        bindparam("chunk_ids", type_=ARRAY(Integer))
+    )
+
+
+def fetch_chunks(
+    SessionLocal, chunk_ids: list[int], approved_only: bool = False
+) -> list[RetrievedChunk]:
+    """Return chunks in the order of `chunk_ids`, skipping IDs that no longer exist.
+
+    With `approved_only`, the database is asked again, at this moment, whether
+    each chunk belongs to the latest version of an approved document; any that
+    does not is skipped. This does not rely on how the IDs were found, so it
+    holds even if they came from an index that is out of date.
+    """
 
     if not chunk_ids:
         return []
 
     with SessionLocal() as session:
         rows = session.execute(
-            _FETCH_STATEMENT,
+            _fetch_statement(approved_only),
             {"chunk_ids": list(chunk_ids)},
         ).mappings().all()
 

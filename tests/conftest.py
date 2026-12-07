@@ -37,6 +37,13 @@ def migrate(engine, direction: str, revision: str) -> None:
         getattr(command, direction)(config, revision)
 
 
+@pytest.fixture(autouse=True)
+def development_environment(monkeypatch):
+    """Tests run in the default environment, whatever this machine sets."""
+
+    monkeypatch.delenv("AIPM_ENV", raising=False)
+
+
 @pytest.fixture
 def engine():
     """An empty aipm_rag_test database, with no tables at all."""
