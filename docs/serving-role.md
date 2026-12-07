@@ -103,6 +103,17 @@ If changing `PUBLIC` is not acceptable, the alternative that affects no existing
 
 The same reasoning applies to `aipm_rag_test` and to any unrelated database on the same server.
 
+### Decision for this project's server: step 3 is not applied
+
+The PostgreSQL server this project runs on is shared with other projects. Step 3 and the `pg_hba.conf` alternative both change server-wide settings, so neither has been applied, deliberately. The serving role therefore keeps two privileges that it inherits from `PUBLIC`, like every other role on the server:
+
+| Inherited from `PUBLIC` | What it allows | What it does not allow |
+|---|---|---|
+| `TEMPORARY` on `aipm_rag_knowledge` | Creating temporary tables, private to its own session and gone when it ends. | Changing or adding anything in the corpus. |
+| `CONNECT` on `aipm_rag` | Opening a connection and seeing object names in the catalogue. | Reading or changing any table: the role holds no privilege on any object there. |
+
+These are accepted, and they are accepted only in that form. Startup logs a warning for each and continues. The same privilege granted to the role directly, or reached through membership of another role, is not accepted: membership fails the startup check, and a direct grant fails the role test below.
+
 ## Configure serving to use the role
 
 | Variable | Meaning |
@@ -208,9 +219,9 @@ Opt-in, and skipped in a normal run:
 AIPM_SERVING_ROLE_TEST=1 uv run pytest tests/test_serving_role.py -v
 ```
 
-With `SERVING_DB_USER` and `SERVING_DB_PASSWORD` set, it connects as the role, which runs the startup check for real, and then confirms separately that it can read the five tables and no others, holds no write, sequence or create privilege, owns nothing, belongs to no other role, is read-only by default, has no privileges on future tables and cannot connect to `aipm_rag`. It only reads: privileges are looked up with PostgreSQL's own functions and no write is attempted.
+With `SERVING_DB_USER` and `SERVING_DB_PASSWORD` set, it connects as the role, which runs the startup check for real, and then confirms separately that it can read the five tables and no others, holds no write, sequence or create privilege, owns nothing, belongs to no other role, is read-only by default, has no privileges on future tables and reaches `aipm_rag` only as `PUBLIC` does. It only reads: privileges are looked up with PostgreSQL's own functions and no write is attempted.
 
-This test is stricter than startup. Its checks for temporary tables and for the benchmark database fail until step 3, or the `pg_hba.conf` alternative, has been applied. That is accurate: until then the role can do both.
+This test is stricter than startup. For the two privileges inherited from `PUBLIC` it reads the databases' access lists and confirms that each comes from `PUBLIC` and not from a grant to the role or from membership of another role; it fails if startup would warn about anything else. Where the role can connect to `aipm_rag`, it also confirms, using privilege lookups only, that the role can read, change, create and own nothing there. The test passes whether or not step 3 has been applied.
 
 ## Rotate the password
 
