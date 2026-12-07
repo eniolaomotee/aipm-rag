@@ -37,6 +37,23 @@ def migrate(engine, direction: str, revision: str) -> None:
         getattr(command, direction)(config, revision)
 
 
+@pytest.fixture(autouse=True)
+def development_environment(monkeypatch, request):
+    """Tests run in the default environment, as the project's own database
+    user, whatever this machine's `.env` sets.
+
+    A machine set up for serving has AIPM_ENV=production and the dedicated
+    role's credentials. That role cannot, and must not, reach aipm_rag_test.
+    Only the opt-in test of the real role keeps the credentials.
+    """
+
+    monkeypatch.delenv("AIPM_ENV", raising=False)
+
+    if request.module.__name__ != "test_serving_role":
+        monkeypatch.delenv("SERVING_DB_USER", raising=False)
+        monkeypatch.delenv("SERVING_DB_PASSWORD", raising=False)
+
+
 @pytest.fixture
 def engine():
     """An empty aipm_rag_test database, with no tables at all."""

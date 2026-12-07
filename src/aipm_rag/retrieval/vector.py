@@ -9,11 +9,14 @@ from sqlalchemy import bindparam, text
 from aipm_rag.embeddings import (
     generate_embeddings,
 )
-from aipm_rag.retrieval.chunks import LATEST_VERSION_FILTER
+from aipm_rag.retrieval.chunks import candidate_filter
 
 
-def make_pgvector_retriever(model, SessionLocal, model_id: int,) -> Callable[[str, int], list[int]]:
-    
+def make_pgvector_retriever(
+    model, SessionLocal, model_id: int, approved_only: bool = False
+) -> Callable[[str, int], list[int]]:
+    # `approved_only` is a serving safeguard: unapproved documents are left out
+    # of the candidates. Ranking is unchanged.
     statement = text(f"""
                 SELECT
                     c.id AS chunk_id
@@ -23,7 +26,7 @@ def make_pgvector_retriever(model, SessionLocal, model_id: int,) -> Callable[[st
                 JOIN document_versions dv
                     ON dv.version_id = c.version_id
                 WHERE ce.model_id = :model_id
-                    AND {LATEST_VERSION_FILTER}
+                    AND {candidate_filter(approved_only)}
                 ORDER BY ce.embedding <=> :query_embedding ASC
                 LIMIT :k;
             """).bindparams(

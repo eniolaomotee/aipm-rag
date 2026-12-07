@@ -61,6 +61,8 @@ class RetrievalPipeline:
     bm25: BM25Retriever
     hybrid: Retriever
     reranked: Retriever
+    # True when only approved documents can be retrieved. Serving requires it.
+    approved_only: bool = False
 
     def retrieve(self, question: str, k: int | None = None) -> list[RetrievedChunk]:
         """Return the top chunks for a question, with text and source metadata."""
@@ -79,7 +81,26 @@ class RetrievalPipeline:
 
         chunk_ids = self.reranked(question, limit)
 
-        return fetch_chunks(self.SessionLocal, chunk_ids)
+        if not self.approved_only:
+            return fetch_chunks(self.SessionLocal, chunk_ids)
+
+        # Serving: every chunk is checked against the database once more
+        # before it is returned, whatever the retrievers proposed.
+        chunks = fetch_chunks(self.SessionLocal, chunk_ids, approved_only=True)
+
+        if len(chunks) == len(chunk_ids):
+            return chunks
+
+        # A proposed chunk is no longer servable, so an index is out of date in
+        # a way the cheap staleness check missed. Rebuild it and search again;
+        # the final check still applies to the second result.
+        self.bm25.refresh()
+
+        return fetch_chunks(
+            self.SessionLocal,
+            self.reranked(question, limit),
+            approved_only=True,
+        )
 
     def refresh(self) -> None:
         """Rebuild the BM25 index now, for example right after ingestion."""
@@ -136,11 +157,17 @@ def build_retrieval_pipeline(
     embedding_model=None,
     cross_encoder=None,
     config: RetrievalConfig = FROZEN_BASELINE,
+    approved_only: bool = False,
 ) -> RetrievalPipeline:
     """Build the retrieval pipeline.
 
     Pass `embedding_model` and `cross_encoder` to reuse already-loaded models
     (or fakes in tests); otherwise the configured models are loaded.
+
+    `approved_only` is a serving safeguard, not a ranking parameter: when set,
+    vector search and BM25 only consider documents marked approved. It is off
+    by default, so the benchmark and the evaluations search exactly what they
+    always have.
     """
 
     if embedding_model is None:
@@ -161,12 +188,14 @@ def build_retrieval_pipeline(
         model=embedding_model,
         SessionLocal=SessionLocal,
         model_id=model_id,
+        approved_only=approved_only,
     )
 
     bm25 = make_bm25_retriever(
         SessionLocal,
         k1=config.bm25_k1,
         b=config.bm25_b,
+        approved_only=approved_only,
     )
 
     hybrid = make_hybrid_retriever(
@@ -192,4 +221,5 @@ def build_retrieval_pipeline(
         bm25=bm25,
         hybrid=hybrid,
         reranked=reranked,
+        approved_only=approved_only,
     )

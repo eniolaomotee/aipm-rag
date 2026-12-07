@@ -14,13 +14,20 @@ dependencies = [
     "sqlalchemy>=2.0,<3.0",
 ]
 
+[project.optional-dependencies]
+# Only needed to generate answers with a model served by Ollama.
+# Retrieval, ingestion and evaluation work without it.
+llm = [
+    "ollama>=0.5",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/aipm_rag"]
+packages = ["src/aipm_rag", "src/aipm_generation"]
 
 [build-system]
 requires = ["hatchling"]
