@@ -85,6 +85,7 @@ uv run python -m scripts.ask "What does a project charter contain?"
 uv run pytest                               # needs the aipm_rag_test database
 uv run python -m scripts.evaluate_all       # retrieval benchmark table
 uv run python -m scripts.evaluate_knowledge --validate-only   # knowledge corpus dataset check
+uv run python -m scripts.evaluate_generation validate         # generation evaluation dataset check
 AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_gemma.py -v -s   # opt-in: needs Ollama and the model
 ```
 
@@ -99,6 +100,7 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 - [Read-only serving role](docs/serving-role.md)
 - [Benchmark](docs/benchmark.md)
 - [Knowledge corpus evaluation](docs/knowledge-evaluation.md)
+- [Generation evaluation](docs/generation-evaluation.md)
 - [Known limitations](docs/known-limitations.md)
 - [Engineering decisions](docs/engineering-decisions.md)
 

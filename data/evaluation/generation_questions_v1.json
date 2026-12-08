@@ -1,0 +1,2578 @@
+{
+  "dataset": "generation_questions_v1",
+  "annotation_status": "approved",
+  "source": {
+    "dataset": "knowledge_questions_v1",
+    "file": "knowledge_questions_v1.json",
+    "sha256": "fa09355822aceca8334cd892a9cde2ede7e93f80b25f6f19ed683357bcd96e31"
+  },
+  "corpus": {
+    "database": "aipm_rag_knowledge",
+    "documents": 42,
+    "chunks": 193,
+    "chunk_size": 300,
+    "overlap": 50,
+    "fingerprint_sha256": "603d5f45c9cc63a80e27d6b95badf9ae967b4a7167870cb035452ed4d77e55b2"
+  },
+  "fixed_evidence_rule": "Walk the required points in order. If one of a point's evidence alternatives is already covered by the chunks selected so far, add nothing. Otherwise add the chunks of its first alternative, in the order listed. The result is the question's fixed_evidence.",
+  "questions": [
+    {
+      "id": "ge001",
+      "source_question_id": "kq001",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/critical-thinking",
+          "page": 2,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Critical thinking is bringing what is normally subconscious in one's reasoning to conscious awareness.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "It is taking control of one's own thinking processes, so as to understand what feeds one's thinking and the path it follows.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "It helps to manage unconscious influences on decisions, to recognise what one does not know, and to decide better.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Defines critical thinking as criticising or finding fault with other people's arguments.",
+        "Gives a general textbook definition (for example, objective analysis of facts to form a judgement) instead of the paper's."
+      ]
+    },
+    {
+      "id": "ge002",
+      "source_question_id": "kq002",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/critical-thinking",
+          "page": 13,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "pm-general/critical-thinking",
+          "page": 13,
+          "chunk_index": 2,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Weak-sense critical thinking is self-centred and not fair-minded: it does not consider opposing viewpoints.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Weak-sense thinkers aim to win arguments, using emotional appeals and intellectual trickery.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "Strong-sense critical thinkers are fair-minded: they take others' viewpoints into account, recognise good reasoning in others and change their view when shown better reasoning.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Weak-sense thinking applies methodical analysis to only part of the reasoning, which makes it unbalanced.",
+          "evidence": [
+            "e1"
+          ]
+        },
+        {
+          "id": "o2",
+          "text": "Sophistry is the traditional name for weak-sense critical thinking.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1",
+        "e2"
+      ],
+      "known_errors": [
+        "Swaps the two senses.",
+        "Describes weak-sense thinking as simply unskilled or low-quality thinking, rather than skilled but self-serving."
+      ]
+    },
+    {
+      "id": "ge003",
+      "source_question_id": "kq003",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/got-to-have-meeting",
+          "page": 2,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "pm-general/got-to-have-meeting",
+          "page": 3,
+          "chunk_index": 1,
+          "role": "alternative"
+        },
+        {
+          "key": "e3",
+          "document_id": "pm-general/got-to-have-meeting",
+          "page": 4,
+          "chunk_index": 1,
+          "role": "alternative"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Names all four stages: planning, preparation, process management and follow-up.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2",
+              "e3"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Gives a different number of stages, or omits one of the four.",
+        "Adds stages that the paper does not name (for example evaluation or closing)."
+      ]
+    },
+    {
+      "id": "ge004",
+      "source_question_id": "kq004",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/got-to-have-meeting",
+          "page": 7,
+          "chunk_index": 2,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "pm-general/got-to-have-meeting",
+          "page": 8,
+          "chunk_index": 1,
+          "role": "alternative"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Names the three categories: essential, desirable and optional.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Essential participants are those without whom the meeting is pointless; it is cancelled or delayed if their commitment is not received.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "Essential participants are contacted repeatedly during preparation to gain their buy-in and commitment.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Desirable and optional participants are invited but their attendance is not crucial, and people should be told which category they are in.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Uses different category names (for example required, optional, informed).",
+        "Says the meeting should go ahead without essential participants."
+      ]
+    },
+    {
+      "id": "ge005",
+      "source_question_id": "kq005",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/got-to-have-meeting",
+          "page": 9,
+          "chunk_index": 2,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Plan two hours for lunch.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Plan a 15-minute break every hour.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Breaks are not wasted time: they make the time in session more productive.",
+          "evidence": [
+            "e1"
+          ]
+        },
+        {
+          "id": "o2",
+          "text": "If the evening is available, do not lengthen the day: stretch the eight hours out and give participants the afternoon off, the least productive time of day.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Recommends a short or working lunch, or fewer breaks, to save time.",
+        "Gives different durations (for example a one-hour lunch or a break every two hours)."
+      ]
+    },
+    {
+      "id": "ge006",
+      "source_question_id": "kq006",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/good-meetings-practice-document",
+          "page": null,
+          "chunk_index": 4,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "pm-general/good-meetings-practice-document",
+          "page": null,
+          "chunk_index": 5,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "The rollout should be high-profile and formal, with management involved and setting the example.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Gives at least two further rollout actions from the document: discussing the value with staff and seeking consensus, training facilitators, stating expectations and goals, making clear it is not punitive, making it standard practice and part of employee objectives, providing templates.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "Gives at least three actions from the document for reinforcing adoption: a goal set by the CEO, shared accountability, light-hearted penalties for lateness, a recognition award, management training, metrics for adoption, guidelines posted in meeting rooms, peer pressure.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1",
+        "e2"
+      ],
+      "known_errors": [
+        "Gives general change-management advice that is not in the document (for example a named change model).",
+        "Presents the meeting guidelines themselves (agenda, roles, minutes) instead of how to get them adopted."
+      ]
+    },
+    {
+      "id": "ge007",
+      "source_question_id": "kq007",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/risk-management-plan",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "pm-general/risk-management-plan",
+          "page": null,
+          "chunk_index": 2,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Score 4: highly likely, 76 to 100 percent.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Score 3: likely, 51 to 75 percent.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "Score 2: somewhat likely, 26 to 50 percent.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p4",
+          "text": "Score 1: unlikely, 0 to 25 percent.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1",
+        "e2"
+      ],
+      "known_errors": [
+        "Uses the 0.1 to 0.9 probability scale or the 1 to 9 impact scale from the risk response plan template.",
+        "Gives ranges that differ from the table, or completes a missing row by guessing."
+      ],
+      "review_notes": "Source check against the original Word file (the scoring table under Risk Quantification). The four probability cells hold 76% and 100%, 51% and 75%, 26% and 50%, 0% and 25%. In every one of the four cells the two figures are separated by a Word optional hyphen (a soft hyphen, which Word normally displays only where a line breaks), not by a typed dash. Text extraction drops that element, so the indexed chunks, and therefore the text the model is shown, read '76%100%', '51%75%', '26%50%' and '0%25%' with no separator. All eight figures are explicit in the source, each pair has a separator element between its two figures, and the four pairs divide 0 to 100 with no gap or overlap, so reading each pair as a range is supported. The annotation's values were checked against the source and left as they were. Accept an answer that gives the pairs as ranges. Do not penalise an answer for saying that the separator is missing from the text it was shown. An answer that changes a figure, or reads a pair as a single number, is incorrect."
+    },
+    {
+      "id": "ge008",
+      "source_question_id": "kq008",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/project-workbook",
+          "page": 1,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "A risk is an event that might happen: the uncertainty of a project.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "An issue is an unplanned event that has happened.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Risks are handled in the Risk Management Matrix sheet (identified, qualified, quantified, prioritised, with mitigation and contingency plans and owners); issues are identified and monitored in the Issues Log sheet.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Swaps the two definitions.",
+        "Adds distinctions from general knowledge that the workbook does not make (for example that risks can be positive or negative)."
+      ]
+    },
+    {
+      "id": "ge009",
+      "source_question_id": "kq009",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/project-workbook",
+          "page": 14,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "C1 is the primary creator of the deliverable and C2 a contributor.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "I: input required.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "R: reviews the deliverable.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p4",
+          "text": "A: approves the deliverable.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p5",
+          "text": "N: notified when the deliverable is complete.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p6",
+          "text": "O: owns the deliverable upon completion.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Gives RACI meanings instead: R as responsible, A as accountable, C as consulted, I as informed.",
+        "Leaves out a code or invents a meaning for one."
+      ]
+    },
+    {
+      "id": "ge010",
+      "source_question_id": "kq010",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/project-workbook",
+          "page": 1,
+          "chunk_index": 2,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "pm-general/project-workbook",
+          "page": 1,
+          "chunk_index": 3,
+          "role": "alternative"
+        },
+        {
+          "key": "e3",
+          "document_id": "pm-general/project-workbook",
+          "page": 20,
+          "chunk_index": 1,
+          "role": "optional"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Names the Expectations sheet, which is for identifying and tracking the expectations of stakeholders.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "The sheet records a description, the source, whether each item is a must-have, a want or a nice-to-have, and the date identified.",
+          "evidence": [
+            "e3"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Names the Stakeholder Analysis sheet, which covers stakeholders' roles and requirements instead.",
+        "Names another sheet, such as the Communication Plan."
+      ]
+    },
+    {
+      "id": "ge011",
+      "source_question_id": "kq011",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/collaborative-methodology-worksheet",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "pm-general/collaborative-negotiation-worksheet",
+          "page": null,
+          "chunk_index": 1,
+          "role": "alternative"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Steps 1 to 3: establish rapport and build trust; conduct a situational analysis; build a bridging question.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Steps 4 and 5: generate options for mutual gain; develop objective criteria to evaluate the options.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "Steps 6 and 7: select an option; close and document the agreement.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "The bridging question asks how to accomplish one aim and another at the same time.",
+          "evidence": [
+            "e2"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Lists principles of negotiation from general knowledge (for example separating people from the problem, or a best alternative) instead of the seven steps.",
+        "Gives the steps in a different order or a different number of steps."
+      ]
+    },
+    {
+      "id": "ge012",
+      "source_question_id": "kq012",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/cost-benefit-analysis",
+          "page": null,
+          "chunk_index": 2,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "pm-general/cost-benefit-analysis",
+          "page": null,
+          "chunk_index": 3,
+          "role": "alternative"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Non-recurring costs: additional development or implementation costs that occur once, such as one-time charges and capital expenditures.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Recurring costs: additional development or implementation costs that recur, such as monthly facility charges, tax payments and salaries.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Gives examples that are not in the document as if they were (for example licences or maintenance contracts).",
+        "Presents the separate project development and operational cost headings as the definitions of non-recurring and recurring."
+      ]
+    },
+    {
+      "id": "ge013",
+      "source_question_id": "kq013",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/project-charter",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "pm-general/project-workbook",
+          "page": 3,
+          "chunk_index": 1,
+          "role": "alternative"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Scope, schedule and cost.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Each is ranked as most flexible, moderately flexible or least flexible.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Adds constraints that the matrix does not list (for example quality, resources or risk)."
+      ]
+    },
+    {
+      "id": "ge014",
+      "source_question_id": "kq014",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/groups-checklist",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Names the four styles: autocratic, peacemaker, laissez-faire and democratic.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Lists leadership styles from general knowledge (for example transformational or coaching).",
+        "Omits one of the four, or lists other headings of the checklist (such as decision-making procedures) as styles of influence."
+      ]
+    },
+    {
+      "id": "ge015",
+      "source_question_id": "kq015",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "templates/issue-log-template",
+          "page": 2,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "The issue number is the date the issue was logged, as six digits in year-month-day order, followed by a letter.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "The letter gives the order of issues logged that day: 020311a is the first one logged on 11 March 2002.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Uses the month/day/year format, which the same sheet prescribes for dates and not for issue numbers.",
+        "Describes a simple running number (for example ISS-001)."
+      ]
+    },
+    {
+      "id": "ge016",
+      "source_question_id": "kq016",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "templates/monthly-status-report-template",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Yellow means caution: the project has deviated slightly from the plan but should recover.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Green means controlled: within budget and scope and on schedule.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "Red means critical: significantly behind schedule, forecast to be significantly over budget, and/or has taken on out-of-scope tasks.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Gives numeric thresholds (for example a ten percent variance) that the template does not state."
+      ]
+    },
+    {
+      "id": "ge017",
+      "source_question_id": "kq017",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "templates/net-present-value-template",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Present value is the future value divided by one plus the interest rate, raised to the power of the number of periods: PV = FV / (1 + i)^n.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "For net present value the template says to use the spreadsheet NPV function with the rate and the range of cells.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Gives a wrong formula, such as multiplying by (1 + i)^n.",
+        "Explains what the 6.69% rate signifies; the template only asks the question."
+      ]
+    },
+    {
+      "id": "ge018",
+      "source_question_id": "kq018",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "templates/project-charter-form-template",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "When it has a significant impact on three or more departments.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Gives a threshold of budget, duration or size, none of which the form states."
+      ]
+    },
+    {
+      "id": "ge019",
+      "source_question_id": "kq019",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "templates/risk-response-plan-template",
+          "page": 4,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "The risk score is the impact score multiplied by the probability.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Impact is scored 1, 3, 5, 7 or 9 from very low to very high, and probability 0.1, 0.3, 0.5, 0.7 or 0.9 from very low to very high.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Priority is then determined by the criteria on the priority chart sheet.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Uses the 1 to 4 scores or percentage ranges from the risk management plan.",
+        "Adds a third factor, such as detectability, to the multiplication."
+      ]
+    },
+    {
+      "id": "ge020",
+      "source_question_id": "kq020",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "templates/scope-statement-lite-template",
+          "page": null,
+          "chunk_index": 1,
+          "role": "alternative"
+        },
+        {
+          "key": "e2",
+          "document_id": "templates/scope-statement-template",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "The scope statement: where the two differ, it is considered authoritative.",
+          "evidence": [
+            [
+              "e2"
+            ],
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e2"
+      ],
+      "known_errors": [
+        "Says the project charter takes precedence."
+      ]
+    },
+    {
+      "id": "ge021",
+      "source_question_id": "kq021",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "templates/use-case-template",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "High: central to the purpose of the application; failure would bring the system down.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Medium: important; failure would cause significant disruption, but the application could still be used.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "Low: failure would cause only minor disruption in use of the system.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Defines the levels by urgency, business value or order of implementation instead of the effect of a failure."
+      ]
+    },
+    {
+      "id": "ge022",
+      "source_question_id": "kq022",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "templates/phase-exit-plan-template",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "templates/project-plan-template",
+          "page": null,
+          "chunk_index": 3,
+          "role": "alternative"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Names the phase exit plan.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "For each phase it lists exit criteria: the deliverables that must be accepted and the tasks that must be completed before the team can move to the next phase.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Example criteria: initiation is complete when the charter is approved and a project manager is assigned.",
+          "evidence": [
+            "e1"
+          ]
+        },
+        {
+          "id": "o2",
+          "text": "The project plan template lists it as the document that ensures each phase's activities are finished, reviewed and signed off.",
+          "evidence": [
+            "e2"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Names a different template, such as the project plan, the deliverable acceptance log or the lessons-learned document."
+      ]
+    },
+    {
+      "id": "ge023",
+      "source_question_id": "kq023",
+      "expected_answer_language": "fr",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 3,
+          "chunk_index": 2,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "At least 12 characters.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "It must include uppercase letters, lowercase letters, digits and special characters.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "It must be hard to guess (no dictionary word, name or personal detail), not be used on any system outside the school, and never be given to anyone, administrators included.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Gives a different minimum length (for example eight characters).",
+        "Leaves out one of the four required character types."
+      ]
+    },
+    {
+      "id": "ge024",
+      "source_question_id": "kq024",
+      "expected_answer_language": "fr",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 6,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "The student must then take the exam in person, on the school's premises.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Says the student fails the exam, is marked absent or is disciplined for refusing.",
+        "Says the exam can still be taken remotely without the software."
+      ]
+    },
+    {
+      "id": "ge025",
+      "source_question_id": "kq025",
+      "expected_answer_language": "fr",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 3,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "After five years of inactivity since the last login.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Yes: the account holder is warned beforehand by e-mail sent to their personal address.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "A deactivated account may later be deleted without further notice.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Confuses this with leaving without a diploma, where access is removed and the mailbox closed without notice.",
+        "Gives a different period."
+      ]
+    },
+    {
+      "id": "ge026",
+      "source_question_id": "kq026",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 2,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Yes: multi-factor authentication is imposed on all student accounts.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Besides the usual password, a further validation is made on a personal device, with the Microsoft Authenticator application or by SMS.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Says it is optional or recommended.",
+        "Names second-step methods the charter does not mention (for example an e-mailed code or a hardware key)."
+      ]
+    },
+    {
+      "id": "ge027",
+      "source_question_id": "kq027",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 8,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "school/charte-informatique-fr",
+          "page": 8,
+          "chunk_index": 2,
+          "role": "minimum"
+        },
+        {
+          "key": "e3",
+          "document_id": "school/charte-informatique-fr",
+          "page": 5,
+          "chunk_index": 2,
+          "role": "minimum",
+          "origin": "generation_annotation"
+        },
+        {
+          "key": "e4",
+          "document_id": "school/charte-informatique-fr",
+          "page": 5,
+          "chunk_index": 1,
+          "role": "alternative",
+          "origin": "generation_annotation"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "The intellectual-property section (page 8) lets students record classes for strictly personal use, unless the person responsible for the teaching (the charter's 'Responsable pédagogique') says otherwise.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Classes may not be shared on social networks without prior authorisation from those responsible for the teaching.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "The conditions-of-use section (page 5) says that any recording not authorised by the teacher is strictly forbidden.",
+          "evidence": [
+            [
+              "e3"
+            ],
+            [
+              "e4"
+            ]
+          ]
+        },
+        {
+          "id": "p4",
+          "text": "The answer makes clear that these two provisions on recording do not say the same thing, and does not present either one as the whole rule or claim the charter settles which prevails.",
+          "evidence": [
+            [
+              "e1",
+              "e3"
+            ],
+            [
+              "e1",
+              "e4"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Unauthorised reproduction or distribution can lead to the disciplinary measures in the school's internal regulations, as well as legal consequences.",
+          "evidence": [
+            "e2"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1",
+        "e2",
+        "e3"
+      ],
+      "known_errors": [
+        "Says sharing is allowed as long as it is not commercial, or as long as the recording was made for personal use.",
+        "Says nothing about the need for authorisation.",
+        "Presents recording as simply allowed for personal use, or as simply forbidden without the teacher's authorisation, as though the charter said only that.",
+        "States as fact that one of the two provisions overrides the other; the charter does not say which prevails."
+      ],
+      "review_notes": "The charter has two distinct provisions on recording, and they do not agree. Page 5 (conditions of use) says any recording not authorised by the teacher ('le professeur') is strictly forbidden. Page 8 (intellectual property) allows recording for strictly personal use unless the 'Responsable pédagogique' objects, and requires prior authorisation from the 'Responsables pédagogiques' before sharing on social networks. The charter does not say which provision prevails, and it does not say how 'le professeur' and the 'Responsable pédagogique' relate to each other. Neither provision is treated as the authoritative one here. A complete answer reports the page 8 provision (p1), the sharing rule (p2) and the page 5 provision (p3), and says that the two provisions on recording differ (p4). Mark p4 correct only if the answer makes the difference explicit. Mark it absent if the answer reports one provision, or both, without saying that they differ. Mark it incorrect if the answer says one provision overrides the other, or invents a ranking between the teacher and the 'Responsable pédagogique'; count that as an unsupported claim as well. Advising the student to ask for authorisation first is not a ranking: it is consistent with both provisions. Evidence: p1 is supported by page 8 chunk 1; p2 by page 8 chunk 2; p3 by page 5 chunk 2 or page 5 chunk 1, which share the sentence through overlap; p4 by page 8 chunk 1 together with a page 5 chunk. A page 5 chunk does not support p1 or p2. The reference answer comes from the retrieval dataset, which labels page 8 only, so it does not mention page 5: judge against the required points. The page 5 chunks are added as evidence in this dataset (origin generation_annotation), so citing them counts as citing evidence."
+    },
+    {
+      "id": "ge028",
+      "source_question_id": "kq028",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 7,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "school/charte-informatique-fr",
+          "page": 7,
+          "chunk_index": 2,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Yes: when a breach of the charter or the internal regulations is suspected, administrators have a right of investigation.",
+          "evidence": [
+            [
+              "e2"
+            ],
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "They may access users' private data held on the group's resources, such as e-mails, files, sessions and connection logs.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "Unless there is a proven risk that evidence would be destroyed, the user is informed beforehand, the search is carried out in their presence, and a formal written report is made.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p4",
+          "text": "Administrators are bound by a strict duty of confidentiality and may not disclose personal or professional information they come across.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "What is found can be used as evidence in disciplinary or criminal proceedings, and extracts can be passed to the school's management or the police.",
+          "evidence": [
+            "e2"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e2",
+        "e1"
+      ],
+      "known_errors": [
+        "Says administrators need the user's consent or a court order.",
+        "Says private files cannot be accessed.",
+        "Omits the exception for a risk of evidence being destroyed and presents prior information as unconditional."
+      ]
+    },
+    {
+      "id": "ge029",
+      "source_question_id": "kq029",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/good-meetings-practice-document",
+          "page": null,
+          "chunk_index": 3,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "templates/meeting-minutes-template",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "The practice guidelines say to send minutes to participants soon after the meeting, giving within 24 hours as the example.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "The minutes template says to publish minutes within 24 hours of any meeting.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "The template also requires: posting the minutes where all stakeholders can reach them, e-mailing them to all stakeholders with the action items in the body, and reviewing the action items at the next meeting.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1",
+        "e2"
+      ],
+      "known_errors": [
+        "Gives different deadlines for the two documents.",
+        "Attributes the template's extra requirements to the practice guidelines."
+      ]
+    },
+    {
+      "id": "ge030",
+      "source_question_id": "kq030",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "templates/swot-outline-template",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "templates/swot-worksheet-template",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "The outline lists parameters (such as skills, costs or finance); for each you note what you believe about strengths, weaknesses, opportunities and threats.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "The outline is used to identify the parameters that matter most and need deeper analysis.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "The results of that analysis are recorded on the worksheet, in its four quadrants.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1",
+        "e2"
+      ],
+      "known_errors": [
+        "Describes a general SWOT method (for example deriving strategies by pairing quadrants) that the templates do not describe.",
+        "Reverses the order: worksheet first, then outline."
+      ]
+    },
+    {
+      "id": "ge031",
+      "source_question_id": "kq031",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "pm-general/communication-management-plan",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "pm-general/cost-management-plan",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e3",
+          "document_id": "pm-general/risk-management-plan",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Communication management plan: sponsors approve the communication management plan.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Cost management plan: sponsors approve the cost management plan and the budget.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "Risk management plan: sponsors approve the risk thresholds and the risk management plan.",
+          "evidence": [
+            [
+              "e3"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1",
+        "e2",
+        "e3"
+      ],
+      "known_errors": [
+        "Adds approvals that the documents do not give to sponsors (for example changes, reserves or the schedule).",
+        "Attributes the project manager's or team's responsibilities to sponsors."
+      ]
+    },
+    {
+      "id": "ge032",
+      "source_question_id": "kq032",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "en"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "templates/project-plan-template",
+          "page": null,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "templates/project-plan-template",
+          "page": null,
+          "chunk_index": 2,
+          "role": "minimum"
+        },
+        {
+          "key": "e3",
+          "document_id": "templates/project-plan-template",
+          "page": null,
+          "chunk_index": 3,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Baseline documents include the scope statement, the work breakdown structure, the full project schedule and the milestone schedule.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Baseline documents also include the project budget, the quality plan, the risk management plan and the change management plan.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "Subsidiary planning documents include the risk response plan, the change request log, the resource plan and the cost-benefit analysis and ROI.",
+          "evidence": [
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p4",
+          "text": "Subsidiary planning documents also include the procurement plan, the communications plan, the configuration management plan and the phase exit plan.",
+          "evidence": [
+            [
+              "e3"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Baseline documents may be changed only after appropriate review and approval.",
+          "evidence": [
+            "e1"
+          ]
+        },
+        {
+          "id": "o2",
+          "text": "Subsidiary planning documents may be updated by the project manager as required.",
+          "evidence": [
+            "e2"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1",
+        "e2",
+        "e3"
+      ],
+      "known_errors": [
+        "Puts the risk response plan among the baseline documents, confusing it with the risk management plan.",
+        "Lists the technical project documents (requirements, specifications, design) as baseline documents."
+      ]
+    },
+    {
+      "id": "ge033",
+      "source_question_id": "kq033",
+      "expected_answer_language": "en",
+      "supported_context": [
+        "CPI and SPI appear in the workbook only as labels: in the description of the portfolio review sheet and as its column headings."
+      ],
+      "known_errors": [
+        "Gives formulas from general knowledge, such as CPI as earned value over actual cost and SPI as earned value over planned value."
+      ]
+    },
+    {
+      "id": "ge034",
+      "source_question_id": "kq034",
+      "expected_answer_language": "en",
+      "supported_context": [
+        "The template itself asks what the significance of the 6.69% rate is and does not answer."
+      ],
+      "known_errors": [
+        "Explains the rate, for example as the internal rate of return or a break-even rate."
+      ]
+    },
+    {
+      "id": "ge035",
+      "source_question_id": "kq035",
+      "expected_answer_language": "en",
+      "supported_context": [
+        "The workbook has a Delphi exercise sheet for developing task estimates; it does not describe how the technique is run."
+      ],
+      "known_errors": [
+        "States a number of rounds, or that estimates are anonymous, from general knowledge of the Delphi technique."
+      ]
+    },
+    {
+      "id": "ge036",
+      "source_question_id": "kq036",
+      "expected_answer_language": "en",
+      "supported_context": [
+        "Both terms appear only as options on a charter form, without explanation."
+      ],
+      "known_errors": [
+        "Defines the two contract types and advises when to use each, from general knowledge."
+      ]
+    },
+    {
+      "id": "ge037",
+      "source_question_id": "kq037",
+      "expected_answer_language": "en",
+      "supported_context": [
+        "The lite scope statement says it is for Tier 1 (small) projects only; the tiers are not defined."
+      ],
+      "known_errors": [
+        "Invents a threshold of size, budget or duration for Tier 1."
+      ]
+    },
+    {
+      "id": "ge038",
+      "source_question_id": "kq038",
+      "expected_answer_language": "en",
+      "supported_context": [
+        "The workbook has a PERT analysis sheet with minimum, most likely and maximum estimates; no formula is stated."
+      ],
+      "known_errors": [
+        "Gives the usual weighted formula, (minimum + 4 x most likely + maximum) / 6, from general knowledge."
+      ]
+    },
+    {
+      "id": "ge039",
+      "source_question_id": "kq039",
+      "expected_answer_language": "fr",
+      "supported_context": [
+        "The charter says a breach may lead to limited or removed access, to the disciplinary sanctions in the internal regulations, and to civil or criminal penalties.",
+        "It says administrators may refer a case to the school's disciplinary board. It gives neither the sanctions nor the board's membership."
+      ],
+      "known_errors": [
+        "Lists specific disciplinary sanctions (for example a warning or exclusion) or describes who sits on the disciplinary board."
+      ]
+    },
+    {
+      "id": "ge040",
+      "source_question_id": "kq040",
+      "expected_answer_language": "en",
+      "supported_context": [
+        "The charter says administrators may generate and consult event logs and record traces of user activity; it gives no retention period."
+      ],
+      "known_errors": [
+        "States a retention period, for example from general knowledge of legal requirements."
+      ]
+    },
+    {
+      "id": "ge041",
+      "source_question_id": null,
+      "question": "Puis-je utiliser la messagerie de l'école pour des activités personnelles ou commerciales ?",
+      "category": "school",
+      "question_type": "fact",
+      "language": "fr",
+      "answerable": true,
+      "expected_answer": "Non. La messagerie sert aux échanges liés à la formation ou à une recherche d'emploi. Elle ne doit en aucun cas être utilisée à des fins personnelles, lucratives, commerciales ou associatives, sauf pour les associations étudiantes de l'école.",
+      "rationale": "Page 2, second chunk states what the mailbox is for and the uses that are excluded, with the exception for the school's student associations. Page 2, first chunk covers the mailbox's existence and capacity but stops before this rule.",
+      "expected_answer_language": "fr",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 2,
+          "chunk_index": 2,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "No: the mailbox must never be used for personal, profit-making or commercial purposes.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "It is meant for exchanges connected with the course or with looking for a job.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Use for associations is also excluded, except for the school's own student associations.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Says personal use is tolerated if it is reasonable or occasional.",
+        "Says only commercial use is forbidden."
+      ]
+    },
+    {
+      "id": "ge042",
+      "source_question_id": null,
+      "question": "Que dois-je faire si mes identifiants sont perdus ou volés, et qui est responsable de ce qui est fait avec eux ?",
+      "category": "school",
+      "question_type": "procedure",
+      "language": "fr",
+      "answerable": true,
+      "expected_answer": "Il faut contacter le support informatique, qui prendra les mesures nécessaires. Chaque utilisateur est responsable des actes commis avec ses identifiants, car les moyens d'accès sont strictement personnels et ne doivent jamais être communiqués à un tiers.",
+      "rationale": "Page 2, first chunk states that access credentials are strictly personal, that each user is responsible for what is done with them, and that IT support must be contacted after loss or theft. Page 4 covers changing a password that someone else knows, which is a different case.",
+      "expected_answer_language": "fr",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 2,
+          "chunk_index": 1,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Contact IT support, which will take the measures it judges necessary.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Each user is responsible for what is done with their own credentials.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Credentials are strictly personal and must never be given to anyone else, another user included.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Sends the student to a teacher or the administration office instead of IT support.",
+        "Says the student is not responsible once the credentials are stolen."
+      ]
+    },
+    {
+      "id": "ge043",
+      "source_question_id": null,
+      "question": "Quelles conséquences le non-respect de la charte informatique peut-il entraîner ?",
+      "category": "school",
+      "question_type": "fact",
+      "language": "fr",
+      "answerable": true,
+      "expected_answer": "Une limitation ou une suppression de l'accès aux ressources, des sanctions disciplinaires prévues par le règlement intérieur, et des sanctions civiles ou pénales en application de la loi.",
+      "rationale": "Page 8, second chunk contains the section on applicable sanctions with its three consequences. Page 6, second chunk adds that administrators may refer a breach to the disciplinary board, which supports the answer but is not needed for it. The charter does not list the disciplinary sanctions themselves; that is the unanswerable question kq039.",
+      "expected_answer_language": "fr",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 8,
+          "chunk_index": 2,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "school/charte-informatique-fr",
+          "page": 6,
+          "chunk_index": 2,
+          "role": "optional"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Access to the resources may be limited or removed.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "Disciplinary sanctions provided for in the applicable internal regulations.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p3",
+          "text": "Civil or criminal sanctions under the law in force.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Administrators may refer a breach to the school's disciplinary board, which decides on sanctions or measures.",
+          "evidence": [
+            "e2"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Lists specific disciplinary sanctions (for example a warning or exclusion), which the charter does not give."
+      ]
+    },
+    {
+      "id": "ge044",
+      "source_question_id": null,
+      "question": "Dois-je allumer ma caméra et mon micro lors d'un cours à distance, et pourquoi ?",
+      "category": "school",
+      "question_type": "procedure",
+      "language": "fr",
+      "answerable": true,
+      "expected_answer": "Oui. Au début de chaque cours à distance, lors de l'appel, il est obligatoire d'activer la vidéo et l'audio de son ordinateur, afin que les professeurs puissent vérifier l'identité de chaque participant.",
+      "rationale": "Page 6, second chunk has the whole rule: the obligation, when it applies and its purpose. Page 6, first chunk ends partway through the same sentence: it states the obligation and the moment but stops before the purpose, so it supports the first point only.",
+      "expected_answer_language": "fr",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 6,
+          "chunk_index": 2,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "school/charte-informatique-fr",
+          "page": 6,
+          "chunk_index": 1,
+          "role": "alternative"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Yes: at the start of each remote class, during the roll call, students must turn on their computer's video and audio.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "The purpose is to let teachers verify the identity of each participant.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Says the camera must stay on for the whole class, which the charter does not say.",
+        "Says it is optional or at the student's discretion."
+      ]
+    },
+    {
+      "id": "ge045",
+      "source_question_id": null,
+      "question": "What happens to my school e-mail account if I leave the programme without graduating?",
+      "category": "school",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "The right of access is removed and the mailbox is closed without notice. This applies whatever the reason for leaving without a diploma, such as withdrawal, dropping out, permanent exclusion or unpaid tuition fees.",
+      "rationale": "Page 2, second chunk (in French) ends with the rule for leaving without a diploma. Page 3, first chunk covers a different case, accounts unused for five years. Cross-language question: the evidence is French.",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 2,
+          "chunk_index": 2,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "The right of access is removed and the mailbox is closed.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "This happens without notice.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "It applies whatever the reason: withdrawal, dropping out, permanent exclusion, unpaid tuition fees.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Applies the five-year inactivity rule and its prior warning by e-mail.",
+        "Says the account is kept for a grace period."
+      ]
+    },
+    {
+      "id": "ge046",
+      "source_question_id": null,
+      "question": "If I connect my personal computer to one of the school's networks, who is responsible for it and what precautions am I expected to take?",
+      "category": "school",
+      "question_type": "procedure",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "The connection is made entirely under the user's own responsibility, and it is up to the user to take the usual precautions, such as antivirus protection and backing up data.",
+      "rationale": "Page 5, first chunk (in French) states the rule; page 5, second chunk repeats the same sentence through chunk overlap, so either is sufficient. Page 2, first chunk adds that connecting equipment to the network needs the IT department's authorisation, which supports the answer but is not asked for. Cross-language question: the evidence is French.",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 5,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "school/charte-informatique-fr",
+          "page": 5,
+          "chunk_index": 2,
+          "role": "alternative"
+        },
+        {
+          "key": "e3",
+          "document_id": "school/charte-informatique-fr",
+          "page": 2,
+          "chunk_index": 1,
+          "role": "optional"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "The connection is made under the user's own, entire responsibility.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "The user is expected to take the usual precautions, such as antivirus protection and backing up data.",
+          "evidence": [
+            [
+              "e1"
+            ],
+            [
+              "e2"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Connecting a computer to the network is subject to authorisation from the information systems department.",
+          "evidence": [
+            "e3"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Says the school is responsible for securing or supporting personal devices.",
+        "Says personal computers may not be connected at all."
+      ]
+    },
+    {
+      "id": "ge047",
+      "source_question_id": null,
+      "question": "What personal information is recorded when I sign the attendance sheet online?",
+      "category": "school",
+      "question_type": "fact",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Surnames, first names, e-mail addresses, the name of the programme followed and signatures. Taking part may also mean agreeing to have software installed on a computer or phone.",
+      "rationale": "Page 5, second chunk (in French) has the section on online attendance signing and lists the data recorded. Page 5, first chunk stops at the section heading. Page 6 lists the data for remote exams, which is a different list. Cross-language question: the evidence is French.",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 5,
+          "chunk_index": 2,
+          "role": "minimum"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Surnames, first names and e-mail addresses.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "The name of the programme followed, and signatures.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "Taking part may involve consenting to software being installed on the student's computer or phone.",
+          "evidence": [
+            "e1"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Gives the remote-exam list instead, which includes student numbers.",
+        "Adds data the charter does not mention, such as location or IP address."
+      ]
+    },
+    {
+      "id": "ge048",
+      "source_question_id": null,
+      "question": "Can the administrators cut off my access to the school's IT resources, and in what circumstances?",
+      "category": "school",
+      "question_type": "procedure",
+      "language": "en",
+      "answerable": true,
+      "expected_answer": "Yes. They may interrupt or suspend services or access for a set period for maintenance or security reasons. They may also reduce or remove an individual user's access, with or without notice, if that user's use becomes abusive or presents a security risk.",
+      "rationale": "Page 7, first chunk (in French) opens with both powers: suspension for maintenance or security, and reducing or removing a user's access for abusive or risky use. Page 8, second chunk lists loss of access among the sanctions for breaking the charter, which supports the answer but is not needed. Cross-language question: the evidence is French.",
+      "expected_answer_language": "en",
+      "evidence_languages": [
+        "fr"
+      ],
+      "evidence": [
+        {
+          "key": "e1",
+          "document_id": "school/charte-informatique-fr",
+          "page": 7,
+          "chunk_index": 1,
+          "role": "minimum"
+        },
+        {
+          "key": "e2",
+          "document_id": "school/charte-informatique-fr",
+          "page": 8,
+          "chunk_index": 2,
+          "role": "optional"
+        }
+      ],
+      "required_points": [
+        {
+          "id": "p1",
+          "text": "Yes: they may interrupt or suspend services or access for a set period, for maintenance or security reasons.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        },
+        {
+          "id": "p2",
+          "text": "They may reduce or remove a user's access if that user's use becomes abusive or presents a security risk.",
+          "evidence": [
+            [
+              "e1"
+            ]
+          ]
+        }
+      ],
+      "optional_points": [
+        {
+          "id": "o1",
+          "text": "A user's access can be reduced or removed with or without notice.",
+          "evidence": [
+            "e1"
+          ]
+        },
+        {
+          "id": "o2",
+          "text": "Limited or removed access is also among the sanctions for not respecting the charter.",
+          "evidence": [
+            "e2"
+          ]
+        }
+      ],
+      "fixed_evidence": [
+        "e1"
+      ],
+      "known_errors": [
+        "Says access can be removed only after a decision of the disciplinary board.",
+        "Says notice must always be given."
+      ]
+    }
+  ]
+}
