@@ -14,7 +14,7 @@ DEFAULT_ABSTENTION_MESSAGE = (
 @dataclass(frozen=True)
 class GenerationConfig:
     # ---- model and serving ----
-    model: str = "gemma4:e4b"          # Ollama tag. Any model behind an LLMClient can be used instead.
+    model: str = "gemma4:e2b-it-qat"   # Ollama tag. Any model behind an LLMClient can be used instead.
     host: str | None = None            # e.g. "http://localhost:11434"; None = Ollama default
     request_timeout_s: float = 180.0
 

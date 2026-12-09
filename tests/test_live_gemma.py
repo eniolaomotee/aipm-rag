@@ -3,7 +3,7 @@
     AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_gemma.py -v -s
 
 It needs, already in place:
-- Ollama running, with the model from AIPM_GEN_MODEL (default gemma4:e4b)
+- Ollama running, with the model from AIPM_GEN_MODEL (default gemma4:e2b-it-qat)
   installed. Nothing is downloaded or started here.
 - The `llm` extra: uv sync --extra llm
 - The PM knowledge corpus in aipm_rag_knowledge. It is only read.

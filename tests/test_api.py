@@ -630,6 +630,93 @@ def test_the_ollama_probe_reports_an_unreachable_server_without_naming_it():
     assert reason == "the model server cannot be reached"
 
 
+def probe_against(monkeypatch, outcome):
+    """Run the real probe against an Ollama client that does `outcome`."""
+
+    ollama = pytest.importorskip("ollama")
+    requests = []
+
+    class Client:
+        def __init__(self, host=None, timeout=None):
+            requests.append({"host": host, "timeout": timeout})
+
+        def generate(self, **arguments):
+            requests.append(arguments)
+
+            if isinstance(outcome, Exception):
+                raise outcome
+
+            return outcome
+
+        def __getattr__(self, name):
+            raise AssertionError(f"the probe must only load the model, not call {name}()")
+
+    monkeypatch.setattr(ollama, "Client", Client)
+    config = GenerationConfig(model="some-model:1", host=SECRET_HOST, num_ctx=4096, request_timeout_s=42.0)
+
+    return api.ollama_model_problem(config), requests
+
+
+def test_the_ollama_probe_loads_the_model_as_a_question_would(monkeypatch):
+    reason, requests = probe_against(monkeypatch, {"done_reason": "load"})
+
+    assert reason is None
+    assert requests == [
+        {"host": SECRET_HOST, "timeout": 42.0},
+        # No prompt, so nothing is generated; the context window questions use.
+        {"model": "some-model:1", "prompt": "", "options": {"num_ctx": 4096}},
+    ]
+
+
+def test_an_installed_model_that_cannot_be_loaded_is_not_ready(monkeypatch, caplog):
+    ollama = pytest.importorskip("ollama")
+    too_big = ollama.ResponseError("model requires 8.8 GiB but only 4.8 GiB are available", 500)
+
+    with caplog.at_level(logging.WARNING, logger="aipm_rag.api"):
+        reason, _ = probe_against(monkeypatch, too_big)
+
+    assert reason == "the model server could not load the model"
+    # Ollama's explanation is for the operator.
+    assert "requires 8.8 GiB" in caplog.text
+    assert "secret-host" not in caplog.text
+
+
+def test_the_ollama_probe_tells_the_other_failures_apart(monkeypatch):
+    ollama = pytest.importorskip("ollama")
+    import httpx
+
+    def reason_for(outcome):
+        return probe_against(monkeypatch, outcome)[0]
+
+    assert reason_for(ollama.ResponseError("model 'some-model:1' not found", 404)) == "the model is not installed"
+    assert reason_for(httpx.ReadTimeout("timed out")) == "the model did not load in time"
+    assert reason_for(httpx.ConnectError(f"refused by {SECRET_HOST}")) == "the model server cannot be reached"
+    assert reason_for(ConnectionError(f"refused by {SECRET_HOST}")) == "the model server cannot be reached"
+
+
+def test_ready_is_503_when_the_real_probe_cannot_load_the_model(pipeline, monkeypatch):
+    ollama = pytest.importorskip("ollama")
+
+    class Client:
+        def __init__(self, host=None, timeout=None):
+            pass
+
+        def generate(self, **arguments):
+            raise ollama.ResponseError("model requires 8.8 GiB but only 4.8 GiB are available", 500)
+
+    monkeypatch.setattr(ollama, "Client", Client)
+
+    # No client and no probe given: the default probe is used.
+    response = TestClient(create_app(pipeline=pipeline, config=CONFIG)).get("/ready")
+
+    assert response.status_code == 503
+    assert response.json()["checks"]["model"] == {
+        "ok": False,
+        "reason": "the model server could not load the model",
+    }
+    assert "GiB" not in response.text
+
+
 # --- Startup ------------------------------------------------------------------
 
 
@@ -773,3 +860,30 @@ def test_the_serve_command_listens_on_this_machine_only_by_default(pipeline, mon
     assert options["host"] == "127.0.0.1"
     assert options["port"] == 8000
     assert app.state.pipeline is pipeline
+
+
+@pytest.mark.parametrize(
+    ("host", "warned"),
+    [("127.0.0.1", False), ("localhost", False), ("0.0.0.0", True), ("192.168.1.20", True)],
+)
+def test_the_serve_command_warns_when_it_listens_beyond_this_machine(
+    pipeline, monkeypatch, caplog, host, warned
+):
+    # Only the `api` extra installs it.
+    uvicorn = pytest.importorskip("uvicorn")
+
+    monkeypatch.setattr(serve, "build_pm_assistant", lambda: pipeline)
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: None)
+
+    with caplog.at_level(logging.WARNING, logger="scripts.serve"):
+        assert serve.main(["--host", host]) == serve.EXIT_OK
+
+    assert ("no authentication" in caplog.text) is warned
+
+
+def test_the_default_model_can_be_overridden_from_the_environment(monkeypatch):
+    monkeypatch.delenv("AIPM_GEN_MODEL", raising=False)
+    assert GenerationConfig.from_env().model == "gemma4:e2b-it-qat"
+
+    monkeypatch.setenv("AIPM_GEN_MODEL", "another-model:1")
+    assert GenerationConfig.from_env().model == "another-model:1"

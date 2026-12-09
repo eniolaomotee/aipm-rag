@@ -4,7 +4,7 @@
 
     POST /ask     {"question": "...", "k": 5}  ->  the answer and its sources
     GET  /health  the process is up
-    GET  /ready   the database and the model can be used right now
+    GET  /ready   the corpus can be searched and the model is loaded
 
 This module holds no retrieval logic and no prompt. `POST /ask` calls
 `aipm_rag.assistant.answer` and returns what it returns; everything about
@@ -57,7 +57,6 @@ CORS_ORIGINS_SETTING = "AIPM_API_CORS_ORIGINS"
 DEFAULT_MAX_CONCURRENT = 2
 # What a refused caller is told to wait, in seconds, before trying again.
 BUSY_RETRY_AFTER_S = 10
-MODEL_PROBE_TIMEOUT_S = 5.0
 
 REQUEST_ID_HEADER = "X-Request-ID"
 
@@ -229,10 +228,19 @@ def _generation_settings(config: GenerationConfig | None) -> GenerationConfig:
 
 
 def ollama_model_problem(config: GenerationConfig) -> str | None:
-    """Why the configured Ollama model cannot be used right now, or None.
+    """Why the configured Ollama model cannot answer right now, or None.
 
-    Asks Ollama to describe the model. Nothing is generated, downloaded or
-    loaded. The reason never includes the host.
+    Asks Ollama to load the model, with the context window questions use,
+    and waits until it is in memory. Being installed is not enough: a model
+    that needs more memory than the machine has free is installed and still
+    cannot answer. Nothing is generated or downloaded.
+
+    A model that is already loaded answers in milliseconds. One that is not
+    takes as long as loading it does, which is what the first question would
+    otherwise wait for; the limit is the time one model call is allowed. The
+    model then stays loaded for as long as Ollama keeps an idle model.
+
+    The reason returned never includes the host.
     """
 
     try:
@@ -242,11 +250,23 @@ def ollama_model_problem(config: GenerationConfig) -> str | None:
         return "the 'ollama' package is not installed"
 
     try:
-        ollama.Client(host=config.host, timeout=MODEL_PROBE_TIMEOUT_S).show(config.model)
+        # No prompt: Ollama loads the model and returns. The context window
+        # is part of what is loaded, so it must be the one questions use, or
+        # the first question would load the model again at another size.
+        ollama.Client(host=config.host, timeout=config.request_timeout_s).generate(
+            model=config.model,
+            prompt="",
+            options={"num_ctx": config.num_ctx},
+        )
     except ollama.ResponseError as error:
         if getattr(error, "status_code", None) == 404:
             return "the model is not installed"
-        return "the model server returned an error"
+        # Ollama's own message says why, for example how much memory the
+        # model needs. It describes the model, not the connection.
+        logger.warning("ready: the model could not be loaded (%s)", error)
+        return "the model server could not load the model"
+    except httpx.TimeoutException:
+        return "the model did not load in time"
     except (ConnectionError, httpx.HTTPError):
         return "the model server cannot be reached"
 
@@ -447,10 +467,12 @@ def create_app(
 
     @app.get("/ready")
     def ready(request: Request):
-        """Whether a question could be answered right now.
+        """Whether a question can be answered right now.
 
         200 when the database can be read, has something to search and the
-        model can be used; 503 otherwise, with the failing check named.
+        model is loaded in memory; 503 otherwise, with the failing check
+        named. Loads the model if it is not loaded, so the first call can
+        take as long as that does.
         """
 
         checks = {}
@@ -474,6 +496,9 @@ def create_app(
         else:
             reason = model_probe(settings)
             checks["model"] = {"ok": True} if reason is None else {"ok": False, "reason": reason}
+
+            if reason is not None:
+                logger.warning("ready: model check failed (%s)", reason)
 
         is_ready = all(check["ok"] for check in checks.values())
 

@@ -235,7 +235,7 @@ def test_the_model_output_schema_and_generation_settings_are_passed_to_the_clien
 def test_usage_and_latency_are_reported(chunks):
     meta = ask(FakeClient(model_reply("sufficient", "A.", ["1"])), chunks)["meta"]
     assert meta["usage"] == {"prompt_tokens": 100, "output_tokens": 20}
-    assert meta["latency_ms"] >= 0 and meta["model"] == "gemma4:e4b"
+    assert meta["latency_ms"] >= 0 and meta["model"] == "gemma4:e2b-it-qat"
 
 
 import pytest as _pytest

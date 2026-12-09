@@ -8,8 +8,9 @@ read-only, approved documents only. If that fails the reason is printed and
 nothing listens. Ollama is not contacted until a question is asked; `GET
 /ready` reports whether it can be used.
 
-The API has no authentication. It listens on this machine only unless
-`--host` says otherwise.
+The API has no authentication and no rate limit. It listens on this machine
+only unless `--host` says otherwise; both are required before it is exposed
+any more widely. See docs/api.md.
 
 Needs the optional dependencies: uv sync --extra api --extra llm
 
@@ -25,6 +26,8 @@ from aipm_rag.serving import ServingConfigurationError
 
 EXIT_OK = 0
 EXIT_CONFIGURATION = 5
+
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -55,6 +58,13 @@ def main(argv: list[str] | None = None) -> int:
     except (ServingConfigurationError, AssistantConfigurationError) as error:
         print(f"Configuration error: {error}", file=sys.stderr)
         return EXIT_CONFIGURATION
+
+    if arguments.host not in LOCAL_HOSTS:
+        logging.getLogger(__name__).warning(
+            "Listening on %s, beyond this machine. The API has no "
+            "authentication and no rate limit; see docs/api.md.",
+            arguments.host,
+        )
 
     uvicorn.run(app, host=arguments.host, port=arguments.port, log_config=None)
 
