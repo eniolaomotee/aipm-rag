@@ -2,7 +2,7 @@
 
 How the PM Assistant's written answers are evaluated. Retrieval is evaluated separately in [knowledge-evaluation.md](knowledge-evaluation.md); this builds on that work and changes none of it.
 
-**Status: the framework exists and one model has been evaluated once.** `gemma4:e2b-it-qat` was run on 8 December 2026 in both conditions; see [Results](#results-gemma4e2b-it-qat-8-december-2026). Most of that run's labels are not human-validated, and the project's default model, `gemma4:e4b`, has not been evaluated. The dataset's annotations have been reviewed question by question by one reviewer and approved (`annotation_status: "approved"`); see [Reviewing the annotations](#reviewing-the-annotations).
+**Status: the framework exists and one model has been evaluated once.** `gemma4:e2b-it-qat` was run on 8 December 2026 in both conditions; see [Results](#results-gemma4e2b-it-qat-8-december-2026). Most of that run's labels are not human-validated, and the larger `gemma4:e4b`, the project's default at the time, has not been evaluated. The dataset's annotations have been reviewed question by question by one reviewer and approved (`annotation_status: "approved"`); see [Reviewing the annotations](#reviewing-the-annotations).
 
 ## What is measured, and how
 
@@ -251,7 +251,7 @@ Gaps these interfaces leave, recorded rather than worked around:
 
 ## Results: `gemma4:e2b-it-qat`, 8 December 2026
 
-One run of each condition, seed 7, at commit `1ddf4f7`. The project default, `gemma4:e4b`, could not load on the 8 GB test machine, so the smaller quantised model was selected with `AIPM_GEN_MODEL`; every other setting was the default. These figures say nothing about `gemma4:e4b`.
+One run of each condition, seed 7, at commit `1ddf4f7`. The project default at the time, `gemma4:e4b`, could not load on the 8 GB test machine, so the smaller quantised model was selected with `AIPM_GEN_MODEL`; every other setting was the default. These figures say nothing about `gemma4:e4b`.
 
 The run files, labels and full report are local only (see [What is local and what is committed](#what-is-local-and-what-is-committed)). The figures below are counts from that report.
 

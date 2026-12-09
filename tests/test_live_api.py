@@ -1,0 +1,87 @@
+"""Opt-in smoke test of the HTTP API against a real model. Skipped unless
+asked for.
+
+    AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py -v -s
+
+It needs what tests/test_live_gemma.py needs: Ollama running with the model
+from AIPM_GEN_MODEL (default gemma4:e2b-it-qat) installed, the `llm` extra,
+and the PM knowledge corpus in aipm_rag_knowledge, which is only read.
+
+This checks that the API, retrieval and a real model connect, and that
+`/ready` and `/ask` agree. It is not an evaluation of the answers.
+"""
+
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+from aipm_rag.api import create_app
+from aipm_rag.assistant import build_pm_assistant
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("AIPM_LIVE_GEMMA") != "1",
+    reason="live model test; set AIPM_LIVE_GEMMA=1 to run it",
+)
+
+ANSWERABLE = "What stages does the white paper on productive meetings break meeting management into?"
+# Nothing in a project-management corpus bears on this.
+OUT_OF_CORPUS = "What is the boiling point of tungsten in degrees Celsius?"
+
+
+@pytest.fixture(scope="module")
+def http():
+    pytest.importorskip("ollama")
+    # No client, no probe, no settings: exactly what scripts.serve runs.
+    return TestClient(create_app(pipeline=build_pm_assistant()))
+
+
+def test_ready_means_the_model_is_loaded_and_a_question_is_then_answered(http):
+    ready = http.get("/ready")
+    print(f"\n/ready: {ready.status_code} {ready.json()}")
+
+    assert ready.status_code == 200
+    body = ready.json()
+    assert body["status"] == "ready"
+    assert body["checks"] == {"database": {"ok": True}, "model": {"ok": True}}
+    assert body["corpus"]["documents"] >= 1 and body["corpus"]["chunks"] >= 1
+
+    response = http.post("/ask", json={"question": ANSWERABLE})
+    print(f"/ask: {response.status_code} {response.json()}")
+
+    # Ready was reported, so the model must not be the reason for a failure.
+    assert response.status_code == 200
+    answer = response.json()
+    assert answer["insufficient_context"] is False
+    assert answer["answer"].strip()
+    assert len(answer["retrieved_chunk_ids"]) == 5
+    assert len(answer["sources"]) >= 1
+
+    for source in answer["sources"]:
+        assert source["chunk_id"] in answer["retrieved_chunk_ids"]
+        assert source["document_title"] and source["document_id"]
+        assert "text" not in source and "source" not in source
+
+
+def test_a_question_outside_the_corpus_is_declined_with_status_200(http):
+    response = http.post("/ask", json={"question": OUT_OF_CORPUS})
+    print(f"\n/ask: {response.status_code} {response.json()}")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["insufficient_context"] is True
+    assert body["evidence_level"] == "none"
+    assert body["sources"] == []
+
+
+def test_a_model_that_is_not_installed_is_not_ready_and_cannot_answer(monkeypatch):
+    monkeypatch.setenv("AIPM_GEN_MODEL", "aipm-no-such-model:0")
+    http = TestClient(create_app(pipeline=build_pm_assistant()))
+
+    ready = http.get("/ready")
+    asked = http.post("/ask", json={"question": ANSWERABLE})
+
+    assert ready.status_code == 503
+    assert ready.json()["checks"]["model"] == {"ok": False, "reason": "the model is not installed"}
+    assert asked.status_code == 503
+    assert asked.json()["error"]["code"] == "model_unavailable"

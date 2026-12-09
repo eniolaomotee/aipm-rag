@@ -2,7 +2,7 @@
 
 The assistant answers a question from the PM knowledge corpus: it retrieves evidence, asks a language model to answer from that evidence only, checks the citations, and returns the answer with its sources.
 
-Status: built and covered by automated tests that use a scripted model in place of a real one. It has been run against a real model once: the [generation evaluation](generation-evaluation.md#results-gemma4e2b-it-qat-8-december-2026) of 8 December 2026, with `gemma4:e2b-it-qat`. The default model, `gemma4:e4b`, has not been run; it did not load on the 8 GB test machine. Treat what this page says about model behaviour as measured for that one model and run only.
+Status: built and covered by automated tests that use a scripted model in place of a real one. It has been run against a real model once: the [generation evaluation](generation-evaluation.md#results-gemma4e2b-it-qat-8-december-2026) of 8 December 2026, with `gemma4:e2b-it-qat`, which is now the default model. The larger `gemma4:e4b`, the default at the time, has not been run; it did not load on the 8 GB test machine. Treat what this page says about model behaviour as measured for that one model and run only.
 
 ## Architecture
 
@@ -52,7 +52,7 @@ Importing `aipm_rag.assistant` works without it. The package is only needed when
 The model is served by [Ollama](https://ollama.com), which must be installed and running separately. This repository never downloads a model or starts a server.
 
 ```
-ollama pull gemma4:e4b      # once; several gigabytes
+ollama pull gemma4:e2b-it-qat   # once; several gigabytes
 ollama serve                # if it is not already running
 ```
 
@@ -60,7 +60,7 @@ Settings are read from environment variables, all optional:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AIPM_GEN_MODEL` | `gemma4:e4b` | Ollama model tag |
+| `AIPM_GEN_MODEL` | `gemma4:e2b-it-qat` | Ollama model tag. The default is the model the development machines have the memory to load; the larger `gemma4:e4b` needed 8.8 GiB and did not load there. Set this variable to use any other model. |
 | `AIPM_GEN_HOST` | Ollama's default, `http://localhost:11434` | Where Ollama listens |
 | `AIPM_GEN_REQUEST_TIMEOUT_S` | `180` | Seconds before one model call is abandoned |
 | `AIPM_GEN_MAX_RETRIES` | `2` | Extra attempts when the model's output is unusable |
@@ -249,7 +249,7 @@ Passing it shows that the integration works with a real model. Two questions are
 
 ## Known limitations
 
-- **Run against one real model, once.** `gemma4:e2b-it-qat`, one seed. The default `gemma4:e4b` has not been run.
+- **Run against one real model, once.** `gemma4:e2b-it-qat`, one seed. The larger `gemma4:e4b` has not been run.
 - **Answers are often incomplete.** In that run, 19 of 40 answerable questions were answered correctly and in full. Most of the rest were partially correct; few contained unsupported claims. Most labels are not human-validated. See [generation-evaluation.md](generation-evaluation.md#results-gemma4e2b-it-qat-8-december-2026).
 - **Citation relevance is not checked at run time.** A citation is a real retrieved chunk; whether it supports the claim is not verified when answering. In the evaluation, 109 of 117 citations were labelled as supporting the answer.
 - **Declining depends on the model.** Retrieval always supplies its nearest chunks, and the baseline showed that unanswerable questions retrieve plausible near-misses.

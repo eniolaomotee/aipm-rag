@@ -491,9 +491,9 @@ def test_a_missing_model_is_a_model_unavailable_error_that_says_what_to_do(pipel
 
     class MissingModel:
         def chat(self, **kwargs):
-            raise ollama.ResponseError("model 'gemma4:e4b' not found", 404)
+            raise ollama.ResponseError("model 'gemma4:e2b-it-qat' not found", 404)
 
-    with pytest.raises(ModelUnavailableError, match="ollama pull gemma4:e4b"):
+    with pytest.raises(ModelUnavailableError, match="ollama pull gemma4:e2b-it-qat"):
         answer(
             CHARTER_QUESTION,
             pipeline,

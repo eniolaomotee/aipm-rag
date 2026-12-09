@@ -38,9 +38,9 @@ def test_model_not_installed_gives_an_actionable_message():
 
     class MissingModel:
         def chat(self, **kwargs):
-            raise ollama.ResponseError("model 'gemma4:e4b' not found", 404)
+            raise ollama.ResponseError("model 'gemma4:e2b-it-qat' not found", 404)
 
     client = OllamaClient.__new__(OllamaClient)
     client._ollama, client._client, client._host = ollama, MissingModel(), "test"
-    with pytest.raises(GenerationUnavailable, match="ollama pull gemma4:e4b"):
+    with pytest.raises(GenerationUnavailable, match="ollama pull gemma4:e2b-it-qat"):
         client.complete_json([{"role": "user", "content": "x"}], {}, GenerationConfig())

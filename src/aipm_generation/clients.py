@@ -29,7 +29,7 @@ class LLMClient(Protocol):
 
 
 class OllamaClient:
-    """Local inference through Ollama (default setup: gemma4:e4b)."""
+    """Local inference through Ollama (default setup: gemma4:e2b-it-qat)."""
 
     def __init__(self, host: str | None = None, timeout: float | None = None):
         try:

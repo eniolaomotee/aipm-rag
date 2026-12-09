@@ -2,7 +2,7 @@
 
 The API puts the [PM Assistant](assistant.md) behind HTTP. It adds no behaviour of its own: `POST /ask` calls `aipm_rag.assistant.answer` and returns its result as JSON. What may be searched is decided in `aipm_rag.serving`, exactly as for `scripts.ask`: the `aipm_rag_knowledge` database, read-only, approved documents only.
 
-Status: built, covered by automated tests with a scripted model, and run by hand on this project's corpus with `gemma4:e2b-it-qat` (one answered question, one declined). That shows the parts connect. It is not an evaluation of answer quality.
+Status: built and covered by automated tests with a scripted model. The opt-in live tests pass on the development machine with `gemma4:e2b-it-qat`, the knowledge corpus and the dedicated read-only database role. That shows the parts connect. It is not an evaluation of answer quality.
 
 ## Running it
 
@@ -12,7 +12,9 @@ uv run python -m scripts.serve                  # http://127.0.0.1:8000
 uv run python -m scripts.serve --host 0.0.0.0 --port 8080
 ```
 
-Startup builds retrieval once (about 4 seconds: two models, the database and role checks). If serving is misconfigured the reason is printed, the exit status is 5 and nothing listens. Ollama is not contacted until a question is asked, so the API starts while Ollama is down and `GET /ready` says so.
+Startup builds retrieval once (about 4 seconds: two models, the database and role checks). If serving is misconfigured the reason is printed, the exit status is 5 and nothing listens. Ollama is not contacted at startup, so the API starts while Ollama is down and `GET /ready` says so.
+
+The model is `gemma4:e2b-it-qat` unless `AIPM_GEN_MODEL` names another; see [the assistant's settings](assistant.md#ollama).
 
 Interactive documentation is at `/docs`, and the OpenAPI schema at `/openapi.json`.
 
@@ -117,7 +119,7 @@ Branch on `code`. `message` is fixed text for display or logging, except for `in
 | 422 | `invalid_request` | Body is not JSON, a field is missing, of the wrong type or unknown, or `k` is out of range. | No |
 | 422 | `invalid_question` | The question is blank or too long. | No |
 | 503 | `busy` | The limit of concurrent questions is reached. Has a `Retry-After` header in seconds. | Yes |
-| 503 | `model_unavailable` | Ollama is not running, timed out, cannot load the model or does not have it. | Later |
+| 503 | `model_unavailable` | Ollama is not running, timed out, cannot load the model or does not have it. `GET /ready` says which. | Later |
 | 503 | `retrieval_unavailable` | The database could not be searched. | Later |
 | 502 | `invalid_model_output` | The model gave no valid, citable answer after all attempts. | Maybe; the same question may succeed |
 | 502 | `invalid_citation` | A citation did not match a retrieved chunk at the final check. No answer is returned. | Maybe |
@@ -134,24 +136,39 @@ Always `200 {"status": "ok"}` while the process runs. It touches neither the dat
 
 ### `GET /ready`
 
-Whether a question could be answered now. 200 when every check passes, 503 otherwise, with the same body shape:
+Whether a question can be answered now. 200 when every check passes, 503 otherwise, with the same body shape:
 
 ```json
 {
   "status": "ready",
   "checks": {"database": {"ok": true}, "model": {"ok": true}},
   "corpus": {"documents": 42, "chunks": 193},
-  "model": "gemma4:e4b"
+  "model": "gemma4:e2b-it-qat"
 }
 ```
 
 - `status`: `"ready"` or `"not_ready"`.
 - `checks.database`: the database can be read and at least one approved document is searchable. On failure, `{"ok": false, "reason": "…"}`.
-- `checks.model`: Ollama answers and has the model. On failure, `{"ok": false, "reason": "…"}`.
+- `checks.model`: Ollama has the model loaded in memory, with the context window questions use. On failure, `{"ok": false, "reason": "…"}`.
 - `corpus`: approved documents and their searchable chunks (latest versions), or null when the database cannot be read.
 - `model`: the configured model tag.
 
-The model check asks Ollama to describe the model; it loads and generates nothing. It therefore cannot tell that the machine has too little free memory to load the model. In that case `/ready` is 200 and `/ask` returns `model_unavailable`.
+Ready means three things have just been verified: the database can be read, at least one approved document is searchable, and the model is in memory. It does not promise that the model's answer to a particular question will be usable; that is `invalid_model_output`, and it depends on the question.
+
+The model check asks Ollama to load the model and waits until it has. Being installed is not enough: a model that needs more memory than the machine has free is installed and cannot answer, and is reported as not ready. Nothing is generated or downloaded.
+
+| `checks.model.reason` | Meaning |
+|---|---|
+| `the model server cannot be reached` | Ollama is not running, or not at `AIPM_GEN_HOST`. |
+| `the model is not installed` | Run `ollama pull` for the model. |
+| `the model server could not load the model` | Ollama has the model and could not load it, typically for lack of memory. Ollama's own message is in the server log. |
+| `the model did not load in time` | Loading took longer than `AIPM_GEN_REQUEST_TIMEOUT_S`. |
+| `the 'ollama' package is not installed` | Run `uv sync --extra llm`. |
+
+Two consequences of loading the model:
+
+- **The first call can be slow.** A loaded model answers the check in milliseconds. One that is not loaded takes as long as loading does (about 13 seconds for the default model on the development laptop), which is what the first question would otherwise wait for. Allow for that in a client's timeout.
+- **It keeps the model in memory.** Ollama unloads a model that has been idle for a few minutes. Each `/ready` call counts as use, so polling it keeps the model loaded.
 
 ## Timing
 
@@ -175,10 +192,16 @@ A running server needs no restart after ingestion. Vector search reads the datab
 
 `tests/test_api.py` sends real HTTP requests through the application to real retrieval and the real generation code on `aipm_rag_test`, with a scripted model. It covers answers, declining, each error code, disclosure of hosts and users, the concurrency limit, readiness, startup refusals, CORS, ingestion reaching a running server, and that nothing is written.
 
+`tests/test_live_api.py` is opt-in and skipped in a normal run. It runs the application as `scripts.serve` does, against the knowledge corpus and a real model, and checks that `/ready` and `/ask` agree:
+
+```
+AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py -v -s
+```
+
 ## Known limits
 
-- **No authentication and no rate limit.** The server listens on `127.0.0.1` by default. Put it behind something that authenticates before exposing it.
+- **No authentication and no rate limit.** This is a development server for one machine, and it listens on `127.0.0.1` by default. Both are required before it is reachable from anywhere else: anyone who can reach it can ask questions, occupy every slot and keep the model busy. `scripts.serve` logs a warning when `--host` is not a local address. CORS is not a substitute; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
 - **One process.** `scripts.serve` runs a single worker. Each further worker would load its own models and its own BM25 index.
 - **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
-- **Readiness does not prove the model loads.** See `GET /ready`.
+- **Readiness loads the model.** See `GET /ready`.
 - **No streaming, no conversation history, no retrieval-only route.**
