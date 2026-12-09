@@ -2,7 +2,7 @@
 
 How the PM Assistant's written answers are evaluated. Retrieval is evaluated separately in [knowledge-evaluation.md](knowledge-evaluation.md); this builds on that work and changes none of it.
 
-**Status: the framework exists; no model has been evaluated.** Everything here has been exercised with scripted stand-ins only. No language model has been called, so there are no answer-quality results, and nothing in this repository says how well Gemma answers. The dataset's annotations have been reviewed question by question by one reviewer and approved (`annotation_status: "approved"`); see [Reviewing the annotations](#reviewing-the-annotations).
+**Status: the framework exists and one model has been evaluated once.** `gemma4:e2b-it-qat` was run on 8 December 2026 in both conditions; see [Results](#results-gemma4e2b-it-qat-8-december-2026). Most of that run's labels are not human-validated, and the project's default model, `gemma4:e4b`, has not been evaluated. The dataset's annotations have been reviewed question by question by one reviewer and approved (`annotation_status: "approved"`); see [Reviewing the annotations](#reviewing-the-annotations).
 
 ## What is measured, and how
 
@@ -247,11 +247,50 @@ Gaps these interfaces leave, recorded rather than worked around:
 - **Per-attempt latency** is not reported by generation, which sums its attempts. The client wrapper supplies it.
 - **A declined answer's original text** is replaced by a fixed English message. Only the model's stated reason survives, so language and leakage are judged on the reason.
 - **Raw output of a failed attempt** is kept by generation only up to 1,500 characters, and the run file keeps the problem description, not the raw text.
-- `describe_ollama_model` is written from the client library's documented response types and tested against a fake; it has not met a live server.
+- `describe_ollama_model` is written from the client library's documented response types and tested against a fake. In the 8 December run it returned the model's digest, family, parameter size, quantisation and format from a live server (`ollama` package 0.6.5).
+
+## Results: `gemma4:e2b-it-qat`, 8 December 2026
+
+One run of each condition, seed 7, at commit `1ddf4f7`. The project default, `gemma4:e4b`, could not load on the 8 GB test machine, so the smaller quantised model was selected with `AIPM_GEN_MODEL`; every other setting was the default. These figures say nothing about `gemma4:e4b`.
+
+The run files, labels and full report are local only (see [What is local and what is committed](#what-is-local-and-what-is-committed)). The figures below are counts from that report.
+
+| | End-to-end | Fixed evidence |
+| --- | --- | --- |
+| Questions | 48 (40 answerable, 8 unanswerable) | 40 answerable |
+| Answerable questions answered correctly and fully supported | 19 of 40 (48%) | 26 of 40 (65%) |
+| Generation failures (full evidence shown, answer not correct and fully supported) | 13 | 14 |
+| Retrieval did not supply all labelled evidence | 8 (3 handled, 5 mishandled) | not possible |
+| Unanswerable questions handled appropriately | 6 of 8 | not included |
+| Given answers that were fully supported by the chunks shown | 42 of 45 (93%) | 38 of 40 (95%) |
+| Given answers with any unsupported claim | 3 of 45 | 2 of 40 |
+| Citations labelled as supporting the answer | 59 of 66 (89%) | 50 of 51 (98%) |
+| Citations matching no shown chunk | 0 | 0 |
+| Answer in the expected language | 48 of 48 | 40 of 40 |
+| Time per question, median / 95th percentile | 6.2 s / 11.8 s | 4.3 s / 17.1 s |
+| Errors or retries | none | none |
+
+What the run shows:
+
+- **Failures are mostly incomplete answers, not invented ones.** No answer was labelled wholly unsupported, while 30 of the 79 judged answers were only partially correct. No answer reached the output-token limit, so truncation was not the cause.
+- **Generation is the larger source of failure.** On the 32 questions where retrieval supplied all the labelled evidence, the model still failed 13. Ten questions failed in both conditions. Retrieval capped end-to-end success at 32 of 40.
+- **Missing evidence is handled unevenly.** Of the 13 answers given without full evidence, 6 acknowledged the gap properly. The 3 declined answers were all appropriate and none leaked an answer.
+- **Multi-evidence questions all failed.** 0 of 4 in either condition.
+- **French.** With the evidence supplied, 10 of the 14 questions on the French document succeeded. That is one document and 14 questions, with no native-speaker check of the labels.
+
+The two headline rates are not a before-and-after: the conditions show the model different chunks, and the answers were generated separately.
+
+Limits of these figures:
+
+- **76 of the 88 labels are Claude's and were not checked by a person.** The primary reviewer adjudicated 12 outcome-affecting records (5 changed, 7 confirmed) and approved keeping 2 more. Claude's second-pass audit of a further 15 is not an independent check.
+- One reviewer per record, so no agreement figure exists.
+- One run and one seed, so run-to-run variation is not measured.
+- 48 questions; subgroups hold 1 to 14, and one changed label moves a rate by several points.
+- The results describe this dataset, model build, prompt, retrieval configuration and corpus only.
 
 ## Limitations
 
-- No model result exists. Until a live run succeeds, nothing here validates Gemma.
+- One model result exists: one model, one seed, one prompt, one retrieval configuration. Its limits are listed under [Results](#results-gemma4e2b-it-qat-8-december-2026).
 - 48 questions. One answer moves a rate over 40 questions by 2.5 points, and the smaller groups by far more. Every rate is printed with its counts.
 - The annotations were drafted by one author and reviewed and approved by one reviewer. No second person has checked them. Required points decide what "correct" means, so errors in them carry into every score.
 - One primary reviewer. Agreement with a second reviewer, if any, is on a subset and uncorrected for chance.

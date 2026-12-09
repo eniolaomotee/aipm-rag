@@ -2,7 +2,7 @@
 
 A retrieval-augmented generation system for documents, built on PostgreSQL and pgvector. It ingests PDF, Word and Excel files, and retrieves the passages most relevant to a question using vector search, BM25, rank fusion and a cross-encoder reranker.
 
-Ingestion and retrieval are built and benchmarked. A PM Assistant that answers from the knowledge corpus with cited sources is built and tested with a scripted model; it has not yet been run against a real one. An HTTP API serves it; see [docs/api.md](docs/api.md). See [docs/architecture.md](docs/architecture.md) for status.
+Ingestion and retrieval are built and benchmarked. A PM Assistant that answers from the knowledge corpus with cited sources is built and tested with a scripted model. Its answers have been evaluated once with a real model, the small `gemma4:e2b-it-qat`: about half of the answerable questions were answered correctly and in full, and most of the labels behind that figure are not human-validated. See [docs/generation-evaluation.md](docs/generation-evaluation.md#results-gemma4e2b-it-qat-8-december-2026). An HTTP API serves it; see [docs/api.md](docs/api.md). See [docs/architecture.md](docs/architecture.md) for status.
 
 ## Setup
 
@@ -114,4 +114,4 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 
 ## Known limits
 
-PDF, DOCX and XLSX only, no OCR, answers not yet tested with a real model or evaluated for correctness, and retrieval is sized for small corpora. The full list is in [docs/known-limitations.md](docs/known-limitations.md).
+PDF, DOCX and XLSX only, no OCR, answers evaluated once, with one small model and mostly unvalidated labels, and retrieval is sized for small corpora. The full list is in [docs/known-limitations.md](docs/known-limitations.md).

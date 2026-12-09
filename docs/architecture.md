@@ -10,9 +10,10 @@ The system answers questions about ingested documents. Ingestion, retrieval, gen
 | Embeddings in PostgreSQL (pgvector) | Built |
 | Vector, BM25, hybrid and reranked retrieval | Built, benchmarked, frozen |
 | Retrieval pipeline factory with chunk metadata | Built (Stage 1) |
-| Generation behind an `LLMClient` interface (`aipm_generation`) | Built; tested with a scripted model, not yet with a real one |
+| Generation behind an `LLMClient` interface (`aipm_generation`) | Built; tested with a scripted model, and run with `gemma4:e2b-it-qat` in one evaluation |
 | PM Assistant adapter, read-only serving, approved-only retrieval | Built; see [assistant.md](assistant.md) |
 | HTTP API (`POST /ask`, `GET /health`, `GET /ready`) | Built; see [api.md](api.md) |
+| Generation evaluation (answers, support, citations) | Framework built; one run with `gemma4:e2b-it-qat`; see [generation-evaluation.md](generation-evaluation.md) |
 | End-to-end evaluation | Planned (Stage 5) |
 
 ## Data flow
