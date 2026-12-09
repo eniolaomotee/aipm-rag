@@ -51,9 +51,11 @@ from aipm_rag.assistant import (
 from aipm_rag.retrieval.pipeline import FROZEN_BASELINE
 from aipm_rag.app_database import open_app_engine, storage_problem
 from aipm_rag.api_conversations import register as register_conversations
+from aipm_rag.api_feedback import register as register_feedback
 from aipm_rag.app_store import (
     ConversationNotFound,
     InvalidCursor,
+    MessageNotFound,
     StorageUnavailable,
     StoredConversation,
     append_turn,
@@ -181,6 +183,7 @@ _FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
     # The same for a conversation that is someone else's and one that does
     # not exist.
     (ConversationNotFound, 404, "conversation_not_found", "No such conversation."),
+    (MessageNotFound, 404, "message_not_found", "No such answer."),
     (InvalidCursor, 422, "invalid_request", "cursor: not a cursor this server issued"),
     (ModelUnavailableError, 503, "model_unavailable",
      "The language model cannot be reached. This says nothing about the documents."),
@@ -494,7 +497,7 @@ def create_app(
         app.add_middleware(
             CORSMiddleware,
             allow_origins=origins,
-            allow_methods=["GET", "POST", "DELETE"],
+            allow_methods=["GET", "POST", "PUT", "DELETE"],
             allow_headers=["Content-Type", "Authorization"],
             expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
         )
@@ -523,6 +526,8 @@ def create_app(
 
     @app.exception_handler(StorageUnavailable)
     @app.exception_handler(ConversationNotFound)
+    @app.exception_handler(MessageNotFound)
+    @app.exception_handler(Forbidden)
     @app.exception_handler(InvalidCursor)
     async def stored_data_failure(request: Request, error: Exception):
         status, code, message = describe_failure(error)
@@ -638,6 +643,7 @@ def create_app(
         return payload
 
     register_conversations(app)
+    register_feedback(app)
 
     @app.get("/me", response_model=MeResponse)
     def me(request: Request):
