@@ -1,0 +1,182 @@
+# PM Assistant frontend
+
+A single-page interface for the PM Assistant: ask a project-management question, read the answer, and see the documents it rests on.
+
+Built with Vite, React and TypeScript. It has no backend code and changes none.
+
+**Status:** the interface is complete and runs against a mock adapter by default. The HTTP adapter follows the backend's contract in [`docs/api.md`](../docs/api.md) as extended on the `feat/backend-integration` branch and is covered by tests, but has not been run against a live server. See [Connecting the real backend](#connecting-the-real-backend) and [Open points with the backend](#open-points-with-the-backend).
+
+## Setup
+
+Requires Node 20 or newer.
+
+```
+cd frontend
+npm install
+```
+
+## First run
+
+```
+npm run dev
+```
+
+Open the address Vite prints. The page shows a "Mock data" notice: answers and sources are invented, and nothing is sent anywhere. The "Next answer" menu in that notice chooses what the mock returns next (full answer, partial answer, not enough evidence, each kind of error, slow model, backend unreachable, model that cannot load, slow readiness check), so every state of the interface can be seen without a backend.
+
+Other commands:
+
+| Command | Does |
+|---|---|
+| `npm test` | Runs the tests once |
+| `npm run typecheck` | Type-checks without building |
+| `npm run build` | Type-checks and builds to `dist/` |
+| `npm run dev:http` | Runs against a real backend through the HTTP adapter |
+| `npm run preview` | Serves the built page, with the same `/api` forwarding as `npm run dev` |
+
+## What the interface does
+
+- **Asking.** One question at a time, up to 4,000 characters (the backend's limit). Enter asks, Shift+Enter starts a new line.
+- **Stop waiting.** A question in flight can be abandoned. This stops the page waiting; it does not stop the backend, which finishes the answer in the background and keeps one of its two slots until it has. The page says so next to the button.
+- **Answer.** The answer text, with a mark for the evidence level: supported, partly covered, or not in the documents.
+- **Partial answers.** What the documents do not cover is shown in a note under the answer.
+- **Not enough evidence.** Shown as a normal result, not as an error, with the reason and no sources.
+- **Sources.** One numbered citation per cited passage: document title, chunk ID, page, version, source type, collection, attribution and terms of use. Each field is shown only when the backend provides it.
+- **How the answer was found.** The retrieved chunk IDs, which of them were cited, and any reference the backend discarded.
+- **Loading.** Says the model can take minutes once ten seconds have passed.
+- **Errors.** A separate message for each kind of failure, with "Ask again" where repeating can help. A failure is never shown as "the documents do not cover this": only a 2xx response is ever read as an answer.
+- **Busy.** When the backend refuses a question because it is at its limit, "Ask again" is disabled for as long as the backend's `Retry-After` header says (10 seconds if the header is missing or unreadable, never more than 120).
+- **Getting ready.** While the backend is up and loading its language model, a neutral notice says so. It is not shown as a failure, and questions can still be asked.
+- **Backend unavailable.** A banner that names the cause: not running, database unreadable, no approved documents, model server down, model not installed, model cannot load, model too slow to load. A cause the page has no wording for is shown in the backend's own words.
+- **Earlier questions.** Answers from the current visit can be reopened. They are lost on reload.
+
+## Structure
+
+```
+src/
+  api/
+    types.ts         The answer shape, error codes and the AssistantClient interface
+    parse.ts         Checks a response body before the interface uses it
+    httpClient.ts    Adapter for the real backend: routes, error codes, readiness
+    mock/            Mock adapter and its invented answers
+    index.ts         Chooses the adapter; the only place that reads VITE_API_MODE
+  hooks/             useAssistant (asking, cancelling, history), useBackendHealth
+  components/        Composer, AnswerView, Citation, States, History, MockNotice
+  lib/format.ts      Wording for codes the backend sends
+proxy.config.ts      How /api/... reaches the backend in `vite` and `vite preview`
+```
+
+Components never call `fetch`. They receive an `AssistantClient` and know nothing about URLs, status codes or which adapter is behind it. Replacing the mock with the real backend changes files in `src/api/` only.
+
+## The backend contract
+
+The reference is [`docs/api.md`](../docs/api.md), as extended on the `feat/backend-integration` branch. Everything specific to it is in `src/api/httpClient.ts`.
+
+| | Backend | This frontend |
+|---|---|---|
+| Ask | `POST /ask` with `{"question", "k"}`; `k` is 1 to 20, default 5; unknown fields are refused | `ROUTES.ask`; `k` is sent only when set |
+| Success | The fields of `AssistantAnswer`, status 200, also when declining | Checked by `parse.ts` before anything is shown |
+| Errors | `{"error": {"code", "message", "request_id"}}` with 422, 500, 502 or 503 | `BACKEND_CODES`; the request ID is shown under "Technical detail" |
+| Liveness | `GET /health`: 200 while the process runs | `ROUTES.health`, 5 s limit |
+| Readiness | `GET /ready`: 200 when the documents can be searched and the model is in memory, 503 with the failing check otherwise. Loads the model, so it can take from milliseconds to 180 s | `ROUTES.ready`, 190 s limit; `READY_REASONS` |
+| Origin | No CORS unless `AIPM_API_CORS_ORIGINS` is set | The page calls `/api/...` on its own origin |
+
+### Error codes
+
+A structured error from the backend is always shown as what it says. Nothing with a 5xx status is treated as a connection failure because of its status alone.
+
+| Backend code | Shown as | "Ask again" |
+|---|---|---|
+| `invalid_question` | That question can't be sent, with the backend's message | No |
+| `invalid_request` | This page sent a request the service refused (a fault in the page; the backend's message is under "Technical detail") | No |
+| `busy` | The assistant is busy | After the `Retry-After` wait |
+| `retrieval_unavailable` | The documents couldn't be searched | Yes |
+| `model_unavailable` | The language model isn't available | Yes |
+| `invalid_citation`, `invalid_model_output`, `generation_failed` | The model didn't produce a usable answer | Yes |
+| `configuration_error` | The assistant is set up incorrectly | No |
+| `internal_error` | The service failed unexpectedly | No |
+| Any other code or body | Something went wrong | Yes |
+
+Decided in the browser, not sent by the backend:
+
+| Situation | Shown as |
+|---|---|
+| No reply at all | The assistant can't be reached |
+| The proxy's `backend_unreachable` body (see below) | The assistant can't be reached |
+| A 5xx with an empty body | No reply came from the assistant. The backend never sends an empty error, so this came from a proxy in front of it |
+| No reply within `VITE_API_TIMEOUT_MS` (10 minutes) | The answer took too long |
+| A 200 whose body is not a valid answer | The assistant sent back something unexpected |
+
+### Checking whether the backend can answer
+
+1. `GET /health` first, with a 5-second limit. A backend that is not running is known within seconds, and `/ready` is not called.
+2. Then `GET /ready`, with a 190-second limit, a little more than the backend's own 180 seconds, so its verdict arrives first.
+
+Only one check runs at a time. A request for another while one is in flight joins it. While the backend is unavailable the next check starts 15 seconds after the previous one has finished, never on a fixed beat, so a check that takes minutes is never overtaken by another. A check also runs after a question fails.
+
+Each check asks the backend to load its model if it is not loaded. Opening the page therefore warms the model. The page does not poll while the backend is available, so it does not keep the model in memory.
+
+### The proxy
+
+`proxy.config.ts` is used by both `vite` and `vite preview`:
+
+```
+/api/ask     ->  http://127.0.0.1:8000/ask
+/api/health  ->  http://127.0.0.1:8000/health
+/api/ready   ->  http://127.0.0.1:8000/ready
+```
+
+Only paths under `/api/` are forwarded. The proxy sets no time limit of its own. When nothing listens at the backend's address it answers 502 with `{"error": {"code": "backend_unreachable", ...}}` in place of Vite's bare 500, so the page can tell "not running" from a failure inside the backend. Set `VITE_DEV_PROXY_TARGET` for another address.
+
+### What the answer shape cannot support
+
+- **Page or sheet.** `page` is a page number for a PDF and a sheet position for a workbook, and nothing says which. The interface shows "Page/sheet 4".
+- **The cited passage's text.** Sources carry no text, so the interface can name a passage but not quote it.
+
+## Open points with the backend
+
+These are not decided. The frontend's current behaviour is stated for each; none of it assumes an answer.
+
+1. **Concurrent `/ready` calls.** Not known to be safe or cheap while a model load is in progress. The page never sends two at once. Several open pages, or React's development mode remounting, can still do so between them.
+2. **A non-blocking readiness.** `/ready` cannot say "loading": it blocks until the model is loaded or has failed. The page infers "loading" from a passed liveness check and a readiness check still in flight.
+3. **Freeing the slot on disconnect.** Closing the connection does not stop the work or free the slot. The page tells the asker so. If the backend later frees the slot, the wording next to "Stop waiting" and in the busy message should change.
+4. **The 540-second worst case.** Three model attempts of 180 seconds. The page allows 600 seconds. Whether browsers and anything between page and backend keep an idle connection open that long has not been tested.
+5. **Stability of readiness reasons.** The page matches the reason strings in `docs/api.md` word for word. A changed or new string is shown as it is, under a general sentence, so nothing breaks; the specific wording is lost until `READY_REASONS` is updated.
+6. **Context window of the readiness load.** Whether `/ready` always loads the model at the size `/ask` uses, so the first question does not reload it. Nothing in the page depends on it; it affects how long the first answer takes.
+
+## Connecting the real backend
+
+Not started. Do this once the backend has stopped changing.
+
+1. Compare `src/api/httpClient.ts` and its test with the backend's `docs/api.md` once more, and correct them if the contract moved.
+2. Start the backend (`uv run python -m scripts.serve`, port 8000) and run `npm run dev:http`.
+3. Check by hand what the tests cannot: see [Known limits](#known-limits).
+4. Make `http` the default in `src/api/index.ts`.
+5. Delete `src/api/mock/` and `src/components/MockNotice.tsx`, or keep them for demonstrations.
+
+For a deployed build, whatever serves the page must forward `/api/*` to the backend with the prefix removed, as `proxy.config.ts` does, and must not cut off a request that takes minutes. Otherwise set `VITE_API_BASE_URL` to the backend's address and list the page's origin in the backend's `AIPM_API_CORS_ORIGINS`.
+
+Settings, all optional, are listed in `.env.example`.
+
+## Tests
+
+`npm test` runs 136 tests with Vitest and Testing Library. No backend or network is needed.
+
+| File | Covers |
+|---|---|
+| `src/App.test.tsx` | The whole interface against a controlled client: empty state, input limits, loading, full, partial and declined answers, stopping a wait and what the page says about it, history, every error kind, the busy wait, the "getting ready" notice, every readiness reason, one readiness check at a time, the mock notice |
+| `src/components/Citation.test.tsx` | Citations with all, some and none of the optional fields; refusing malformed sources |
+| `src/api/httpClient.test.ts` | Request format, the documented example response, every backend error code, `Retry-After`, empty-bodied proxy failures, a 5xx carrying a declined-looking body, network failure, timeout, cancellation, malformed responses, liveness then readiness, every readiness reason and unknown ones |
+| `src/api/mock/mockClient.test.ts` | That the mock's answers pass the same validation as real responses |
+| `src/api/index.test.ts` | That the mock is the default adapter |
+| `proxy.config.test.ts` | The `/api/ask`, `/api/health` and `/api/ready` mappings, what is not forwarded, use by both servers, the reply when the backend is not running |
+
+## Known limits
+
+- **Never run against a live backend.** The HTTP adapter's tests use the response shapes in the backend's `docs/api.md`. Not verified: that the proxy forwards as its tests say when Vite actually runs, that a request of several minutes survives the browser and the proxy, how a cold model load looks in practice, that `Retry-After` reaches the page, and the real wording of errors.
+- **"Stop waiting" does not stop the backend.** See the open points.
+- No conversation: each question is answered on its own, as the backend does today.
+- No streaming: the answer appears whole.
+- Answers are shown as plain text. Markdown in an answer is not rendered.
+- History is kept in memory only.
+- Interface text is English only.
+- Checked by eye in Chrome at desktop and phone widths; not tested in other browsers or with a screen reader.

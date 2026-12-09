@@ -1,0 +1,155 @@
+import type { ApiErrorCode, EvidenceLevel, HealthProblem, Source } from '../api/types';
+
+/** Wording for the things the backend sends as codes. */
+
+const SOURCE_TYPES: Record<string, string> = {
+  school: 'School document',
+  general: 'General reference',
+  template: 'Template',
+  approved_faq: 'Approved FAQ',
+  project_file: 'Project file',
+};
+
+export function sourceTypeLabel(sourceType: string): string {
+  return SOURCE_TYPES[sourceType] ?? sourceType;
+}
+
+const COLLECTIONS: Record<string, string> = {
+  school: 'School collection',
+  general: 'General collection',
+};
+
+export function collectionLabel(collection: string | null | undefined): string | null {
+  if (!collection) return null;
+  return COLLECTIONS[collection] ?? collection;
+}
+
+/**
+ * Where in the document the passage is. The backend sends one number that is
+ * a page for a PDF and a sheet position for a workbook, and does not say
+ * which, so the label cannot either. Word files have no page at all.
+ */
+export function locatorLabel(source: Pick<Source, 'page'>): string | null {
+  if (source.page === undefined) return null;
+  return source.page === null ? 'No page reference' : `Page/sheet ${source.page}`;
+}
+
+export const EVIDENCE_LABELS: Record<EvidenceLevel, string> = {
+  sufficient: 'Supported by the documents',
+  partial: 'Partly covered by the documents',
+  none: 'Not in the documents',
+};
+
+export interface ErrorCopy {
+  title: string;
+  advice: string;
+  /** Whether asking the same question again could help. */
+  retry: boolean;
+}
+
+const ERROR_COPY: Record<ApiErrorCode, ErrorCopy> = {
+  invalid_input: {
+    title: 'That question can’t be sent',
+    advice: 'Change the question and ask again.',
+    retry: false,
+  },
+  invalid_request: {
+    title: 'This page sent a request the service refused',
+    advice: 'That is a fault in this page, not in your question. Asking again will not help; please report it.',
+    retry: false,
+  },
+  busy: {
+    title: 'The assistant is busy',
+    advice:
+      'It is already answering as many questions as it can. That includes any you cancelled: the service finishes those in the background.',
+    retry: true,
+  },
+  internal_error: {
+    title: 'The service failed unexpectedly',
+    advice: 'This is a fault in the service, not a gap in the documents. Asking again is unlikely to help; please report it.',
+    retry: false,
+  },
+  gateway_error: {
+    title: 'No reply came from the assistant',
+    advice:
+      'Something between this page and the service answered in its place. The service may not be running. Try again in a moment.',
+    retry: true,
+  },
+  network_error: {
+    title: 'The assistant can’t be reached',
+    advice: 'Your question was not answered. Check your connection, or try again in a moment.',
+    retry: true,
+  },
+  timeout: {
+    title: 'The answer took too long',
+    advice: 'The request was abandoned. Try again, or ask a shorter question.',
+    retry: true,
+  },
+  retrieval_failed: {
+    title: 'The documents couldn’t be searched',
+    advice: 'This is a fault in the service, not a gap in the documents. Try again in a moment.',
+    retry: true,
+  },
+  model_unavailable: {
+    title: 'The language model isn’t available',
+    advice: 'The documents were searched, but no answer could be written. Try again in a moment.',
+    retry: true,
+  },
+  generation_failed: {
+    title: 'The model didn’t produce a usable answer',
+    advice: 'It could not write an answer with valid sources. Asking again sometimes works.',
+    retry: true,
+  },
+  configuration_error: {
+    title: 'The assistant is set up incorrectly',
+    advice: 'Whoever runs the service needs to fix this. Asking again will not help.',
+    retry: false,
+  },
+  invalid_response: {
+    title: 'The assistant sent back something unexpected',
+    advice: 'The reply could not be read, so nothing is shown. Try again.',
+    retry: true,
+  },
+  unknown: {
+    title: 'Something went wrong',
+    advice: 'The question was not answered. Try again.',
+    retry: true,
+  },
+};
+
+export function errorCopy(code: ApiErrorCode): ErrorCopy {
+  return ERROR_COPY[code] ?? ERROR_COPY.unknown;
+}
+
+/** What to say in the banner for each reason the backend cannot answer. */
+const HEALTH_COPY: Record<HealthProblem, string> = {
+  unreachable: 'The service isn’t responding. It may not be running, or the connection to it is down.',
+  gateway: 'Something between this page and the service answered in its place. The service may not be running.',
+  check_timeout: 'The service did not say whether it is ready. It may be overloaded.',
+  database: 'The service is running, but its documents can’t be read.',
+  no_documents: 'The service is running, but it has no approved documents to search.',
+  model_unreachable: 'The documents can be searched, but the language model’s server isn’t running.',
+  model_not_installed: 'The documents can be searched, but the language model isn’t installed on the server.',
+  model_cannot_load:
+    'The documents can be searched, but the language model could not be loaded. The server may not have enough free memory.',
+  model_load_timeout: 'The documents can be searched, but the language model is taking too long to load.',
+  model_client_missing:
+    'The documents can be searched, but the service is missing the software it needs to reach the language model.',
+  not_ready: 'The service is running, but it reports that it can’t answer questions.',
+};
+
+/**
+ * What to say for a reason. A reason this interface has no wording for gets
+ * the general sentence, followed by the backend's own words when it gave any.
+ */
+export function healthCopy(problem: HealthProblem | undefined, detail?: string): string {
+  const known = HEALTH_COPY[problem ?? 'not_ready'] ?? HEALTH_COPY.not_ready;
+  if (!detail || (problem && problem !== 'not_ready')) return known;
+
+  const reason = detail.length > 200 ? `${detail.slice(0, 200)}…` : detail;
+  return `${known} Its reason: “${reason}”.`;
+}
+
+export function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}

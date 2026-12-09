@@ -1,0 +1,23 @@
+import { createHttpClient } from './httpClient';
+import { createMockClient } from './mock/mockClient';
+import type { AssistantClient } from './types';
+
+export * from './types';
+
+/**
+ * The one place that decides which adapter the interface talks to.
+ *
+ * The mock is the default, so the interface runs with nothing else
+ * installed; the HTTP adapter is used when VITE_API_MODE=http (`npm run
+ * dev:http`). The page labels itself whenever the mock is in use.
+ */
+export function createClient(env: ImportMetaEnv = import.meta.env): AssistantClient {
+  if (env.VITE_API_MODE !== 'http') return createMockClient();
+
+  const timeout = Number(env.VITE_API_TIMEOUT_MS);
+
+  return createHttpClient({
+    baseUrl: env.VITE_API_BASE_URL || undefined,
+    timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : undefined,
+  });
+}
