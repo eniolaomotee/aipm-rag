@@ -2,7 +2,7 @@
 
 The assistant answers a question from the PM knowledge corpus: it retrieves evidence, asks a language model to answer from that evidence only, checks the citations, and returns the answer with its sources.
 
-Status: built and covered by automated tests that use a scripted model in place of a real one. It has **not** been run against a real Gemma. Until the [live smoke test](#live-smoke-test) has been run, treat everything here about model behaviour as untested.
+Status: built and covered by automated tests that use a scripted model in place of a real one. It has been run against a real model once: the [generation evaluation](generation-evaluation.md#results-gemma4e2b-it-qat-8-december-2026) of 8 December 2026, with `gemma4:e2b-it-qat`. The default model, `gemma4:e4b`, has not been run; it did not load on the 8 GB test machine. Treat what this page says about model behaviour as measured for that one model and run only.
 
 ## Architecture
 
@@ -189,7 +189,7 @@ Chunk IDs belong to one ingestion of the corpus. A stored answer's `chunk_id` va
 
 When declining, `insufficient_context` is `True`, `sources` is empty and `answer` is one fixed English sentence, whatever the language of the question.
 
-Retrieval returns its nearest chunks for every question, relevant or not, and returns no relevance scores. So in practice the decision to decline is made by the model alone. How reliably Gemma makes it on this corpus has not been measured.
+Retrieval returns its nearest chunks for every question, relevant or not, and returns no relevance scores. So in practice the decision to decline is made by the model alone. In the one evaluation run, `gemma4:e2b-it-qat` declined 2 of the 8 unanswerable questions, answered 4 while saying the information was missing, and answered 2 without saying so. See [generation-evaluation.md](generation-evaluation.md#results-gemma4e2b-it-qat-8-december-2026).
 
 ## Errors
 
@@ -249,9 +249,9 @@ Passing it shows that the integration works with a real model. Two questions are
 
 ## Known limitations
 
-- **Not yet run against a real model.** See the status line above.
-- **Answer correctness is not evaluated.** Nothing measures whether answers are right or faithful to the evidence.
-- **Citation relevance is not checked.** A citation is a real retrieved chunk; whether it supports the claim is not verified.
+- **Run against one real model, once.** `gemma4:e2b-it-qat`, one seed. The default `gemma4:e4b` has not been run.
+- **Answers are often incomplete.** In that run, 19 of 40 answerable questions were answered correctly and in full. Most of the rest were partially correct; few contained unsupported claims. Most labels are not human-validated. See [generation-evaluation.md](generation-evaluation.md#results-gemma4e2b-it-qat-8-december-2026).
+- **Citation relevance is not checked at run time.** A citation is a real retrieved chunk; whether it supports the claim is not verified when answering. In the evaluation, 109 of 117 citations were labelled as supporting the answer.
 - **Declining depends on the model.** Retrieval always supplies its nearest chunks, and the baseline showed that unanswerable questions retrieve plausible near-misses.
 - **Retrieval limits carry over.** English questions about the French school document often retrieve poor evidence (see [knowledge-evaluation.md](knowledge-evaluation.md)); generation cannot repair that.
 - **One language for the declining message.** It is English even for a French question.
