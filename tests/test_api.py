@@ -28,6 +28,7 @@ from aipm_rag.assistant import (
     Source,
     answer,
 )
+from aipm_rag.database import create_database_engine
 from aipm_rag.retrieval.pipeline import build_retrieval_pipeline
 from aipm_rag.serving import ServingConfigurationError
 from conftest import FakeCrossEncoder, FakeEmbeddingModel, write_pdf
@@ -733,17 +734,25 @@ def test_the_server_refuses_a_pipeline_that_is_not_restricted_to_approved_docume
 
 def test_without_a_pipeline_the_serving_pipeline_is_built_once_at_startup(pipeline, monkeypatch):
     built = []
+    opened = []
     monkeypatch.setattr(api, "build_pm_assistant", lambda: built.append(1) or pipeline)
+    monkeypatch.setattr(
+        api,
+        "open_app_engine",
+        lambda: opened.append(1) or create_database_engine(database_name="aipm_rag_app_test"),
+    )
     charter = chunk_of(pipeline, "pm-general/charter", CHARTER_QUESTION)
     app = create_app(client=cite(charter.chunk_id), config=CONFIG)
 
-    assert built == []  # nothing is loaded until the server starts
+    assert built == [] and opened == []  # nothing is loaded until the server starts
 
     with TestClient(app) as http:
         assert ask(http).status_code == 200
         assert ask(http).status_code == 200
+        # The application database is opened alongside, and it is not the corpus.
+        assert app.state.storage.kw["bind"].url.database == "aipm_rag_app_test"
 
-    assert built == [1]
+    assert built == [1] and opened == [1]
 
 
 def test_startup_fails_when_serving_is_misconfigured(monkeypatch):
@@ -828,6 +837,16 @@ def test_a_configured_origin_is_allowed_and_others_are_not(pipeline, monkeypatch
 
 
 # --- The command ----------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def serve_stores_in_the_test_database(monkeypatch):
+    """`scripts.serve` opens the application database before anything else.
+    Here that is the test one, never whatever this machine is set up with."""
+
+    monkeypatch.setattr(
+        serve, "open_app_engine", lambda: create_database_engine(database_name="aipm_rag_app_test")
+    )
 
 
 def test_the_serve_command_reports_a_configuration_error_and_does_not_listen(monkeypatch, capsys):

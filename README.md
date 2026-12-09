@@ -25,6 +25,14 @@ Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), and PostgreSQL 15 
 
    `CREATE EXTENSION` needs a PostgreSQL superuser; add `-U postgres` (or another superuser) if your own role is not one. The knowledge corpus uses a third database, `aipm_rag_knowledge`, created the same way and migrated with `DB_NAME=aipm_rag_knowledge uv run alembic upgrade head`.
 
+   The HTTP API stores what it keeps in a separate database with its own migrations, and its tests need an empty one. Neither needs pgvector; see [docs/app-database.md](docs/app-database.md):
+
+   ```
+   createdb aipm_rag_app
+   createdb aipm_rag_app_test
+   uv run alembic -c alembic_app.ini upgrade head
+   ```
+
 3. Create a `.env` file in the project root:
 
    ```
@@ -89,7 +97,7 @@ curl -s -X POST localhost:8000/ask -H 'Content-Type: application/json' -d '{"que
 ## Tests and evaluation
 
 ```
-uv run pytest                               # needs the aipm_rag_test database
+uv run pytest                               # needs the aipm_rag_test and aipm_rag_app_test databases
 uv run python -m scripts.evaluate_all       # retrieval benchmark table
 uv run python -m scripts.evaluate_knowledge --validate-only   # knowledge corpus dataset check
 uv run python -m scripts.evaluate_generation validate         # generation evaluation dataset check
@@ -106,6 +114,8 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 - [PM Assistant](docs/assistant.md)
 - [HTTP API](docs/api.md)
 - [Read-only serving role](docs/serving-role.md)
+- [Application database](docs/app-database.md)
+- [Sign-in and stored data: threat model](docs/auth-threat-model.md)
 - [Benchmark](docs/benchmark.md)
 - [Knowledge corpus evaluation](docs/knowledge-evaluation.md)
 - [Generation evaluation](docs/generation-evaluation.md)

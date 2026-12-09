@@ -14,7 +14,7 @@ uv run python -m scripts.serve                  # http://127.0.0.1:8000
 uv run python -m scripts.serve --host 0.0.0.0 --port 8080
 ```
 
-Startup builds retrieval once (about 4 seconds: two models, the database and role checks). If serving is misconfigured the reason is printed, the exit status is 5 and nothing listens. Ollama is not contacted at startup, so the API starts while Ollama is down and `GET /ready` says so.
+Startup opens the [application database](app-database.md), then builds retrieval once (about 4 seconds: two models, the database and role checks). If either is misconfigured the reason is printed, the exit status is 5 and nothing listens. Ollama is not contacted at startup, so the API starts while Ollama is down and `GET /ready` says so.
 
 The model is `gemma4:e2b-it-qat` unless `AIPM_GEN_MODEL` names another; see [the assistant's settings](assistant.md#ollama).
 
@@ -143,7 +143,7 @@ Whether a question can be answered now. 200 when every check passes, 503 otherwi
 ```json
 {
   "status": "ready",
-  "checks": {"database": {"ok": true}, "model": {"ok": true}},
+  "checks": {"database": {"ok": true}, "model": {"ok": true}, "storage": {"ok": true}},
   "corpus": {"documents": 42, "chunks": 193},
   "model": "gemma4:e2b-it-qat"
 }
@@ -152,10 +152,11 @@ Whether a question can be answered now. 200 when every check passes, 503 otherwi
 - `status`: `"ready"` or `"not_ready"`.
 - `checks.database`: the database can be read and at least one approved document is searchable. On failure, `{"ok": false, "reason": "…"}`.
 - `checks.model`: Ollama has the model loaded in memory, with the context window questions use. On failure, `{"ok": false, "reason": "…"}`.
+- `checks.storage`: the [application database](app-database.md) can be reached and has been migrated. On failure, `{"ok": false, "reason": "…"}`.
 - `corpus`: approved documents and their searchable chunks (latest versions), or null when the database cannot be read.
 - `model`: the configured model tag.
 
-Ready means three things have just been verified: the database can be read, at least one approved document is searchable, and the model is in memory. It does not promise that the model's answer to a particular question will be usable; that is `invalid_model_output`, and it depends on the question.
+Ready means four things have just been verified: the database can be read, at least one approved document is searchable, the model is in memory, and the application database can be used. It does not promise that the model's answer to a particular question will be usable; that is `invalid_model_output`, and it depends on the question.
 
 The model check asks Ollama to load the model and waits until it has. Being installed is not enough: a model that needs more memory than the machine has free is installed and cannot answer, and is reported as not ready. Nothing is generated or downloaded.
 
@@ -166,6 +167,13 @@ The model check asks Ollama to load the model and waits until it has. Being inst
 | `the model server could not load the model` | Ollama has the model and could not load it, typically for lack of memory. Ollama's own message is in the server log. |
 | `the model did not load in time` | Loading took longer than `AIPM_GEN_REQUEST_TIMEOUT_S`. |
 | `the 'ollama' package is not installed` | Run `uv sync --extra llm`. |
+
+| `checks.storage.reason` | Meaning |
+|---|---|
+| `the application database cannot be reached` | It is not running, or the settings do not point at it. |
+| `the application database has not been migrated` | Run its migrations; see [app-database.md](app-database.md). |
+
+Nothing is stored yet, so a question can still be answered while this check fails. It is reported now because the planned routes depend on it.
 
 Two consequences of loading the model:
 
@@ -186,6 +194,7 @@ A running server needs no restart after ingestion. Vector search reads the datab
 
 `aipm_rag/api.py`, with FastAPI.
 
+- **Two databases, never one session.** Retrieval reads the knowledge database through its read-only sessions. What the API stores goes to the application database through separate sessions that are refused the knowledge database by name.
 - **One pipeline per process**, built at startup. A pipeline that is not restricted to approved documents is refused at startup, and again by `answer` on every question.
 - **Questions run on worker threads.** Searches take turns behind a lock, because the tokenizers of the embedding model and the reranker must not be used by two threads at once. Model calls run in parallel up to `AIPM_API_MAX_CONCURRENT`. A question over the limit is refused at once instead of queueing behind calls that can each take minutes.
 - **Logging.** One line per question: request ID, status, error code or evidence level, counts and duration. The question and the answer are not logged. For an expected failure only the types of the exceptions are logged, not their messages.
@@ -216,7 +225,7 @@ This section does not change silently. After it is merged, any change to a shape
 
 | # | Item | Routes | Status |
 |---|---|---|---|
-| 1 | Application database | none; `GET /ready` gains `checks.storage` | Planned |
+| 1 | Application database | none; `GET /ready` gains `checks.storage` | Built; see [`GET /ready`](#get-ready) and [app-database.md](app-database.md) |
 | 2 | Microsoft sign-in | every route except `GET /health`; `GET /me` | Planned |
 | 3 | Conversations | `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | Planned |
 | 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Planned |
@@ -302,14 +311,9 @@ Errors: `unauthenticated`, `forbidden`, `auth_unavailable`.
 
 Users, conversations, messages and feedback are kept in a separate application database, with its own role and its own migrations. The knowledge database and its read-only serving role are unchanged, and nothing in the API writes to the knowledge database.
 
-`GET /ready` gains one check, `checks.storage`, with the same shape as the others. When it fails, the status is 503 and `status` is `"not_ready"`.
+Built: `GET /ready` has the check `checks.storage`, documented under [`GET /ready`](#get-ready).
 
-| `checks.storage.reason` | Meaning |
-|---|---|
-| `the application database cannot be reached` | It is not running, or the settings do not point at it. |
-| `the application database has not been migrated` | Run its migrations. |
-
-A route that needs stored data when the application database cannot be used returns:
+Still planned, because no route stores anything yet: a route that needs stored data when the application database cannot be used returns:
 
 | Status | `code` | Meaning | Retry? |
 |---|---|---|---|

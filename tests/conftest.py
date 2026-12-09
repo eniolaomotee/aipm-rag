@@ -12,6 +12,7 @@ from alembic.config import Config
 from sqlalchemy import text
 from sqlalchemy.orm import sessionmaker
 
+from aipm_rag.app_models import AppBase
 from aipm_rag.database import create_database_engine
 from aipm_rag.db_models import Base
 
@@ -23,13 +24,17 @@ def drop_everything(engine) -> None:
         connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
 
 
-def migrate(engine, direction: str, revision: str) -> None:
-    """Run Alembic against the given engine, never the configured DB_NAME."""
+def migrate(engine, direction: str, revision: str, scripts: str = "alembic") -> None:
+    """Run Alembic against the given engine, never the configured DB_NAME.
+
+    `scripts` is the migration folder: "alembic" for the knowledge schema,
+    "alembic_app" for the application database.
+    """
 
     config = Config()
     config.set_main_option(
         "script_location",
-        str(Path(__file__).resolve().parents[1] / "alembic"),
+        str(Path(__file__).resolve().parents[1] / scripts),
     )
 
     with engine.begin() as connection:
@@ -52,6 +57,12 @@ def development_environment(monkeypatch, request):
     if request.module.__name__ != "test_serving_role":
         monkeypatch.delenv("SERVING_DB_USER", raising=False)
         monkeypatch.delenv("SERVING_DB_PASSWORD", raising=False)
+
+    # The application database is always the test one, as the project's user.
+    if request.module.__name__ != "test_app_role":
+        monkeypatch.delenv("APP_DB_NAME", raising=False)
+        monkeypatch.delenv("APP_DB_USER", raising=False)
+        monkeypatch.delenv("APP_DB_PASSWORD", raising=False)
 
 
 @pytest.fixture
@@ -128,3 +139,46 @@ def SessionLocal():
     finally:
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+# --- The application database -------------------------------------------------
+
+APP_TEST_DATABASE = "aipm_rag_app_test"
+
+
+def drop_app_tables(engine) -> None:
+    AppBase.metadata.drop_all(engine)
+
+    with engine.begin() as connection:
+        connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
+
+
+@pytest.fixture
+def app_engine():
+    """An empty aipm_rag_app_test database, with no tables at all.
+
+    Create it once with: createdb aipm_rag_app_test
+    """
+
+    engine = create_database_engine(database_name=APP_TEST_DATABASE)
+
+    if engine.url.database != APP_TEST_DATABASE:
+        engine.dispose()
+        pytest.fail("Application database tests may only run against aipm_rag_app_test")
+
+    drop_app_tables(engine)
+
+    try:
+        yield engine
+    finally:
+        drop_app_tables(engine)
+        engine.dispose()
+
+
+@pytest.fixture
+def app_sessions(app_engine):
+    """Sessions on aipm_rag_app_test, migrated to the current schema."""
+
+    migrate(app_engine, "upgrade", "head", scripts="alembic_app")
+
+    return sessionmaker(bind=app_engine)
