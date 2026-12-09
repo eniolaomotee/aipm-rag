@@ -623,3 +623,24 @@ def build_knowledge_pipeline(
     except Exception:
         engine.dispose()
         raise
+
+
+_SEARCHABLE_CORPUS = text(f"""
+    SELECT count(DISTINCT dv.document_id), count(*)
+    FROM chunks c
+    JOIN document_versions dv ON dv.version_id = c.version_id
+    WHERE {candidate_filter(approved_only=True)};
+""")
+
+
+def searchable_corpus(SessionLocal: sessionmaker) -> tuple[int, int]:
+    """How many documents and chunks serving can search right now: the latest
+    version of every approved document. One read, for a readiness check.
+
+    Raises SQLAlchemyError when the database cannot be read.
+    """
+
+    with SessionLocal() as session:
+        documents, chunks = session.execute(_SEARCHABLE_CORPUS).one()
+
+    return documents, chunks

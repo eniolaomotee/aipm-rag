@@ -2,7 +2,7 @@
 
 A retrieval-augmented generation system for documents, built on PostgreSQL and pgvector. It ingests PDF, Word and Excel files, and retrieves the passages most relevant to a question using vector search, BM25, rank fusion and a cross-encoder reranker.
 
-Ingestion and retrieval are built and benchmarked. A PM Assistant that answers from the knowledge corpus with cited sources is built and tested with a scripted model; it has not yet been run against a real one. The API is planned. See [docs/architecture.md](docs/architecture.md) for status.
+Ingestion and retrieval are built and benchmarked. A PM Assistant that answers from the knowledge corpus with cited sources is built and tested with a scripted model; it has not yet been run against a real one. An HTTP API serves it; see [docs/api.md](docs/api.md). See [docs/architecture.md](docs/architecture.md) for status.
 
 ## Setup
 
@@ -79,6 +79,13 @@ Ask the PM Assistant a question (needs `uv sync --extra llm` and a running Ollam
 uv run python -m scripts.ask "What does a project charter contain?"
 ```
 
+Serve it over HTTP (needs `uv sync --extra api --extra llm`; see [docs/api.md](docs/api.md)):
+
+```
+uv run python -m scripts.serve
+curl -s -X POST localhost:8000/ask -H 'Content-Type: application/json' -d '{"question": "What does a project charter contain?"}'
+```
+
 ## Tests and evaluation
 
 ```
@@ -97,6 +104,7 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 - [Ingestion](docs/ingestion.md)
 - [Retrieval](docs/retrieval.md)
 - [PM Assistant](docs/assistant.md)
+- [HTTP API](docs/api.md)
 - [Read-only serving role](docs/serving-role.md)
 - [Benchmark](docs/benchmark.md)
 - [Knowledge corpus evaluation](docs/knowledge-evaluation.md)
