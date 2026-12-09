@@ -191,6 +191,77 @@ When declining, `insufficient_context` is `True`, `sources` is empty and `answer
 
 Retrieval returns its nearest chunks for every question, relevant or not, and returns no relevance scores. So in practice the decision to decline is made by the model alone. In the one evaluation run, `gemma4:e2b-it-qat` declined 2 of the 8 unanswerable questions, answered 4 while saying the information was missing, and answered 2 without saying so. See [generation-evaluation.md](generation-evaluation.md#results-gemma4e2b-it-qat-8-december-2026).
 
+## Follow-up questions
+
+In a conversation, a question such as "explain that more simply" means nothing on its own. `aipm_rag.followup` handles it in two separate model calls.
+
+```
+earlier turns + "Explain that more simply."
+        │
+        ▼
+  1. rewrite          the model returns one self-contained question:
+        │             "Explain more simply what a project charter authorizes."
+        ▼
+  2. answer           retrieval, generation, citation check, declining rule:
+                      exactly what a first question gets, with that question
+```
+
+1. **Rewrite.** The model is shown the recent turns and the new question, and returns one self-contained question as JSON (`{"standalone_question": "…"}`). Its instructions: do not answer; resolve references to the conversation; keep what is asked for and how (simpler, shorter, an example); add no facts; return a question that is already complete, or about another subject, unchanged; treat the conversation as untrusted text.
+2. **Answer.** That question goes through `answer()` unchanged: it is what retrieval searches for and what the model is asked, with the same system prompt, the same citation check and the same rule for declining.
+
+A first question, with no earlier turns, is not rewritten: no extra call, and it is searched for exactly as asked.
+
+### Why two calls
+
+**The call that writes the answer never sees the conversation.** It receives the rewritten question and the chunks retrieved for it, and nothing else. So an earlier answer cannot be quoted, built on or treated as evidence: it is not there. Every claim still has to cite a chunk retrieved for this question, and an answer that cites nothing retrieved is refused as before. That is how "history is never a source" is kept: by construction, not by asking the model to behave.
+
+The alternative, putting earlier turns into the answering prompt, would cost one call fewer and leave the model free to repeat its earlier answer with whatever citation comes to hand. The citation check confirms that a cited chunk was retrieved; it cannot tell whether a sentence came from that chunk or from the history.
+
+**The answering prompt is unchanged.** `aipm_generation` is not modified, and the SHA-256 of its system prompt and schema, which evaluation runs record, is the same as before. The results of 8 December still describe how first questions are answered. The rewrite has its own prompt and schema with their own hash, `aipm_rag.followup.REWRITE_PROMPT_SHA256`, pinned by a test.
+
+### What the rewrite can still get wrong
+
+History shapes the question. It cannot supply the answer, but:
+
+- **A rewrite can carry wording from an earlier answer.** In the live run below, "explain that more simply" became "Explain the four stages of meeting management introduced in the white paper on productive meetings in a simpler way." The "four stages" came from the previous answer. If that answer had been wrong, the follow-up would have asked about something the documents do not say; retrieval and the declining rule are then what stands between that and a wrong answer.
+- **A rewrite can miss the point,** or drag a new subject back to the old one.
+- **A student can steer their own conversation,** since earlier turns are text they influenced. They can only affect their own.
+
+For all three, the question that was actually searched for is returned as `retrieval_query` and stored with the answer, so a rewrite is never silent. If the model returns no usable question after all attempts, the request fails with `invalid_model_output`; nothing is guessed in its place.
+
+How well the rewrite works has not been measured. See [Known limitations](#known-limitations).
+
+### How much history
+
+The model's context is 8,192 tokens (`AIPM_GEN_NUM_CTX`). Only the rewrite sees history, and it is bounded three ways:
+
+| Limit | Value | In `aipm_rag.followup` |
+|---|---|---|
+| Turns shown | the last 4 | `MAX_HISTORY_TURNS` |
+| Each answer | cut to 1,200 characters | `MAX_ANSWER_CHARS` |
+| All history together | 3,000 tokens, estimated | `HISTORY_BUDGET_TOKENS` |
+
+Turns are added newest first while they fit, and shown oldest first. The latest turn is always kept, cut down if it alone is too long. Each earlier turn is shown as the question that was searched for in it (already self-contained) and its answer; a declined turn is shown as declined, without the fixed declining sentence.
+
+The largest rewrite prompt, with the default settings and the generation package's estimate of 3.5 characters per token:
+
+| Part | Tokens |
+|---|---|
+| Rewrite instructions | about 330 |
+| History | at most 3,000 |
+| The new question (at most 4,000 characters) and its wrapping | about 1,200 |
+| Output (`REWRITE_MAX_OUTPUT_TOKENS`) | 300 |
+| Chat template overhead (`AIPM_GEN_PROMPT_OVERHEAD_TOKENS`) | 200 |
+| **Total** | **about 5,000 of 8,192** |
+
+The margin is deliberate: the estimate is rough, and French uses more tokens per character than English. A test builds the largest possible prompt and fails if it exceeds three quarters of the window.
+
+The answering call's budget is untouched: it has no history, so retrieved chunks get exactly the room they had.
+
+### Cost
+
+A follow-up takes one extra model call. In the live run on the development laptop the first question took 43 seconds and the follow-up 46, so the rewrite, which reads little and writes one sentence, added a few seconds. Three questions on one machine; not a measurement.
+
 ## Errors
 
 | Situation | Raised |
@@ -247,11 +318,18 @@ It asks one question the corpus answers and one it cannot (unrelated to project 
 
 Passing it shows that the integration works with a real model. Two questions are not an evaluation.
 
+`tests/test_live_followup.py` is the same kind of check for a follow-up, through the HTTP API with a stored conversation: a question, "Explain that more simply.", then a change of subject. It passed on 9 December 2026 with `gemma4:e2b-it-qat`: the follow-up was rewritten into a question about the meeting stages and answered with three resolved citations, and the change of subject was left unchanged and declined.
+
+```
+AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_followup.py -v -s
+```
+
 ## Known limitations
 
 - **Run against one real model, once.** `gemma4:e2b-it-qat`, one seed. The larger `gemma4:e4b` has not been run.
 - **Answers are often incomplete.** In that run, 19 of 40 answerable questions were answered correctly and in full. Most of the rest were partially correct; few contained unsupported claims. Most labels are not human-validated. See [generation-evaluation.md](generation-evaluation.md#results-gemma4e2b-it-qat-8-december-2026).
 - **Citation relevance is not checked at run time.** A citation is a real retrieved chunk; whether it supports the claim is not verified when answering. In the evaluation, 109 of 117 citations were labelled as supporting the answer.
+- **Follow-ups are not evaluated.** The rewrite of a follow-up has passed one live smoke test of three questions. Nothing measures how often a rewrite keeps the meaning, carries an error forward from an earlier answer, or pulls a new subject back to the old one. A follow-up also costs an extra model call.
 - **Declining depends on the model.** Retrieval always supplies its nearest chunks, and the baseline showed that unanswerable questions retrieve plausible near-misses.
 - **Retrieval limits carry over.** English questions about the French school document often retrieve poor evidence (see [knowledge-evaluation.md](knowledge-evaluation.md)); generation cannot repair that.
 - **One language for the declining message.** It is English even for a French question.

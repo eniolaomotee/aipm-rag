@@ -10,6 +10,7 @@ import base64
 import binascii
 import json
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -296,3 +297,77 @@ def delete_conversation(
 
     if not deleted:
         raise ConversationNotFound()
+
+
+# --- Turns -----------------------------------------------------------------------
+
+TITLE_FROM_QUESTION_CHARS = 80
+
+
+def append_turn(
+    SessionLocal: sessionmaker | None,
+    user_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    question: str,
+    answer_text: str,
+    retrieval_query: str,
+    response: Callable[[uuid.UUID], dict],
+) -> uuid.UUID:
+    """Store a question and its answer as the next turn of this user's
+    conversation, in one transaction. Returns the answer message's ID.
+
+    `response(message_id)` gives the response body to keep with the answer;
+    it is built here because it contains the ID this function assigns.
+
+    The conversation row is locked while the turn is added, so two answers
+    arriving at once take consecutive positions. A conversation that is not
+    this user's, or was deleted while the model was writing, is not found.
+    """
+
+    message_id = uuid.uuid4()
+
+    try:
+        with _sessions(SessionLocal).begin() as session:
+            conversation = session.execute(
+                select(ConversationDB)
+                .where(ConversationDB.id == conversation_id, ConversationDB.user_id == user_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+
+            if conversation is None:
+                raise ConversationNotFound()
+
+            position = session.execute(
+                select(func.coalesce(func.max(MessageDB.position), -1) + 1).where(
+                    MessageDB.conversation_id == conversation_id
+                )
+            ).scalar_one()
+
+            session.add_all(
+                [
+                    MessageDB(
+                        conversation_id=conversation_id,
+                        position=position,
+                        role="user",
+                        content=question,
+                    ),
+                    MessageDB(
+                        id=message_id,
+                        conversation_id=conversation_id,
+                        position=position + 1,
+                        role="assistant",
+                        content=answer_text,
+                        answer=response(message_id),
+                        retrieval_query=retrieval_query,
+                    ),
+                ]
+            )
+
+            conversation.updated_at = func.now()
+
+            if conversation.title is None:
+                conversation.title = " ".join(question.split())[:TITLE_FROM_QUESTION_CHARS]
+    except SQLAlchemyError as error:
+        raise StorageUnavailable() from error
+
+    return message_id

@@ -12,7 +12,7 @@ The API stores users, conversations, messages and feedback. None of that goes in
 | Models | `aipm_rag.db_models` (`Base`) | `aipm_rag.app_models` (`AppBase`) |
 | Opened by | `aipm_rag.serving` | `aipm_rag.app_database` |
 
-Status: the database, its migrations, the role check and the readiness check are built. Users and conversations are stored; messages and feedback are not yet (see [api.md](api.md#planned)). The dedicated role has been checked against descriptions of roles and against the project's own user, which it refuses; it has not been run against a real restricted role, because creating one is an administrative step (below).
+Status: the database, its migrations, the role check and the readiness check are built. Users, conversations and messages are stored; feedback is not yet (see [api.md](api.md#planned)). The dedicated role has been checked against descriptions of roles and against the project's own user, which it refuses; it has not been run against a real restricted role, because creating one is an administrative step (below).
 
 ## What keeps the two apart
 
