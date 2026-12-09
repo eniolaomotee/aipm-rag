@@ -773,7 +773,7 @@ def test_a_generation_setting_that_cannot_be_parsed_stops_startup(pipeline, monk
         create_app(pipeline=pipeline, client=cite(1))
 
 
-def test_the_api_offers_only_reading_routes(pipeline):
+def test_the_api_has_no_route_that_changes_the_documents(pipeline):
     app = create_app(pipeline=pipeline, client=cite(1), config=CONFIG)
 
     routes = {
@@ -783,7 +783,9 @@ def test_the_api_offers_only_reading_routes(pipeline):
         if method not in ("HEAD", "OPTIONS")
     }
 
-    # No route ingests, approves or deletes. Adding one must be deliberate.
+    # No route ingests, approves or deletes a document. Adding a route must
+    # be deliberate, and one that writes may only write to the application
+    # database (see test_app_database and test_conversations).
     assert routes == {
         ("POST", "/ask"),
         ("GET", "/health"),
@@ -791,6 +793,11 @@ def test_the_api_offers_only_reading_routes(pipeline):
         # Who the caller is. Stores the user in the application database,
         # never anything in the knowledge database.
         ("GET", "/me"),
+        # The caller's own conversations, in the application database.
+        ("POST", "/conversations"),
+        ("GET", "/conversations"),
+        ("GET", "/conversations/{conversation_id}"),
+        ("DELETE", "/conversations/{conversation_id}"),
         # Served here because sign-in is disabled in these tests.
         ("GET", "/openapi.json"),
         ("GET", "/docs"),

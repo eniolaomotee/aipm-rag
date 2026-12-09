@@ -5,6 +5,7 @@
     POST /ask     {"question": "...", "k": 5}  ->  the answer and its sources
     GET  /health  the process is up; the only route that needs no token
     GET  /me      who the caller is
+    /conversations  the caller's own conversations (aipm_rag.api_conversations)
     GET  /ready   the corpus can be searched and the model is loaded
 
 This module holds no retrieval logic and no prompt. `POST /ask` calls
@@ -49,7 +50,13 @@ from aipm_rag.assistant import (
 )
 from aipm_rag.retrieval.pipeline import FROZEN_BASELINE
 from aipm_rag.app_database import open_app_engine, storage_problem
-from aipm_rag.app_store import StorageUnavailable, remember_user
+from aipm_rag.api_conversations import register as register_conversations
+from aipm_rag.app_store import (
+    ConversationNotFound,
+    InvalidCursor,
+    StorageUnavailable,
+    remember_user,
+)
 from aipm_rag.auth import (
     Authenticator,
     AuthSettings,
@@ -157,6 +164,10 @@ _FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
      "Sign-in cannot be checked right now. Try again shortly."),
     (StorageUnavailable, 503, "storage_unavailable",
      "Stored data cannot be reached right now. Nothing was stored."),
+    # The same for a conversation that is someone else's and one that does
+    # not exist.
+    (ConversationNotFound, 404, "conversation_not_found", "No such conversation."),
+    (InvalidCursor, 422, "invalid_request", "cursor: not a cursor this server issued"),
     (ModelUnavailableError, 503, "model_unavailable",
      "The language model cannot be reached. This says nothing about the documents."),
     (InvalidCitationError, 502, "invalid_citation",
@@ -454,7 +465,7 @@ def create_app(
         app.add_middleware(
             CORSMiddleware,
             allow_origins=origins,
-            allow_methods=["GET", "POST"],
+            allow_methods=["GET", "POST", "DELETE"],
             allow_headers=["Content-Type", "Authorization"],
             expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
         )
@@ -480,6 +491,20 @@ def create_app(
     async def http_error(request: Request, error: StarletteHTTPException):
         code = {404: "not_found", 405: "method_not_allowed"}.get(error.status_code, "http_error")
         return _error_response(request, error.status_code, code, str(error.detail))
+
+    @app.exception_handler(StorageUnavailable)
+    @app.exception_handler(ConversationNotFound)
+    @app.exception_handler(InvalidCursor)
+    async def stored_data_failure(request: Request, error: Exception):
+        status, code, message = describe_failure(error)
+        # Types only: a driver's message can name the host and the user.
+        logger.log(
+            logging.WARNING if status >= 500 else logging.INFO,
+            "%s %s request_id=%s status=%s code=%s cause=%s",
+            request.method, request.scope["route"].path if "route" in request.scope else "-",
+            request.state.request_id, status, code, _cause_names(error),
+        )
+        return _error_response(request, status, code, message)
 
     @app.exception_handler(Exception)
     async def unexpected(request: Request, error: Exception):
@@ -541,6 +566,8 @@ def create_app(
         )
 
         return result.to_dict()
+
+    register_conversations(app)
 
     @app.get("/me", response_model=MeResponse)
     def me(request: Request):
