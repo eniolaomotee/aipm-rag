@@ -10,7 +10,7 @@ import { useAssistant } from './hooks/useAssistant';
 import { useBackendHealth } from './hooks/useBackendHealth';
 
 export function App({ client }: { client: AssistantClient }) {
-  const { view, history, ask, cancel, show } = useAssistant(client);
+  const { view, history, ask, cancel, show, startOver, rate, rating, followUps } = useAssistant(client);
   const { health, problem, detail, checking, alive, check } = useBackendHealth(client);
   const [draft, setDraft] = useState('');
   const resultHeading = useRef<HTMLHeadingElement>(null);
@@ -32,7 +32,8 @@ export function App({ client }: { client: AssistantClient }) {
   }, [settled, failed, check]);
 
   function pickExample(question: string) {
-    setDraft(question);
+    // With follow-ups the field is for the next question, so it stays empty.
+    setDraft(followUps ? '' : question);
     void ask(question);
   }
 
@@ -53,11 +54,24 @@ export function App({ client }: { client: AssistantClient }) {
       )}
 
       <main className="main">
-        <Composer value={draft} onChange={setDraft} onAsk={(question) => void ask(question)} busy={view.status === 'loading'} />
+        <Composer
+          value={draft}
+          onChange={setDraft}
+          onAsk={(question) => {
+            // A follow-up is a new question: the field is cleared for the next.
+            if (followUps) setDraft('');
+            void ask(question);
+          }}
+          busy={view.status === 'loading'}
+          followUp={followUps && history.length > 0}
+          followUps={followUps}
+        />
 
         {view.status === 'idle' && <EmptyState onPick={pickExample} />}
 
-        {view.status === 'loading' && <LoadingState question={view.question} onCancel={cancel} />}
+        {view.status === 'loading' && (
+          <LoadingState question={view.question} onCancel={cancel} progress={view.progress} />
+        )}
 
         {view.status === 'answered' && (
           <AnswerView
@@ -65,6 +79,9 @@ export function App({ client }: { client: AssistantClient }) {
             question={view.entry.question}
             answer={view.entry.answer}
             headingRef={resultHeading}
+            feedback={view.entry.feedback}
+            rating={rating}
+            onRate={(next, reason) => void rate(view.entry, next, reason)}
           />
         )}
 
@@ -81,8 +98,14 @@ export function App({ client }: { client: AssistantClient }) {
           entries={history}
           currentId={view.status === 'answered' ? view.entry.id : null}
           onShow={(entry) => {
-            setDraft(entry.question);
+            // Reopening an earlier turn must not turn it into the next follow-up.
+            if (!followUps) setDraft(entry.question);
             show(entry);
+          }}
+          conversation={followUps}
+          onStartOver={() => {
+            setDraft('');
+            startOver();
           }}
         />
       </main>
