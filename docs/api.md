@@ -4,6 +4,8 @@ The API puts the [PM Assistant](assistant.md) behind HTTP. It adds no behaviour 
 
 Status: built and covered by automated tests with a scripted model. The opt-in live tests pass on the development machine with `gemma4:e2b-it-qat`, the knowledge corpus and the dedicated read-only database role. That shows the parts connect. It is not an evaluation of answer quality.
 
+Routes that are specified but not built yet are under [Planned](#planned). Nothing in that section works today.
+
 ## Running it
 
 ```
@@ -205,3 +207,431 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py 
 - **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
 - **Readiness loads the model.** See `GET /ready`.
 - **No streaming, no conversation history, no retrieval-only route.**
+
+## Planned
+
+**Nothing in this section is built.** It is the contract the frontend is developed against with a mock, written before the code. Each item is built in its own pull request, which moves it out of this section and into [Contract](#contract).
+
+This section does not change silently. After it is merged, any change to a shape, a status or a code here is made in a pull request that says so in its title and adds a line to [Changes to the planned contract](#changes-to-the-planned-contract).
+
+| # | Item | Routes | Status |
+|---|---|---|---|
+| 1 | Application database | none; `GET /ready` gains `checks.storage` | Planned |
+| 2 | Microsoft sign-in | every route except `GET /health`; `GET /me` | Planned |
+| 3 | Conversations | `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | Planned |
+| 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Planned |
+| 5 | Follow-up evaluation | none | Planned |
+| 6 | Feedback | `PUT`, `DELETE /messages/{id}/feedback`; `GET /admin/feedback` | Planned |
+| 7 | Progress events | `POST /ask/events` | Planned |
+| 8 | Queue and rate limit | changes `busy`; adds `rate_limited`, `question_in_progress` | Planned |
+| 9 | Library | `GET /documents` | Planned |
+
+### Conventions for the planned routes
+
+These hold for every planned route, and add to the rules under [Contract](#contract) and [Errors](#errors), which stay as they are.
+
+- **Identifiers** of conversations, messages and feedback are UUID strings. Treat them as opaque.
+- **Times** are ISO 8601 strings in UTC, for example `"2026-12-09T22:03:04Z"`.
+- **Strictness.** Unknown fields in a request body are refused and types are strict, as for `POST /ask`. Unknown query parameters are ignored.
+- **Additions.** A response may gain fields later. A client must ignore fields it does not know.
+- **Lists** take `limit` (1 to 100, default 20) and `cursor` as query parameters, and return the items with `next_cursor`: a string to pass as `cursor` for the next page, or null when there is no more. A cursor is opaque. A `limit` out of range or a cursor the server did not issue is `invalid_request`.
+- **Not yours looks like not there.** A conversation or message that belongs to someone else gets the same 404, with the same body, as one that does not exist.
+
+### Sign-in (item 2)
+
+Users sign in with Microsoft. The page obtains a token from Microsoft Entra ID and sends it on every request:
+
+```
+Authorization: Bearer <token>
+```
+
+The API stores no password and has no route that takes one. It never sees the user's Microsoft credentials.
+
+Every route requires the token except `GET /health`. That includes `GET /ready`, which today needs none: a page must sign in before it can ask whether the backend is ready. While sign-in is enforced, `/docs` and `/openapi.json` are not served.
+
+On each request the API checks the token's signature against Microsoft's published keys, its issuer, its audience and its expiry. It then decides access from the token's claims:
+
+- the account's email address is on the allow-list, or
+- the account belongs to the configured tenant and its address is in an allowed domain.
+
+An allowed user is a `student`, or an `admin` if the address is on the admin list. The role is decided on every request from configuration; it is not stored in the token and a client cannot ask for one.
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 401 | `unauthenticated` | No token, or one that is malformed, expired, wrongly signed or issued for something else. Has a `WWW-Authenticate: Bearer` header. | After signing in again |
+| 403 | `forbidden` | The token is valid, and this account may not use the service or this route. | No |
+| 503 | `auth_unavailable` | Microsoft's signing keys could not be fetched, so no token can be checked. | Later |
+
+Each of the three has one fixed `message`. `unauthenticated` does not say which check failed. `forbidden` is the same for an account that is not allowed at all and for a student calling an admin route, and it does not name the address, the list or the tenant. No route takes an email address as input, so there is nothing to ask about someone else's address.
+
+The token is checked before anything else. A request without a valid token gets 401 whatever its route, method or body, including for routes that do not exist.
+
+Settings. None has a default that grants access, and no value for them is committed to this repository:
+
+| Variable | Meaning |
+|---|---|
+| `AIPM_AUTH_MODE` | `entra` (the default) or `disabled`. |
+| `AIPM_AUTH_TENANT_ID` | The Entra tenant whose tokens are accepted. |
+| `AIPM_AUTH_AUDIENCE` | The audience a token must carry: this application's registration. |
+| `AIPM_AUTH_ALLOWED_EMAILS` | Comma-separated addresses that may sign in. |
+| `AIPM_AUTH_ALLOWED_DOMAINS` | Comma-separated domains; an account of the configured tenant with an address in one of them may sign in. |
+| `AIPM_AUTH_ADMIN_EMAILS` | Comma-separated addresses that are admins. An admin must also be allowed by one of the two settings above. |
+
+With `entra` the server refuses to start unless the tenant, the audience and at least one of the two allow settings are set. `disabled` is for development on one machine: every request acts as one fixed local user with the role `admin`, and the server refuses to start if it would listen beyond this machine.
+
+Open, for the owner (see [auth-threat-model.md](auth-threat-model.md#open-decisions)): the app registration, the tenant, which kind of token the page sends (an access token for a scope this application exposes is proposed), and the contents of the lists. None of them changes a shape in this document.
+
+#### `GET /me`
+
+Who the token belongs to, as the API sees it. Status 200:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | The API's identifier for this user. Stable across sign-ins. |
+| `email` | string | The address from the token, in lower case. |
+| `name` | string or null | Display name from the token. |
+| `role` | string | `"student"` or `"admin"`. |
+
+```json
+{"id": "0b9f6c1e-…", "email": "student@example.edu", "name": "A. Student", "role": "student"}
+```
+
+Errors: `unauthenticated`, `forbidden`, `auth_unavailable`.
+
+### Storage (item 1)
+
+Users, conversations, messages and feedback are kept in a separate application database, with its own role and its own migrations. The knowledge database and its read-only serving role are unchanged, and nothing in the API writes to the knowledge database.
+
+`GET /ready` gains one check, `checks.storage`, with the same shape as the others. When it fails, the status is 503 and `status` is `"not_ready"`.
+
+| `checks.storage.reason` | Meaning |
+|---|---|
+| `the application database cannot be reached` | It is not running, or the settings do not point at it. |
+| `the application database has not been migrated` | Run its migrations. |
+
+A route that needs stored data when the application database cannot be used returns:
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 503 | `storage_unavailable` | The application database could not be read or written. Nothing was stored. | Later |
+
+### Conversations (item 3)
+
+A conversation is a list of questions and answers that belongs to one user. A user sees only their own. An admin has no access to anyone else's conversations.
+
+Conversation:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | |
+| `title` | string or null | Given at creation, otherwise the first 80 characters of the first question, otherwise null. |
+| `created_at` | string | |
+| `updated_at` | string | When the last message was added, or the creation time. |
+| `message_count` | integer | Messages stored: two per answered question. |
+
+Message:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | |
+| `role` | string | `"user"` or `"assistant"`. |
+| `content` | string | The question, or the answer's text. |
+| `created_at` | string | |
+| `answer` | Answer or null | For an assistant message, the body `POST /ask` returned for it, complete. Null for a user message. |
+| `feedback` | Feedback or null | For an assistant message, this user's feedback if any. Null otherwise. See [Feedback](#feedback-item-6). |
+
+Messages are stored in pairs, when an answer is returned: the question, then the answer. A declined question is an answer and is stored. A question that ends in an error stores nothing.
+
+A stored answer is what was returned at the time. Its `chunk_id` values are valid for the ingestion of the corpus that produced them, and a document it cites may since have been replaced or withdrawn.
+
+#### `POST /conversations`
+
+Request, all optional; an empty object is accepted:
+
+| Field | Type | |
+|---|---|---|
+| `title` | string | Not blank, at most 200 characters. |
+
+Response, status 201: the Conversation, with `message_count` 0.
+
+Errors: `invalid_request`, `storage_unavailable`, and those of sign-in.
+
+#### `GET /conversations`
+
+The user's conversations, most recently updated first. Takes `limit` and `cursor`. Status 200:
+
+```json
+{
+  "conversations": [
+    {"id": "6f1c…", "title": "Project charter", "created_at": "2026-12-09T21:10:00Z",
+     "updated_at": "2026-12-09T21:14:31Z", "message_count": 4}
+  ],
+  "next_cursor": null
+}
+```
+
+Messages are not included. Errors: `invalid_request`, `storage_unavailable`, and those of sign-in.
+
+#### `GET /conversations/{id}`
+
+Status 200: the Conversation's fields, and `messages`, an array of Message, oldest first and complete; it is not paged.
+
+```json
+{
+  "id": "6f1c…",
+  "title": "Project charter",
+  "created_at": "2026-12-09T21:10:00Z",
+  "updated_at": "2026-12-09T21:14:31Z",
+  "message_count": 2,
+  "messages": [
+    {"id": "a1…", "role": "user", "content": "What does a project charter contain?",
+     "created_at": "2026-12-09T21:14:31Z", "answer": null, "feedback": null},
+    {"id": "a2…", "role": "assistant", "content": "A project charter contains …",
+     "created_at": "2026-12-09T21:14:31Z",
+     "answer": {"answer": "A project charter contains …", "sources": [], "…": "…"},
+     "feedback": {"message_id": "a2…", "rating": "up", "reason": null,
+                  "created_at": "2026-12-09T21:15:02Z", "updated_at": "2026-12-09T21:15:02Z"}}
+  ]
+}
+```
+
+Errors: 404 `conversation_not_found`, `storage_unavailable`, and those of sign-in.
+
+#### `DELETE /conversations/{id}`
+
+Deletes the conversation, its messages and the feedback on them, permanently. Status 204, no body. Deleting it again is 404.
+
+Errors: 404 `conversation_not_found`; 409 `question_in_progress` while a question in it is waiting or being answered; `storage_unavailable`; and those of sign-in.
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 404 | `conversation_not_found` | No such conversation, or it is not this user's. | No |
+
+### Follow-up questions (item 4)
+
+`POST /ask` gains one optional request field:
+
+| Field | Type | |
+|---|---|---|
+| `conversation_id` | string | A conversation of this user. The question is answered as its next turn and stored in it. |
+
+Without `conversation_id` the question is answered on its own, exactly as today, and nothing is stored.
+
+With it, earlier turns of the conversation are used to understand the question, so that "explain that more simply" works. They are never evidence. Every answer is still written from chunks retrieved for this question, with the same citation check and the same rule for declining, and a source is always a retrieved chunk.
+
+The response, for both forms, gains three fields. The existing fields are unchanged:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `conversation_id` | string or null | The conversation the answer was stored in, or null. |
+| `message_id` | string or null | The stored assistant message, for [feedback](#feedback-item-6), or null when nothing was stored. |
+| `retrieval_query` | string | What was searched for. The question itself, or, for a follow-up, the self-contained question it was turned into. |
+
+How a follow-up becomes a retrieval query, and how much history fits the model's context, are decided and documented by the pull request that builds this item. Neither changes these shapes.
+
+Additional errors: 404 `conversation_not_found`; 409 `question_in_progress`; `storage_unavailable`. If the answer cannot be stored it is not returned: the response is `storage_unavailable`, so that the page and the stored conversation never disagree.
+
+### Feedback (item 6)
+
+A user can rate an answer stored in one of their conversations. One rating per answer; sending another replaces it.
+
+Feedback:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `message_id` | string | The assistant message it is about. |
+| `rating` | string | `"up"` or `"down"`. |
+| `reason` | string or null | The user's own words. |
+| `created_at` | string | |
+| `updated_at` | string | |
+
+#### `PUT /messages/{message_id}/feedback`
+
+Request:
+
+| Field | Type | |
+|---|---|---|
+| `rating` | string | Required. `"up"` or `"down"`. |
+| `reason` | string | Optional. Not blank, at most 1,000 characters. Leaving it out clears an earlier reason. |
+
+Response, status 200: the Feedback.
+
+Errors: `invalid_request`; 404 `message_not_found`; `storage_unavailable`; and those of sign-in.
+
+#### `DELETE /messages/{message_id}/feedback`
+
+Removes the rating. Status 204, also when there was none.
+
+Errors: 404 `message_not_found`; `storage_unavailable`; and those of sign-in.
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 404 | `message_not_found` | No such message, it is not this user's, or it is a question and not an answer. | No |
+
+#### `GET /admin/feedback`
+
+Admins only; a student gets 403 `forbidden`. Newest first. Takes `limit`, `cursor` and an optional `rating` (`up` or `down`). Status 200:
+
+```json
+{
+  "feedback": [
+    {
+      "id": "f3…",
+      "message_id": "a2…",
+      "rating": "down",
+      "reason": "It left out the stakeholders.",
+      "created_at": "2026-12-09T21:15:02Z",
+      "updated_at": "2026-12-09T21:15:02Z",
+      "question": "What does a project charter contain?",
+      "retrieval_query": "What does a project charter contain?",
+      "answer": {"answer": "A project charter contains …", "sources": [], "…": "…"}
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+`answer` is the stored answer, complete. `question` and `reason` are the student's own text. The entry does not say who the student is: no user identifier, address or name, and no conversation identifier. Feedback on a conversation that has been deleted is not listed, because it has been deleted with it.
+
+Errors: `invalid_request`, `forbidden`, `storage_unavailable`, and those of sign-in.
+
+### Progress events (item 7)
+
+#### `POST /ask/events`
+
+The same request as `POST /ask`, including `conversation_id`. The response is a stream of server-sent events (`Content-Type: text/event-stream`) that reports what the server is doing and ends with the answer or an error.
+
+It is a `POST` with a body and an `Authorization` header, so the browser's `EventSource` cannot be used; read the response body as a stream.
+
+A request that is refused before work starts gets an ordinary JSON error with its own status, exactly as `POST /ask` would: 401, 403, 404, 409, 422, 429, and 503 `busy` or `storage_unavailable`. Otherwise the status is 200 and everything else, including failure, arrives as an event.
+
+Each event has an `event:` line and one `data:` line holding a JSON object:
+
+| `event` | `data` | Meaning |
+|---|---|---|
+| `queued` | `{"position": 2}` | Waiting for a free slot; 1 is next. Sent on joining the queue and each time the position changes. Not sent when a slot is free at once. |
+| `stage` | `{"stage": "searching", "attempt": 1}` | A stage has begun. See below. |
+| `answer` | the body of a `POST /ask` response | The answer. Last event. |
+| `error` | `{"status": 502, "error": {"code": "…", "message": "…", "request_id": "…"}}` | The question failed. `error` is the usual error object and `status` is the status `POST /ask` would have used. Last event. |
+
+`stage` is one of:
+
+| `stage` | Meaning |
+|---|---|
+| `searching` | Retrieving passages from the documents. |
+| `reading` | The model has been given the passages and has not started its answer. |
+| `writing` | The model is writing its answer. |
+| `checking_citations` | The answer is being checked against the retrieved passages. |
+
+`attempt` starts at 1 and rises when the model is asked again because its output could not be used; `reading`, `writing` and `checking_citations` then repeat. A stage may be skipped. A client must ignore a stage or an event it does not know.
+
+Exactly one of `answer` and `error` is sent, and nothing follows it. A stream that ends without either was cut off; treat it as a network failure, not as an answer.
+
+**No answer text is sent before `answer`.** The citation check and the rule for declining run after the model has finished and can discard what it wrote, so there is nothing partial that would be safe to show.
+
+A comment line (`: keep-alive`) is sent at least every 15 seconds so that proxies keep the connection open. If the client closes the connection while the question is still queued, the question is dropped. Once it is being answered it runs to the end, and with a `conversation_id` it is stored.
+
+```
+event: queued
+data: {"position": 1}
+
+event: stage
+data: {"stage": "searching", "attempt": 1}
+
+event: stage
+data: {"stage": "reading", "attempt": 1}
+
+event: stage
+data: {"stage": "writing", "attempt": 1}
+
+event: stage
+data: {"stage": "checking_citations", "attempt": 1}
+
+event: answer
+data: {"answer": "…", "sources": [], "insufficient_context": false, "…": "…"}
+```
+
+### Queue and rate limit (item 8)
+
+Today a question that arrives when `AIPM_API_MAX_CONCURRENT` questions are being answered is refused with `busy`. Planned: it waits in a queue instead.
+
+- `POST /ask` waits in the queue and then answers; the response is the same, later. The position is not visible on this route.
+- `POST /ask/events` reports the position with `queued` events.
+- `busy` (503, with `Retry-After`) stays, and now means the queue is full.
+- A user may have one question waiting or being answered at a time. Another is refused with `question_in_progress`. This also keeps the turns of a conversation in order.
+- Each user may ask a limited number of questions in a period. One over the limit is refused with `rate_limited`.
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 503 | `busy` | The queue is full. Has a `Retry-After` header in seconds. | Yes |
+| 409 | `question_in_progress` | This user already has a question waiting or being answered, or, for `DELETE /conversations/{id}`, the conversation has one. | When that question has finished |
+| 429 | `rate_limited` | This user has asked too many questions. Has a `Retry-After` header in seconds, after which one more is accepted. | Yes, after that time |
+
+Only `POST /ask` and `POST /ask/events` count towards the limit and the queue. A question refused with any 4xx status or with `busy` does not count.
+
+Abandoning `POST /ask` does not end the question: the user's next one is refused with `question_in_progress` until it has finished. Use `POST /ask/events` to be able to leave the queue.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AIPM_API_MAX_QUEUE` | `8` | Questions that may wait. `0` restores the immediate refusal. |
+| `AIPM_API_RATE_LIMIT` | `20` | Questions a user may ask per period. `0` turns the limit off. |
+| `AIPM_API_RATE_PERIOD_S` | `3600` | The period, in seconds. |
+
+The defaults are proposals; the pull request that builds this item sets them from the load test and records them here. How `AIPM_API_MAX_CONCURRENT` relates to Ollama's `OLLAMA_NUM_PARALLEL` and to memory is documented there too.
+
+### Library (item 9)
+
+#### `GET /documents`
+
+The approved documents the assistant can answer from, by title. Read-only. Takes `limit`, `cursor` and an optional `collection` (`school` or `general`). Status 200:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `document_id` | string | The same identifier a Source carries. |
+| `title` | string | Display title. |
+| `file_type` | string | `"pdf"`, `"docx"` or `"xlsx"`. |
+| `source_type` | string | As in a Source. |
+| `collection` | string or null | As in a Source. |
+| `attribution` | string or null | The source's ownership notice. |
+| `usage_conditions` | string or null | The source's stated terms and the project's basis for using it. |
+| `version_number` | integer | The current version. |
+
+```json
+{
+  "documents": [
+    {"document_id": "pm-general/got-to-have-meeting", "title": "GotToHaveMeeting.pdf",
+     "file_type": "pdf", "source_type": "general", "collection": "general",
+     "attribution": "Copyright ©2005 …", "usage_conditions": "Source-stated terms: …",
+     "version_number": 1}
+  ],
+  "next_cursor": null
+}
+```
+
+Only approved documents with a searchable version are listed: the documents `POST /ask` can cite. No chunk text, no file path and no way to download a document. Show `attribution` and `usage_conditions` wherever a document is displayed.
+
+Errors: `invalid_request`; 503 `retrieval_unavailable` when the knowledge database cannot be read; and those of sign-in.
+
+### All planned codes
+
+Added to the table under [Errors](#errors). The body shape is the same.
+
+| Status | `code` | Item |
+|---|---|---|
+| 401 | `unauthenticated` | 2 |
+| 403 | `forbidden` | 2 |
+| 503 | `auth_unavailable` | 2 |
+| 503 | `storage_unavailable` | 1 |
+| 404 | `conversation_not_found` | 3 |
+| 404 | `message_not_found` | 6 |
+| 409 | `question_in_progress` | 8 |
+| 429 | `rate_limited` | 8 |
+| 503 | `busy` | 8; exists today, its meaning narrows to "the queue is full" |
+
+`invalid_request` (422) is reused for every planned request body and query parameter that is malformed. An identifier in a path that is not a UUID is simply not found: the route's 404.
+
+### Changes to the planned contract
+
+| Date | Change | Pull request |
+|---|---|---|
+| 2026-12-09 | First version. | this one |
