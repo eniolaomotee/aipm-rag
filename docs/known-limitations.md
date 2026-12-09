@@ -10,7 +10,7 @@ Current as of Stage 1 (2026-12-05).
 - **No OCR.** Scanned PDFs with no text layer are rejected.
 - **Answers are untested with a real model.** The PM Assistant is built and tested with a scripted model only. It has not been run against Gemma, so nothing yet shows whether its answers are correct or its citations support them. The framework for measuring that exists, but has only been rehearsed with a scripted stand-in. Its annotations have been reviewed and approved by one reviewer. See `docs/assistant.md` and `docs/generation-evaluation.md`.
 - **The serving role is not created.** The assistant can connect as a dedicated read-only role, but creating it is a manual administrative step that has not been carried out. Until then it connects as the project's own user, whose read-only setting a session can switch off. The startup privilege check applies only to a dedicated role, so it has run against descriptions of roles and against the project's own user, never against a real restricted role. See `docs/serving-role.md`.
-- **No API.** The assistant is a Python function and a command-line script.
+- **The API has no authentication.** It listens on the local machine by default and has no rate limit. See `docs/api.md`.
 - **No conversation history.** Each question will be answered on its own. Deferred.
 
 ## Ingestion

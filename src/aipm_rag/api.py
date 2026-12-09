@@ -1,0 +1,490 @@
+"""HTTP API for the PM Assistant.
+
+    uv run python -m scripts.serve
+
+    POST /ask     {"question": "...", "k": 5}  ->  the answer and its sources
+    GET  /health  the process is up
+    GET  /ready   the database and the model can be used right now
+
+This module holds no retrieval logic and no prompt. `POST /ask` calls
+`aipm_rag.assistant.answer` and returns what it returns; everything about
+which documents may be searched is decided in `aipm_rag.serving`, exactly as
+for `scripts.ask`. Nothing here writes to a database, and there is
+deliberately no route that ingests, approves or deletes a document.
+
+Needs the optional dependency: uv sync --extra api
+"""
+
+import logging
+import os
+import threading
+import time
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from aipm_generation import GenerationConfig
+from aipm_rag.assistant import (
+    DEFAULT_K,
+    AssistantConfigurationError,
+    GenerationError,
+    InvalidCitationError,
+    InvalidGenerationOutputError,
+    ModelUnavailableError,
+    RetrievalError,
+    answer,
+    build_pm_assistant,
+)
+from aipm_rag.retrieval.pipeline import FROZEN_BASELINE
+from aipm_rag.serving import searchable_corpus
+
+logger = logging.getLogger(__name__)
+
+# The reranker only ever orders this many candidates, so a larger k cannot
+# return more.
+MAX_K = FROZEN_BASELINE.candidate_k
+
+MAX_CONCURRENT_SETTING = "AIPM_API_MAX_CONCURRENT"
+CORS_ORIGINS_SETTING = "AIPM_API_CORS_ORIGINS"
+DEFAULT_MAX_CONCURRENT = 2
+# What a refused caller is told to wait, in seconds, before trying again.
+BUSY_RETRY_AFTER_S = 10
+MODEL_PROBE_TIMEOUT_S = 5.0
+
+REQUEST_ID_HEADER = "X-Request-ID"
+
+
+# --- What goes over the wire --------------------------------------------------
+#
+# The response models repeat the fields of `AssistantAnswer` and `Source` so
+# that they appear in the OpenAPI schema. A test fails if the two drift apart.
+
+
+class AskRequest(BaseModel):
+    # Unknown fields are refused, so nothing can look like an option that
+    # selects a database or lifts the approval filter. Strict: "5" is not 5.
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    question: str
+    k: int = Field(default=DEFAULT_K, ge=1, le=MAX_K)
+
+
+class SourceResponse(BaseModel):
+    chunk_id: int
+    document_id: str
+    document_title: str
+    # Page number (PDF), sheet position (XLSX) or null (DOCX).
+    page: int | None
+    chunk_index: int
+    version_number: int
+    source_type: str
+    collection: str | None
+    attribution: str | None
+    usage_conditions: str | None
+
+
+class AskResponse(BaseModel):
+    answer: str
+    sources: list[SourceResponse]
+    insufficient_context: bool
+    evidence_level: str
+    limitation: str | None
+    retrieved_chunk_ids: list[int]
+    rejected_citations: list[str]
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+    request_id: str
+
+
+class ErrorResponse(BaseModel):
+    error: ErrorDetail
+
+
+# --- Errors -------------------------------------------------------------------
+#
+# Every failure has a stable code and a fixed message. The exception's own
+# text is not sent: a model client's message can name a host, and a database
+# driver's can name a host and a user. An invalid question is the exception;
+# its message is written by our own code and says what to correct.
+
+
+class Busy(Exception):
+    """Every slot for answering a question is taken."""
+
+
+_FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
+    # Most specific first: the first match wins.
+    (Busy, 503, "busy", "The assistant is answering other questions. Try again shortly."),
+    (ModelUnavailableError, 503, "model_unavailable",
+     "The language model cannot be reached. This says nothing about the documents."),
+    (InvalidCitationError, 502, "invalid_citation",
+     "The model cited a passage that was not retrieved, so no answer is returned."),
+    (InvalidGenerationOutputError, 502, "invalid_model_output",
+     "The model did not produce a valid, citable answer."),
+    (GenerationError, 502, "generation_failed", "An answer could not be generated."),
+    (RetrievalError, 503, "retrieval_unavailable",
+     "The documents could not be searched. This says nothing about their content."),
+    (AssistantConfigurationError, 500, "configuration_error",
+     "The assistant is not configured correctly."),
+)
+
+
+def describe_failure(error: Exception) -> tuple[int, str, str]:
+    """HTTP status, error code and public message for `error`."""
+
+    for kind, status, code, message in _FAILURES:
+        if isinstance(error, kind):
+            return status, code, message
+
+    if isinstance(error, ValueError):
+        return 422, "invalid_question", str(error)
+
+    return 500, "internal_error", "The request could not be completed."
+
+
+def _cause_names(error: BaseException) -> str:
+    """The types in an exception's chain, without their messages."""
+
+    names = []
+
+    while error is not None and len(names) < 5:
+        names.append(type(error).__name__)
+        error = error.__cause__
+
+    return " <- ".join(names)
+
+
+def _error_response(request: Request, status: int, code: str, message: str) -> JSONResponse:
+    request_id = getattr(request.state, "request_id", None) or uuid4().hex
+    headers = {REQUEST_ID_HEADER: request_id}
+
+    if code == "busy":
+        headers["Retry-After"] = str(BUSY_RETRY_AFTER_S)
+
+    return JSONResponse(
+        {"error": {"code": code, "message": message, "request_id": request_id}},
+        status_code=status,
+        headers=headers,
+    )
+
+
+# --- Settings -----------------------------------------------------------------
+
+
+def max_concurrent_questions() -> int:
+    raw = os.environ.get(MAX_CONCURRENT_SETTING, "").strip()
+
+    if not raw:
+        return DEFAULT_MAX_CONCURRENT
+
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+
+    if value < 1:
+        raise AssistantConfigurationError(
+            f"{MAX_CONCURRENT_SETTING} must be a whole number of at least 1."
+        )
+
+    return value
+
+
+def cors_origins() -> list[str]:
+    """Origins a browser may call from. None by default."""
+
+    raw = os.environ.get(CORS_ORIGINS_SETTING, "")
+    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+
+
+def _generation_settings(config: GenerationConfig | None) -> GenerationConfig:
+    """Read once at startup, so a value that cannot be parsed stops the
+    server from starting. `answer` checks the rest on every question."""
+
+    if config is not None:
+        return config
+
+    try:
+        return GenerationConfig.from_env()
+    except (TypeError, ValueError) as error:
+        names = sorted(name for name in os.environ if name.startswith("AIPM_GEN_"))
+        raise AssistantConfigurationError(
+            f"A generation setting in the environment is invalid ({error}). "
+            f"Set: {', '.join(names)}."
+        ) from error
+
+
+# --- The model server ---------------------------------------------------------
+
+
+def ollama_model_problem(config: GenerationConfig) -> str | None:
+    """Why the configured Ollama model cannot be used right now, or None.
+
+    Asks Ollama to describe the model. Nothing is generated, downloaded or
+    loaded. The reason never includes the host.
+    """
+
+    try:
+        import httpx
+        import ollama
+    except ImportError:
+        return "the 'ollama' package is not installed"
+
+    try:
+        ollama.Client(host=config.host, timeout=MODEL_PROBE_TIMEOUT_S).show(config.model)
+    except ollama.ResponseError as error:
+        if getattr(error, "status_code", None) == 404:
+            return "the model is not installed"
+        return "the model server returned an error"
+    except (ConnectionError, httpx.HTTPError):
+        return "the model server cannot be reached"
+
+    return None
+
+
+# --- The application ----------------------------------------------------------
+
+
+class _OneSearchAtATime:
+    """The pipeline, with searches taking turns.
+
+    Questions are answered on several threads. The embedding model and the
+    reranker tokenize with objects that must not be used by two threads at
+    once, and a search takes about a second, so searches queue here while
+    the slow part, the model call, runs in parallel.
+    """
+
+    def __init__(self, pipeline):
+        self._pipeline = pipeline
+        self._lock = threading.Lock()
+
+    @property
+    def approved_only(self):
+        return self._pipeline.approved_only
+
+    def retrieve(self, question: str, k: int):
+        with self._lock:
+            return self._pipeline.retrieve(question, k)
+
+
+def _require_approved_only(pipeline) -> None:
+    # `answer` refuses such a pipeline on every question. Refusing here as
+    # well means the server does not start at all.
+    if getattr(pipeline, "approved_only", False) is not True:
+        raise AssistantConfigurationError(
+            "This pipeline is not restricted to approved documents. "
+            "Build it with build_pm_assistant()."
+        )
+
+
+def create_app(
+    *,
+    pipeline=None,
+    client=None,
+    config: GenerationConfig | None = None,
+    model_probe: Callable[[GenerationConfig], str | None] | None = None,
+) -> FastAPI:
+    """The API as an ASGI application.
+
+    With no arguments this is the real thing: at startup it builds retrieval
+    with `build_pm_assistant()` (the knowledge database, read-only, approved
+    documents only) and refuses to start if that fails. The model is reached
+    through Ollama, first when a question is asked.
+
+    The arguments exist for `scripts.serve`, which builds the pipeline itself
+    to report a configuration error cleanly, and for tests:
+
+    pipeline:    an already-built serving pipeline.
+    client:      the model client; tests pass a scripted one.
+    config:      generation settings; by default read from `AIPM_GEN_*`.
+    model_probe: `(config) -> reason or None`, used by `/ready`. By default
+                 Ollama is asked, unless `client` is given, in which case the
+                 model is reported as not checked.
+    """
+
+    settings = _generation_settings(config)
+    slots = threading.BoundedSemaphore(max_concurrent_questions())
+
+    if model_probe is None and client is None:
+        model_probe = ollama_model_problem
+
+    def install(app: FastAPI, built) -> None:
+        _require_approved_only(built)
+        app.state.pipeline = built
+        app.state.searches = _OneSearchAtATime(built)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if app.state.pipeline is None:
+            # Loads the retrieval models and checks the database and the
+            # role. Any failure stops the server from starting.
+            install(app, build_pm_assistant())
+
+        yield
+
+    app = FastAPI(
+        title="AIPM PM Assistant",
+        description="Answers project-management questions from the approved "
+        "knowledge corpus, with cited sources.",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+    app.state.pipeline = None
+
+    if pipeline is not None:
+        install(app, pipeline)
+
+    origins = cors_origins()
+
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type"],
+            expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
+        )
+
+    @app.middleware("http")
+    async def request_id(request: Request, call_next):
+        # Always our own: a caller's value would end up in the log.
+        request.state.request_id = uuid4().hex
+        response = await call_next(request)
+        response.headers[REQUEST_ID_HEADER] = request.state.request_id
+        return response
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, error: RequestValidationError):
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in item['loc'] if part != 'body') or 'body'}: "
+            f"{item['msg']}"
+            for item in error.errors()
+        )
+        return _error_response(request, 422, "invalid_request", problems)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, error: StarletteHTTPException):
+        code = {404: "not_found", 405: "method_not_allowed"}.get(error.status_code, "http_error")
+        return _error_response(request, error.status_code, code, str(error.detail))
+
+    @app.exception_handler(Exception)
+    async def unexpected(request: Request, error: Exception):
+        logger.exception("Unhandled error, request_id=%s", getattr(request.state, "request_id", "-"))
+        return _error_response(request, *describe_failure(error))
+
+    failures = {
+        503: {"model": ErrorResponse, "description": "Busy, or the database or the model is unavailable"},
+        502: {"model": ErrorResponse, "description": "The model's output could not be used"},
+        422: {"model": ErrorResponse, "description": "Invalid question or k"},
+        500: {"model": ErrorResponse, "description": "Configuration or internal error"},
+    }
+
+    # A plain function, so FastAPI runs it on a worker thread: retrieval and
+    # the model call block, and must not block the event loop.
+    @app.post("/ask", response_model=AskResponse, responses=failures)
+    def ask(body: AskRequest, request: Request):
+        """Answer a question from the approved documents.
+
+        Having too little evidence is not an error: the status is 200,
+        `insufficient_context` is true and `sources` is empty.
+        """
+
+        request_id = request.state.request_id
+        started = time.monotonic()
+
+        try:
+            if not slots.acquire(blocking=False):
+                raise Busy()
+
+            try:
+                result = answer(
+                    body.question,
+                    request.app.state.searches,
+                    body.k,
+                    config=settings,
+                    client=client,
+                )
+            finally:
+                slots.release()
+        except Exception as error:
+            status, code, message = describe_failure(error)
+            log = logger.exception if code == "internal_error" else logger.warning
+            # Types only for an expected failure: a driver's message can name
+            # the host and the user.
+            log(
+                "ask request_id=%s status=%s code=%s k=%s duration_ms=%.0f cause=%s",
+                request_id, status, code, body.k,
+                (time.monotonic() - started) * 1000, _cause_names(error),
+            )
+            return _error_response(request, status, code, message)
+
+        # The question and the answer are not logged.
+        logger.info(
+            "ask request_id=%s status=200 evidence=%s k=%s retrieved=%s sources=%s duration_ms=%.0f",
+            request_id, result.evidence_level, body.k,
+            len(result.retrieved_chunk_ids), len(result.sources),
+            (time.monotonic() - started) * 1000,
+        )
+
+        return result.to_dict()
+
+    @app.get("/health")
+    def health():
+        """The process is up. Touches neither the database nor the model."""
+
+        return {"status": "ok"}
+
+    @app.get("/ready")
+    def ready(request: Request):
+        """Whether a question could be answered right now.
+
+        200 when the database can be read, has something to search and the
+        model can be used; 503 otherwise, with the failing check named.
+        """
+
+        checks = {}
+        corpus = None
+
+        try:
+            documents, chunks = searchable_corpus(request.app.state.pipeline.SessionLocal)
+        except SQLAlchemyError as error:
+            logger.warning("ready: database check failed (%s)", type(error).__name__)
+            checks["database"] = {"ok": False, "reason": "the database cannot be read"}
+        else:
+            corpus = {"documents": documents, "chunks": chunks}
+            checks["database"] = (
+                {"ok": True}
+                if chunks
+                else {"ok": False, "reason": "no approved document is searchable"}
+            )
+
+        if model_probe is None:
+            checks["model"] = {"ok": True, "checked": False}
+        else:
+            reason = model_probe(settings)
+            checks["model"] = {"ok": True} if reason is None else {"ok": False, "reason": reason}
+
+        is_ready = all(check["ok"] for check in checks.values())
+
+        return JSONResponse(
+            {
+                "status": "ready" if is_ready else "not_ready",
+                "checks": checks,
+                "corpus": corpus,
+                "model": settings.model,
+            },
+            status_code=200 if is_ready else 503,
+        )
+
+    return app
