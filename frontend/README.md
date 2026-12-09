@@ -57,6 +57,7 @@ src/
     types.ts         The answer shape, error codes and the AssistantClient interface
     parse.ts         Checks a response body before the interface uses it
     httpClient.ts    Adapter for the real backend: routes, error codes, readiness
+    sse.ts           Reads the event stream of POST /ask/events
     mock/            Mock adapter and its invented answers
     index.ts         Chooses the adapter; the only place that reads VITE_API_MODE
   hooks/             useAssistant (asking, cancelling, history), useBackendHealth
@@ -131,6 +132,33 @@ Only paths under `/api/` are forwarded. The proxy sets no time limit of its own.
 
 - **Page or sheet.** `page` is a page number for a PDF and a sheet position for a workbook, and nothing says which. The interface shows "Page/sheet 4".
 - **The cited passage's text.** Sources carry no text, so the interface can name a passage but not quote it.
+
+## The planned routes
+
+The backend's `docs/api.md` has a "Planned" section: sign-in, conversations, follow-up questions, feedback, progress events, the queue and the library. The backend has not built them. The API layer here already speaks them, so the interface can be built against the mock while the backend is written. No screen uses them yet.
+
+| Planned | In this frontend |
+|---|---|
+| `Authorization: Bearer` on every route except `GET /health` | `getToken` option of `createHttpClient`; asked for before each request |
+| `GET /me` | `client.me()` |
+| `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | `createConversation`, `listConversations`, `getConversation`, `deleteConversation` |
+| `conversation_id` on `POST /ask`; `conversation_id`, `message_id`, `retrieval_query` in the answer | `ask(question, { conversationId })`; the three fields are kept when sent |
+| `POST /ask/events` | `ask(question, { onProgress })`; the stream is read by `sse.ts` |
+| `PUT`, `DELETE /messages/{id}/feedback`; `GET /admin/feedback` | `setFeedback`, `clearFeedback`, `listAdminFeedback` |
+| `GET /documents` | `listDocuments` |
+| `checks.storage` in `GET /ready` | The `storage` health problem |
+
+These methods are on `WorkspaceClient`, which extends `AssistantClient`. Both adapters implement it. The mock keeps conversations and feedback in memory, and its "Next answer" scenarios include waiting in the queue, the model being asked twice, the per-person limit, an earlier question still running, storage being down and an ended sign-in.
+
+Behaviour worth knowing:
+
+- **Progress never carries answer text.** Only the queue position and the stage are reported; the answer arrives whole, after the backend's citation check.
+- **A stream that ends without an answer or an error is a failure,** shown as a connection problem, never as an answer.
+- **A backend without `POST /ask/events` still works.** The first 404 or 405 from that route sends the question to `POST /ask` instead, and later questions go there directly. A 404 that says `conversation_not_found` is not mistaken for this.
+- **`rate_limited` waits are believed up to a day,** `busy` waits up to 120 seconds.
+- **A 401 or 403 with no structured body** is read as "sign in again" or "not allowed", since something in front of the backend may enforce sign-in.
+
+One point in the planned contract is unclear and has been raised with the backend: an entry of `GET /admin/feedback` must carry no conversation identifier, yet its `answer` is "the stored answer, complete", and a stored answer includes `conversation_id`. The mock sends `conversation_id: null` there.
 
 ## Open points with the backend
 

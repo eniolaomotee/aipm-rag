@@ -1,12 +1,24 @@
 import {
   AssistantApiError,
+  MAX_FEEDBACK_REASON_CHARS,
   MAX_QUESTION_CHARS,
+  MAX_TITLE_CHARS,
+  type AdminFeedback,
   type ApiErrorCode,
   type AssistantAnswer,
-  type AssistantClient,
+  type Conversation,
+  type Feedback,
+  type Message,
+  type Page,
+  type PageOptions,
+  type Progress,
+  type Role,
+  type Stage,
+  type User,
+  type WorkspaceClient,
 } from '../types';
 
-import { declinedAnswer, partialAnswer, sufficientAnswer } from './fixtures';
+import { declinedAnswer, followUpAnswer, libraryDocuments, partialAnswer, sufficientAnswer } from './fixtures';
 
 /**
  * A stand-in for the backend, for building and demonstrating the interface
@@ -22,7 +34,13 @@ export const MOCK_SCENARIOS = {
   partial: 'Partial answer',
   declined: 'Not enough evidence',
   slow: 'Slow model (8 s)',
-  busy: 'Error: busy',
+  queued: 'Waits in the queue first',
+  second_attempt: 'Model asked twice',
+  busy: 'Error: queue full',
+  rate_limited: 'Error: too many questions',
+  question_in_progress: 'Error: earlier question still running',
+  storage_unavailable: 'Error: conversations cannot be saved',
+  signed_out: 'Error: sign-in has ended',
   retrieval_failed: 'Error: search failed',
   model_unavailable: 'Error: model unavailable',
   generation_failed: 'Error: unusable model output',
@@ -39,6 +57,8 @@ const ANSWERS: Partial<Record<MockScenario, AssistantAnswer>> = {
   partial: partialAnswer,
   declined: declinedAnswer,
   slow: sufficientAnswer,
+  queued: sufficientAnswer,
+  second_attempt: sufficientAnswer,
 };
 
 const ERRORS: Partial<Record<MockScenario, [ApiErrorCode, string]>> = {
@@ -52,6 +72,10 @@ const ERRORS: Partial<Record<MockScenario, [ApiErrorCode, string]>> = {
     'The language model cannot be reached. This says nothing about the documents.',
   ],
   generation_failed: ['generation_failed', 'The model did not produce a valid, citable answer.'],
+  rate_limited: ['rate_limited', 'You have asked too many questions. Try again later.'],
+  question_in_progress: ['question_in_progress', 'Another of your questions is still being answered.'],
+  storage_unavailable: ['storage_unavailable', 'The conversation could not be saved.'],
+  signed_out: ['unauthenticated', 'Sign in to use the assistant.'],
   configuration_error: ['configuration_error', 'The assistant is not configured correctly.'],
   offline: ['network_error', 'The backend could not be reached.'],
   // As the backend does: not ready, and a question then fails the same way.
@@ -61,11 +85,38 @@ const ERRORS: Partial<Record<MockScenario, [ApiErrorCode, string]>> = {
   ],
 };
 
-export interface MockClient extends AssistantClient {
+export interface MockClient extends WorkspaceClient {
   readonly kind: 'mock';
   getScenario(): MockScenario;
   setScenario(scenario: MockScenario): void;
+  /** Who `me()` says is signed in. A student by default. */
+  setRole(role: Role): void;
 }
+
+/** How long each mock error says to wait, for the codes that say so. */
+const RETRY_AFTER_S: Partial<Record<ApiErrorCode, number>> = { busy: 10, rate_limited: 1200 };
+
+const STAGES: Stage[] = ['searching', 'reading', 'writing', 'checking_citations'];
+
+/** What the backend reports before the answer, in each scenario. */
+function progressFor(scenario: MockScenario): Progress[] {
+  const attempt = (number: number, stages: Stage[]): Progress[] =>
+    stages.map((stage) => ({ kind: 'stage', stage, attempt: number }));
+
+  const steps: Progress[] = [];
+  if (scenario === 'queued') steps.push({ kind: 'queued', position: 2 }, { kind: 'queued', position: 1 });
+  steps.push(...attempt(1, STAGES));
+  // The model's first output could not be used: everything after the search repeats.
+  if (scenario === 'second_attempt') steps.push(...attempt(2, STAGES.slice(1)));
+  return steps;
+}
+
+interface StoredConversation extends Conversation {
+  messages: Message[];
+}
+
+/** First 80 characters of the first question, as the backend titles a conversation. */
+const TITLE_FROM_QUESTION_CHARS = 80;
 
 function wait(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -81,9 +132,65 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-export function createMockClient(options: { delayMs?: number; scenario?: MockScenario } = {}): MockClient {
+export function createMockClient(
+  options: { delayMs?: number; scenario?: MockScenario; role?: Role } = {},
+): MockClient {
   const delayMs = options.delayMs ?? 900;
   let scenario: MockScenario = options.scenario ?? 'sufficient';
+  let role: Role = options.role ?? 'student';
+
+  // Everything "stored" lives here and is lost on reload.
+  const conversations = new Map<string, StoredConversation>();
+  let nextId = 1;
+  let clock = Date.parse('2026-12-09T21:00:00Z');
+
+  const newId = (prefix: string) => `mock-${prefix}-${String(nextId++).padStart(4, '0')}`;
+  /** A new time for each stored thing, so that "most recent first" has an order. */
+  const now = () => new Date((clock += 1000)).toISOString().replace('.000Z', 'Z');
+
+  function fail(code: ApiErrorCode, message: string, status?: number): never {
+    throw new AssistantApiError(code, message, status, undefined, RETRY_AFTER_S[code]);
+  }
+
+  /** Scenarios that break every stored route, as the real failures would. */
+  function checkAccess(): void {
+    if (scenario === 'signed_out') fail('unauthenticated', 'Sign in to use the assistant.', 401);
+    if (scenario === 'storage_unavailable') fail('storage_unavailable', 'The conversation could not be saved.', 503);
+    if (scenario === 'offline') fail('network_error', 'The backend could not be reached.');
+  }
+
+  function owned(id: string): StoredConversation {
+    const conversation = conversations.get(id);
+    if (!conversation) fail('not_found', 'No such conversation.', 404);
+    return conversation;
+  }
+
+  function findAnswer(messageId: string): Message {
+    for (const conversation of conversations.values()) {
+      const message = conversation.messages.find((candidate) => candidate.id === messageId);
+      if (message?.role === 'assistant') return message;
+    }
+    fail('not_found', 'No such message.', 404);
+  }
+
+  function summary(conversation: StoredConversation): Conversation {
+    const { messages, ...fields } = conversation;
+    return { ...fields, message_count: messages.length };
+  }
+
+  /** One page of `all`. The cursor is the index of the next item, as text. */
+  function page<T>(all: T[], pageOptions: PageOptions): Page<T> {
+    const limit = pageOptions.limit ?? 20;
+    const start = pageOptions.cursor === undefined ? 0 : Number(pageOptions.cursor);
+
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) fail('invalid_request', 'limit is out of range.', 422);
+    if (!Number.isInteger(start) || start < 0 || start > all.length) {
+      fail('invalid_request', 'The cursor was not issued by this server.', 422);
+    }
+
+    const end = start + limit;
+    return { items: structuredClone(all.slice(start, end)), nextCursor: end < all.length ? String(end) : null };
+  }
 
   return {
     kind: 'mock',
@@ -91,24 +198,71 @@ export function createMockClient(options: { delayMs?: number; scenario?: MockSce
     setScenario: (next) => {
       scenario = next;
     },
+    setRole: (next) => {
+      role = next;
+    },
 
     async ask(question, askOptions = {}) {
       const chosen = scenario;
-      await wait(chosen === 'slow' ? 8000 : delayMs, askOptions.signal);
 
-      // The same input rules as the backend.
-      if (!question.trim()) throw new AssistantApiError('invalid_input', 'Question cannot be empty.', 422);
+      // Refused before any work, as the backend refuses them: no progress is reported.
+      if (!question.trim()) {
+        await wait(delayMs, askOptions.signal);
+        throw new AssistantApiError('invalid_input', 'Question cannot be empty.', 422);
+      }
       if (question.length > MAX_QUESTION_CHARS) {
+        await wait(delayMs, askOptions.signal);
         throw new AssistantApiError('invalid_input', 'The question is too long.', 422);
       }
 
+      const conversation = askOptions.conversationId === undefined ? null : owned(askOptions.conversationId);
+
       const error = ERRORS[chosen];
       if (error) {
-        // As the backend does, "busy" says how long to wait.
-        throw new AssistantApiError(error[0], error[1], undefined, undefined, error[0] === 'busy' ? 10 : undefined);
+        await wait(delayMs, askOptions.signal);
+        fail(error[0], error[1]);
       }
 
-      return structuredClone(ANSWERS[chosen] ?? sufficientAnswer);
+      // The wait is spread over what the backend would report meanwhile.
+      const steps = progressFor(chosen);
+      const total = chosen === 'slow' ? 8000 : delayMs;
+      for (const step of steps) {
+        askOptions.onProgress?.(step);
+        await wait(total / steps.length, askOptions.signal);
+      }
+
+      const isFollowUp = conversation !== null && conversation.messages.length > 0;
+      const answer: AssistantAnswer = structuredClone(
+        isFollowUp && chosen === 'sufficient' ? followUpAnswer : (ANSWERS[chosen] ?? sufficientAnswer),
+      );
+
+      answer.conversation_id = conversation?.id ?? null;
+      answer.message_id = null;
+      // A follow-up is searched for as a question that stands on its own.
+      answer.retrieval_query = isFollowUp
+        ? `${question} (about: ${conversation.messages[0].content})`
+        : question;
+
+      if (conversation) {
+        const at = now();
+        answer.message_id = newId('message');
+
+        conversation.messages.push(
+          { id: newId('message'), role: 'user', content: question, created_at: at, answer: null, feedback: null },
+          {
+            id: answer.message_id,
+            role: 'assistant',
+            content: answer.answer,
+            created_at: at,
+            answer: structuredClone(answer),
+            feedback: null,
+          },
+        );
+        conversation.updated_at = at;
+        conversation.title ??= question.slice(0, TITLE_FROM_QUESTION_CHARS);
+      }
+
+      return answer;
     },
 
     async health(signal, onAlive) {
@@ -122,7 +276,132 @@ export function createMockClient(options: { delayMs?: number; scenario?: MockSce
       if (chosen === 'warming') await wait(8000, signal);
 
       if (chosen === 'model_cannot_load') return { status: 'unavailable', problem: 'model_cannot_load' };
+      if (chosen === 'storage_unavailable') return { status: 'unavailable', problem: 'storage' };
       return { status: 'ok' };
+    },
+
+    async me(signal): Promise<User> {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      return { id: 'mock-user-0001', email: 'student@example.edu', name: 'A. Student (mock)', role };
+    },
+
+    async listConversations(pageOptions = {}) {
+      await wait(delayMs / 3, pageOptions.signal);
+      checkAccess();
+
+      const all = [...conversations.values()]
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+        .map(summary);
+      return page(all, pageOptions);
+    },
+
+    async createConversation(title, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+
+      if (title !== undefined && (!title.trim() || title.length > MAX_TITLE_CHARS)) {
+        fail('invalid_request', 'The title is blank or too long.', 422);
+      }
+
+      const at = now();
+      const conversation: StoredConversation = {
+        id: newId('conversation'),
+        title: title ?? null,
+        created_at: at,
+        updated_at: at,
+        message_count: 0,
+        messages: [],
+      };
+      conversations.set(conversation.id, conversation);
+      return summary(conversation);
+    },
+
+    async getConversation(id, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+
+      const conversation = owned(id);
+      return structuredClone({ ...summary(conversation), messages: conversation.messages });
+    },
+
+    async deleteConversation(id, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+
+      owned(id);
+      conversations.delete(id);
+    },
+
+    async setFeedback(messageId, rating, reason, signal): Promise<Feedback> {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+
+      if (reason !== undefined && (!reason.trim() || reason.length > MAX_FEEDBACK_REASON_CHARS)) {
+        fail('invalid_request', 'The reason is blank or too long.', 422);
+      }
+
+      const message = findAnswer(messageId);
+      const at = now();
+      message.feedback = {
+        message_id: messageId,
+        rating,
+        // Leaving the reason out clears an earlier one.
+        reason: reason ?? null,
+        created_at: message.feedback?.created_at ?? at,
+        updated_at: at,
+      };
+      return structuredClone(message.feedback);
+    },
+
+    async clearFeedback(messageId, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+
+      findAnswer(messageId).feedback = null;
+    },
+
+    async listAdminFeedback(pageOptions = {}) {
+      await wait(delayMs / 3, pageOptions.signal);
+      checkAccess();
+      if (role !== 'admin') fail('forbidden', 'This account may not do that.', 403);
+
+      const all: AdminFeedback[] = [];
+      for (const conversation of conversations.values()) {
+        conversation.messages.forEach((message, index) => {
+          if (!message.feedback || !message.answer) return;
+          if (pageOptions.rating && message.feedback.rating !== pageOptions.rating) return;
+
+          const question = conversation.messages[index - 1].content;
+          const { message_id, rating, reason, created_at, updated_at } = message.feedback;
+          all.push({
+            id: `mock-feedback-${message_id}`,
+            message_id,
+            rating,
+            reason,
+            created_at,
+            updated_at,
+            question,
+            retrieval_query: message.answer.retrieval_query ?? question,
+            // The entry must not say which conversation it came from, and the
+            // stored answer does. See the note on this in the frontend README.
+            answer: { ...message.answer, conversation_id: null },
+          });
+        });
+      }
+
+      all.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+      return page(all, pageOptions);
+    },
+
+    async listDocuments(pageOptions = {}) {
+      await wait(delayMs / 3, pageOptions.signal);
+      checkAccess();
+
+      const all = libraryDocuments
+        .filter((document) => !pageOptions.collection || document.collection === pageOptions.collection)
+        .sort((a, b) => a.title.localeCompare(b.title));
+      return page(all, pageOptions);
     },
   };
 }

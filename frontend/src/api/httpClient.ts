@@ -1,12 +1,24 @@
-import { parseAnswer } from './parse';
+import {
+  parseAdminFeedbackPage,
+  parseAnswer,
+  parseConversation,
+  parseConversationDetail,
+  parseConversationPage,
+  parseDocumentPage,
+  parseFeedback,
+  parseProgress,
+  parseUser,
+} from './parse';
+import { readEvents } from './sse';
 import {
   AssistantApiError,
   type ApiErrorCode,
   type AskOptions,
   type AssistantAnswer,
-  type AssistantClient,
   type HealthProblem,
   type HealthReport,
+  type PageOptions,
+  type WorkspaceClient,
 } from './types';
 
 /**
@@ -24,6 +36,15 @@ export const ROUTES = {
   health: '/health',
   /** A question can be answered now. Loads the model, so it can be slow. */
   ready: '/ready',
+  // Planned (docs/api.md, "Planned"). Not built by the backend yet.
+  /** `POST /ask` as a stream of progress events that ends with the answer. */
+  askEvents: '/ask/events',
+  me: '/me',
+  conversations: '/conversations',
+  conversation: (id: string) => `/conversations/${encodeURIComponent(id)}`,
+  feedback: (messageId: string) => `/messages/${encodeURIComponent(messageId)}/feedback`,
+  adminFeedback: '/admin/feedback',
+  documents: '/documents',
 };
 
 /**
@@ -42,6 +63,15 @@ export interface HttpClientOptions {
   healthTimeoutMs?: number;
   /** How long to wait for `GET /ready`. Default: DEFAULT_READY_TIMEOUT_MS. */
   readyTimeoutMs?: number;
+  /** How long to wait for the routes that only read or write stored data. */
+  routeTimeoutMs?: number;
+  /**
+   * The signed-in user's token, or null when nobody is signed in. Asked for
+   * before every request, so a renewed token is picked up. It is sent as
+   * `Authorization: Bearer` on every route except `GET /health`, which
+   * needs none.
+   */
+  getToken?: () => Promise<string | null> | string | null;
   fetch?: typeof fetch;
 }
 
@@ -58,6 +88,8 @@ export const DEFAULT_TIMEOUT_MS = 600_000;
 export const DEFAULT_READY_TIMEOUT_MS = 190_000;
 /** `GET /health` does no work, so a backend that is up answers at once. */
 export const DEFAULT_HEALTH_TIMEOUT_MS = 5_000;
+/** Conversations, feedback and the library only touch a database. */
+export const DEFAULT_ROUTE_TIMEOUT_MS = 30_000;
 
 /**
  * How long to wait after "busy" when the backend's `Retry-After` header is
@@ -66,9 +98,18 @@ export const DEFAULT_HEALTH_TIMEOUT_MS = 5_000;
 export const BUSY_RETRY_FALLBACK_S = 10;
 /** A larger `Retry-After` is not believed; the wait shown stops here. */
 const BUSY_RETRY_MAX_S = 120;
+/**
+ * The per-user limit is counted over a period the backend sets (an hour is
+ * proposed), so its wait can be long. Beyond a day it is not believed.
+ */
+const RATE_LIMIT_RETRY_MAX_S = 86_400;
 
 /** Seconds to wait, from a `Retry-After` header: a number or an HTTP date. */
-export function retryAfterSeconds(header: string | null, now: number = Date.now()): number {
+export function retryAfterSeconds(
+  header: string | null,
+  now: number = Date.now(),
+  maxSeconds: number = BUSY_RETRY_MAX_S,
+): number {
   const value = header?.trim() ?? '';
   let seconds = Number.NaN;
 
@@ -81,7 +122,7 @@ export function retryAfterSeconds(header: string | null, now: number = Date.now(
   }
 
   if (!Number.isFinite(seconds)) return BUSY_RETRY_FALLBACK_S;
-  return Math.min(Math.max(seconds, 1), BUSY_RETRY_MAX_S);
+  return Math.min(Math.max(seconds, 1), maxSeconds);
 }
 
 /** The backend's error codes, and what the interface makes of each. */
@@ -98,6 +139,15 @@ const BACKEND_CODES: Record<string, ApiErrorCode> = {
   generation_failed: 'generation_failed',
   configuration_error: 'configuration_error',
   internal_error: 'internal_error',
+  // Planned codes.
+  unauthenticated: 'unauthenticated',
+  forbidden: 'forbidden',
+  auth_unavailable: 'auth_unavailable',
+  storage_unavailable: 'storage_unavailable',
+  conversation_not_found: 'not_found',
+  message_not_found: 'not_found',
+  question_in_progress: 'question_in_progress',
+  rate_limited: 'rate_limited',
   // Not a backend code: written by the development proxy (vite.config.ts)
   // when nothing answers at the backend's address.
   backend_unreachable: 'network_error',
@@ -112,6 +162,9 @@ const READY_REASONS: Record<string, HealthProblem> = {
   'the model server could not load the model': 'model_cannot_load',
   'the model did not load in time': 'model_load_timeout',
   "the 'ollama' package is not installed": 'model_client_missing',
+  // Planned: `checks.storage`.
+  'the application database cannot be reached': 'storage',
+  'the application database has not been migrated': 'storage',
 };
 
 /** Which check failed, from a 503 body of `GET /ready`. */
@@ -146,6 +199,10 @@ function problemFromReady(body: unknown): Pick<HealthReport, 'problem' | 'detail
  */
 function codeForStatus(status: number): ApiErrorCode {
   if (status === 400 || status === 413 || status === 422) return 'invalid_input';
+  // Something in front of the backend may enforce sign-in and answer in its
+  // own format. The status alone still says what to do next.
+  if (status === 401) return 'unauthenticated';
+  if (status === 403) return 'forbidden';
   return 'unknown';
 }
 
@@ -179,19 +236,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** An error from the backend's error object: `{code, message, request_id}`. */
+function errorFromEnvelope(
+  envelope: Record<string, unknown>,
+  status: number,
+  retryAfter: string | null,
+): AssistantApiError {
+  const known = typeof envelope.code === 'string' ? BACKEND_CODES[envelope.code] : undefined;
+  const code = known ?? codeForStatus(status);
+  const message = typeof envelope.message === 'string' ? envelope.message : '';
+  const requestId = typeof envelope.request_id === 'string' && envelope.request_id ? envelope.request_id : undefined;
+
+  let retryAfterS: number | undefined;
+  if (code === 'busy') retryAfterS = retryAfterSeconds(retryAfter);
+  if (code === 'rate_limited') retryAfterS = retryAfterSeconds(retryAfter, Date.now(), RATE_LIMIT_RETRY_MAX_S);
+
+  return new AssistantApiError(code, message, status, requestId, retryAfterS);
+}
+
 function errorFromResponse(response: Response, body: { text: string; json: unknown }): AssistantApiError {
   const { status } = response;
   const envelope = isRecord(body.json) && isRecord(body.json.error) ? body.json.error : null;
 
   // A structured error is believed as it is, whatever its status.
-  if (envelope) {
-    const known = typeof envelope.code === 'string' ? BACKEND_CODES[envelope.code] : undefined;
-    const code = known ?? codeForStatus(status);
-    const message = typeof envelope.message === 'string' ? envelope.message : '';
-    const requestId = typeof envelope.request_id === 'string' && envelope.request_id ? envelope.request_id : undefined;
-    const retryAfterS = code === 'busy' ? retryAfterSeconds(response.headers.get('Retry-After')) : undefined;
-    return new AssistantApiError(code, message, status, requestId, retryAfterS);
-  }
+  if (envelope) return errorFromEnvelope(envelope, status, response.headers.get('Retry-After'));
 
   if (isEmptyGatewayFailure(status, body.text)) {
     return new AssistantApiError('gateway_error', 'The response was empty.', status);
@@ -204,15 +272,47 @@ function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
 }
 
-export function createHttpClient(options: HttpClientOptions = {}): AssistantClient {
+function query(parameters: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [name, value] of Object.entries(parameters)) {
+    if (value !== undefined) search.set(name, String(value));
+  }
+  const text = search.toString();
+  return text ? `?${text}` : '';
+}
+
+export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClient {
   const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const healthTimeoutMs = options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS;
   const readyTimeoutMs = options.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
+  const routeTimeoutMs = options.routeTimeoutMs ?? DEFAULT_ROUTE_TIMEOUT_MS;
+  // Set once the backend has shown it has no `POST /ask/events`, so later
+  // questions go straight to `POST /ask`.
+  let eventsUnsupported = false;
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
 
-  /** Fetch with a deadline, still honouring the caller's own signal. */
-  async function request(path: string, init: RequestInit, limitMs: number, signal?: AbortSignal) {
+  /** The headers of a request: the caller's, and the token when there is one. */
+  async function headersFor(path: string, init: RequestInit): Promise<Headers> {
+    const headers = new Headers(init.headers);
+    // Liveness needs no sign-in, so the token is not sent where it is not needed.
+    if (path === ROUTES.health || !options.getToken) return headers;
+
+    const token = await options.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    return headers;
+  }
+
+  /**
+   * Run `work` under a deadline, still honouring the caller's own signal.
+   * The deadline covers everything `work` does with the signal it is given:
+   * the request, and reading a streamed body.
+   */
+  async function withDeadline<T>(
+    limitMs: number,
+    signal: AbortSignal | undefined,
+    work: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
     const controller = new AbortController();
     let timedOut = false;
 
@@ -226,8 +326,10 @@ export function createHttpClient(options: HttpClientOptions = {}): AssistantClie
     signal?.addEventListener('abort', forward);
 
     try {
-      return await doFetch(`${baseUrl}${path}`, { ...init, signal: controller.signal });
+      return await work(controller.signal);
     } catch (error) {
+      // What the backend said, or what was wrong with its reply.
+      if (error instanceof AssistantApiError) throw error;
       if (timedOut) {
         throw new AssistantApiError('timeout', 'The request took too long and was abandoned.');
       }
@@ -240,21 +342,51 @@ export function createHttpClient(options: HttpClientOptions = {}): AssistantClie
     }
   }
 
-  async function ask(question: string, askOptions: AskOptions = {}): Promise<AssistantAnswer> {
-    const payload: { question: string; k?: number } = { question };
-    if (askOptions.k !== undefined) payload.k = askOptions.k;
+  /** One request, with the token. Not sent at all if it was cancelled while the token was fetched. */
+  async function send(path: string, init: RequestInit, signal: AbortSignal): Promise<Response> {
+    const headers = await headersFor(path, init);
+    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    return doFetch(`${baseUrl}${path}`, { ...init, headers, signal });
+  }
 
-    const response = await request(
-      ROUTES.ask,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(payload),
-      },
-      timeoutMs,
-      askOptions.signal,
-    );
+  /** Fetch with a deadline, still honouring the caller's own signal. */
+  async function request(path: string, init: RequestInit, limitMs: number, signal?: AbortSignal) {
+    return withDeadline(limitMs, signal, (inner) => send(path, init, inner));
+  }
 
+  /** One of the planned JSON routes: send, check the status, parse the body. */
+  async function call<T>(
+    method: string,
+    path: string,
+    parse: (body: unknown) => T,
+    extra: { body?: unknown; signal?: AbortSignal } = {},
+  ): Promise<T> {
+    const init: RequestInit = { method, headers: { Accept: 'application/json' } };
+    if (extra.body !== undefined) {
+      init.headers = { ...init.headers, 'Content-Type': 'application/json' };
+      init.body = JSON.stringify(extra.body);
+    }
+
+    const response = await request(path, init, routeTimeoutMs, extra.signal);
+    const body = await readBody(response);
+
+    if (!response.ok) throw errorFromResponse(response, body);
+    // 204: done, and nothing to read.
+    if (response.status === 204) return parse(undefined);
+    if (body.json === undefined) {
+      throw new AssistantApiError('invalid_response', 'The response was not JSON.', response.status);
+    }
+    return parse(body.json);
+  }
+
+  const nothing = () => undefined;
+
+  function pageQuery(page: PageOptions = {}, more: Record<string, string | undefined> = {}): string {
+    return query({ limit: page.limit, cursor: page.cursor, ...more });
+  }
+
+  /** A complete JSON response to a question: an answer, or an error. */
+  async function answerFrom(response: Response): Promise<AssistantAnswer> {
     const body = await readBody(response);
 
     // Only a 2xx is ever read as an answer. Whatever a failed response has
@@ -266,6 +398,91 @@ export function createHttpClient(options: HttpClientOptions = {}): AssistantClie
     }
 
     return parseAnswer(body.json);
+  }
+
+  function parseEventData(data: string): unknown {
+    try {
+      return JSON.parse(data);
+    } catch {
+      throw new AssistantApiError('invalid_response', 'An event from the backend was not JSON.');
+    }
+  }
+
+  /**
+   * Read the stream of `POST /ask/events` to its end: progress, then exactly
+   * one of an answer and an error.
+   */
+  async function answerFromEvents(response: Response, askOptions: AskOptions): Promise<AssistantAnswer> {
+    if (!response.body) throw new AssistantApiError('invalid_response', 'The response had no body.', response.status);
+
+    for await (const { event, data } of readEvents(response.body)) {
+      if (event === 'answer') return parseAnswer(parseEventData(data));
+
+      if (event === 'error') {
+        const failure = parseEventData(data);
+        const envelope = isRecord(failure) && isRecord(failure.error) ? failure.error : null;
+        const status = isRecord(failure) && typeof failure.status === 'number' ? failure.status : 500;
+
+        if (!envelope) throw new AssistantApiError('invalid_response', 'The error event had no error in it.');
+        // The stream has no headers of its own to carry a wait.
+        throw errorFromEnvelope(envelope, status, null);
+      }
+
+      if (event === 'queued' || event === 'stage') {
+        const progress = parseProgress(event, parseEventData(data));
+        if (progress) askOptions.onProgress?.(progress);
+      }
+      // Any other event is one this interface does not know, and is ignored.
+    }
+
+    // The stream ended with neither: it was cut off. Not an answer.
+    throw new AssistantApiError('network_error', 'The connection closed before the answer arrived.');
+  }
+
+  /**
+   * True when a response to `POST /ask/events` says the route does not
+   * exist, as opposed to the conversation not existing.
+   */
+  function saysNoSuchRoute(response: Response, body: { json: unknown }): boolean {
+    if (response.status !== 404 && response.status !== 405) return false;
+    const envelope = isRecord(body.json) && isRecord(body.json.error) ? body.json.error : null;
+    return envelope?.code !== 'conversation_not_found';
+  }
+
+  async function ask(question: string, askOptions: AskOptions = {}): Promise<AssistantAnswer> {
+    const payload: { question: string; k?: number; conversation_id?: string } = { question };
+    if (askOptions.k !== undefined) payload.k = askOptions.k;
+    if (askOptions.conversationId !== undefined) payload.conversation_id = askOptions.conversationId;
+
+    const post = (accept: string): RequestInit => ({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: accept },
+      body: JSON.stringify(payload),
+    });
+
+    return withDeadline(timeoutMs, askOptions.signal, async (signal) => {
+      if (askOptions.onProgress && !eventsUnsupported) {
+        const response = await send(ROUTES.askEvents, post('text/event-stream'), signal);
+        const type = response.headers.get('Content-Type') ?? '';
+
+        if (response.ok && type.includes('text/event-stream')) return answerFromEvents(response, askOptions);
+
+        // Refused before work started: an ordinary JSON error, as `POST /ask`
+        // would give. Or a backend that has not built this route yet, which
+        // is asked the old way from now on.
+        const body = await readBody(response);
+        if (!saysNoSuchRoute(response, body)) {
+          if (!response.ok) throw errorFromResponse(response, body);
+          if (body.json === undefined) {
+            throw new AssistantApiError('invalid_response', 'The response was not JSON.', response.status);
+          }
+          return parseAnswer(body.json);
+        }
+        eventsUnsupported = true;
+      }
+
+      return answerFrom(await send(ROUTES.ask, post('application/json'), signal));
+    });
   }
 
   /** What a response that is not a usable answer from the backend means. */
@@ -327,6 +544,9 @@ export function createHttpClient(options: HttpClientOptions = {}): AssistantClie
     if (response.ok) return { status: 'ok' };
     // A backend without this route is running; we just cannot tell more.
     if (response.status === 404 || response.status === 405) return { status: 'unknown' };
+    // Planned: readiness needs a sign-in. Without one the backend is running
+    // and will not say more. That is for the sign-in page to deal with.
+    if (response.status === 401 || response.status === 403) return { status: 'unknown' };
 
     const body = await readBody(response);
 
@@ -340,5 +560,36 @@ export function createHttpClient(options: HttpClientOptions = {}): AssistantClie
     return notFromBackend(response, body) ?? { status: 'unavailable', problem: 'not_ready' };
   }
 
-  return { kind: 'http', ask, health };
+  return {
+    kind: 'http',
+    ask,
+    health,
+
+    me: (signal) => call('GET', ROUTES.me, parseUser, { signal }),
+
+    async listConversations(page = {}) {
+      return call('GET', ROUTES.conversations + pageQuery(page), parseConversationPage, { signal: page.signal });
+    },
+    createConversation: (title, signal) =>
+      call('POST', ROUTES.conversations, parseConversation, { body: title === undefined ? {} : { title }, signal }),
+    getConversation: (id, signal) => call('GET', ROUTES.conversation(id), parseConversationDetail, { signal }),
+    deleteConversation: (id, signal) => call('DELETE', ROUTES.conversation(id), nothing, { signal }),
+
+    setFeedback: (messageId, rating, reason, signal) =>
+      call('PUT', ROUTES.feedback(messageId), parseFeedback, {
+        // Leaving `reason` out clears an earlier one, so it is only sent when given.
+        body: reason === undefined ? { rating } : { rating, reason },
+        signal,
+      }),
+    clearFeedback: (messageId, signal) => call('DELETE', ROUTES.feedback(messageId), nothing, { signal }),
+    async listAdminFeedback(page = {}) {
+      const path = ROUTES.adminFeedback + pageQuery(page, { rating: page.rating });
+      return call('GET', path, parseAdminFeedbackPage, { signal: page.signal });
+    },
+
+    async listDocuments(page = {}) {
+      const path = ROUTES.documents + pageQuery(page, { collection: page.collection });
+      return call('GET', path, parseDocumentPage, { signal: page.signal });
+    },
+  };
 }
