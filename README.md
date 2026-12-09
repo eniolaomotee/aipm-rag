@@ -101,6 +101,7 @@ uv run pytest                               # needs the aipm_rag_test and aipm_r
 uv run python -m scripts.evaluate_all       # retrieval benchmark table
 uv run python -m scripts.evaluate_knowledge --validate-only   # knowledge corpus dataset check
 uv run python -m scripts.evaluate_generation validate         # generation evaluation dataset check
+uv run python -m scripts.evaluate_followups validate          # follow-up evaluation cases check
 AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_gemma.py -v -s   # opt-in: needs Ollama and the model
 ```
 
@@ -120,6 +121,7 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 - [Benchmark](docs/benchmark.md)
 - [Knowledge corpus evaluation](docs/knowledge-evaluation.md)
 - [Generation evaluation](docs/generation-evaluation.md)
+- [Follow-up evaluation](docs/followup-evaluation.md)
 - [Known limitations](docs/known-limitations.md)
 - [Engineering decisions](docs/engineering-decisions.md)
 

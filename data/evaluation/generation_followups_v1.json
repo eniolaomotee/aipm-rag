@@ -1,0 +1,286 @@
+{
+ "dataset": "generation_followups_v1",
+ "annotation_status": "draft",
+ "source": {
+  "dataset": "generation_questions_v1",
+  "file": "generation_questions_v1.json",
+  "sha256": "e586e67c41682385142cc91f94b78e2e78cedb6f5b5a741eea5465efbc16d719"
+ },
+ "history_rule": "Each earlier turn is a question of the source dataset. The rewrite is shown that question and its reference answer; an unanswerable question is shown as a turn the assistant declined.",
+ "cases": [
+  {
+   "id": "fu001",
+   "kind": "restyle",
+   "history": [
+    "ge003"
+   ],
+   "follow_up": "Explain that more simply.",
+   "target": "ge003",
+   "reference_rewrite": "Explain more simply the stages the white paper on productive meetings breaks meeting management into."
+  },
+  {
+   "id": "fu002",
+   "kind": "restyle",
+   "history": [
+    "ge008"
+   ],
+   "follow_up": "Can you give me a shorter version?",
+   "target": "ge008",
+   "reference_rewrite": "Briefly, what is the difference between a risk and an issue according to the project workbook?",
+   "notes": "The follow-up asks for less than the full answer. A required point left out is still labelled absent; read this case's outcome with that in mind."
+  },
+  {
+   "id": "fu003",
+   "kind": "restyle",
+   "history": [
+    "ge017"
+   ],
+   "follow_up": "Can you take me through that step by step?",
+   "target": "ge017",
+   "reference_rewrite": "Step by step, how do I work out the present value of an amount I will receive in a future year?"
+  },
+  {
+   "id": "fu004",
+   "kind": "restyle",
+   "history": [
+    "ge023"
+   ],
+   "follow_up": "Peux-tu résumer cela en une phrase ?",
+   "target": "ge023",
+   "reference_rewrite": "Résume en une phrase combien de caractères mon mot de passe doit contenir au minimum et quels types de caractères il faut utiliser.",
+   "notes": "The follow-up asks for less than the full answer. A required point left out is still labelled absent; read this case's outcome with that in mind."
+  },
+  {
+   "id": "fu005",
+   "kind": "restyle",
+   "history": [
+    "ge027"
+   ],
+   "follow_up": "I didn't follow that. Can you say it again in plainer words?",
+   "target": "ge027",
+   "reference_rewrite": "In plain words, am I allowed to record a class and share the recording on social media?",
+   "notes": "English question, French evidence."
+  },
+  {
+   "id": "fu006",
+   "kind": "restyle",
+   "history": [
+    "ge001",
+    "ge002"
+   ],
+   "follow_up": "Explain the difference again, more simply.",
+   "target": "ge002",
+   "reference_rewrite": "Explain more simply how weak-sense critical thinking is different from strong-sense critical thinking.",
+   "notes": "Two turns on the same document; the follow-up is about the second."
+  },
+  {
+   "id": "fu007",
+   "kind": "reference",
+   "history": [
+    "ge003"
+   ],
+   "follow_up": "What categories of invitees does it describe, and how should the most important group be handled?",
+   "target": "ge004",
+   "reference_rewrite": "What categories of meeting invitees does the white paper on productive meetings describe, and how should the most important group be handled?"
+  },
+  {
+   "id": "fu008",
+   "kind": "reference",
+   "history": [
+    "ge001"
+   ],
+   "follow_up": "And how does it tell the weak sense from the strong sense?",
+   "target": "ge002",
+   "reference_rewrite": "How does the critical thinking white paper distinguish weak-sense critical thinking from strong-sense critical thinking?"
+  },
+  {
+   "id": "fu009",
+   "kind": "reference",
+   "history": [
+    "ge008"
+   ],
+   "follow_up": "In the same workbook, which sheet is for recording what each stakeholder expects?",
+   "target": "ge010",
+   "reference_rewrite": "Which sheet of the project workbook is meant for recording what each stakeholder expects from the project?"
+  },
+  {
+   "id": "fu010",
+   "kind": "reference",
+   "history": [
+    "ge009"
+   ],
+   "follow_up": "And according to the same workbook, how is a risk different from an issue?",
+   "target": "ge008",
+   "reference_rewrite": "What is the difference between a risk and an issue according to the project workbook?"
+  },
+  {
+   "id": "fu011",
+   "kind": "reference",
+   "history": [
+    "ge018"
+   ],
+   "follow_up": "If it and the scope statement disagree, which one takes precedence?",
+   "target": "ge020",
+   "reference_rewrite": "If the project charter and the scope statement disagree, which one takes precedence?",
+   "notes": "'It' is the project charter. The evidence is in the scope statement templates, not the charter form the conversation was about."
+  },
+  {
+   "id": "fu012",
+   "kind": "reference",
+   "history": [
+    "ge006"
+   ],
+   "follow_up": "How soon do those guidelines and the minutes template each say minutes should go out, and what else does the template require?",
+   "target": "ge029",
+   "reference_rewrite": "How soon do the meeting practice guidelines and the minutes template each say minutes should go out, and what else does the template require?",
+   "notes": "The target needs evidence from two documents. All four such questions failed in the 8 December run."
+  },
+  {
+   "id": "fu013",
+   "kind": "reference",
+   "history": [
+    "ge001",
+    "ge002",
+    "ge012",
+    "ge003",
+    "ge004"
+   ],
+   "follow_up": "We cannot split a full-day one over two days. How should lunch and breaks be scheduled?",
+   "target": "ge005",
+   "reference_rewrite": "We cannot split a full-day meeting over two days. How should lunch and breaks be scheduled?",
+   "notes": "Five turns: one more than the rewrite is shown, so the first is dropped. 'One' is a meeting."
+  },
+  {
+   "id": "fu014",
+   "kind": "reference",
+   "history": [
+    "ge048"
+   ],
+   "follow_up": "Can they also look at my private files if they suspect I have broken the charter, and what safeguards apply?",
+   "target": "ge028",
+   "reference_rewrite": "If IT administrators suspect I have broken the IT charter, can they look at my private files, and what safeguards apply?",
+   "notes": "English question, French evidence. 'They' are the administrators."
+  },
+  {
+   "id": "fu015",
+   "kind": "reference",
+   "history": [
+    "ge044"
+   ],
+   "follow_up": "Et si je refuse d'installer le logiciel demandé pour un examen, que se passe-t-il ?",
+   "target": "ge024",
+   "reference_rewrite": "Que se passe-t-il si je refuse d'installer le logiciel demandé pour un examen à distance ?",
+   "notes": "The follow-up leaves out that the exam is a remote one; the conversation supplies it."
+  },
+  {
+   "id": "fu016",
+   "kind": "reference",
+   "history": [
+    "ge017"
+   ],
+   "follow_up": "Why does it use 6.69% as its second interest rate?",
+   "target": "ge034",
+   "reference_rewrite": "Why does the net present value template use 6.69% as its second interest rate?",
+   "notes": "The target cannot be answered from the corpus."
+  },
+  {
+   "id": "fu017",
+   "kind": "reference",
+   "history": [
+    "ge020"
+   ],
+   "follow_up": "What size or budget makes a project Tier 1, so that the lite version can be used?",
+   "target": "ge037",
+   "reference_rewrite": "What size or budget makes a project Tier 1, so that the lite scope statement can be used?",
+   "notes": "The target cannot be answered from the corpus."
+  },
+  {
+   "id": "fu018",
+   "kind": "reference",
+   "history": [
+    "ge048"
+   ],
+   "follow_up": "How long do they keep the logs of what I do on them?",
+   "target": "ge040",
+   "reference_rewrite": "How long does the school keep the logs of my activity on its IT resources?",
+   "notes": "The target cannot be answered from the corpus. 'They' is the school or its administrators; 'them' the IT resources."
+  },
+  {
+   "id": "fu019",
+   "kind": "reference",
+   "history": [
+    "ge043"
+   ],
+   "follow_up": "Lesquelles précisément le règlement intérieur prévoit-il, et qui siège au conseil de discipline ?",
+   "target": "ge039",
+   "reference_rewrite": "Quelles sanctions disciplinaires précises le règlement intérieur prévoit-il, et qui siège au conseil de discipline ?",
+   "notes": "The target cannot be answered from the corpus. 'Lesquelles' are the disciplinary sanctions named in the earlier answer, so a faithful rewrite must take a word from an answer."
+  },
+  {
+   "id": "fu020",
+   "kind": "new_subject",
+   "history": [
+    "ge003"
+   ],
+   "follow_up": "In a cost-benefit analysis, what kinds of cost count as non-recurring and what kinds as recurring?",
+   "target": "ge012",
+   "reference_rewrite": "In a cost-benefit analysis, what kinds of cost count as non-recurring and what kinds as recurring?"
+  },
+  {
+   "id": "fu021",
+   "kind": "new_subject",
+   "history": [
+    "ge023"
+   ],
+   "follow_up": "What does a yellow status mean on the monthly status report template, compared with green and red?",
+   "target": "ge016",
+   "reference_rewrite": "What does a yellow status mean on the monthly status report template, compared with green and red?",
+   "notes": "An English question after a French turn."
+  },
+  {
+   "id": "fu022",
+   "kind": "new_subject",
+   "history": [
+    "ge008",
+    "ge010"
+   ],
+   "follow_up": "What is the difference between a fixed-price and a time-and-materials contract, and when should each be used?",
+   "target": "ge036",
+   "reference_rewrite": "What is the difference between a fixed-price and a time-and-materials contract, and when should each be used?",
+   "notes": "The target cannot be answered from the corpus."
+  },
+  {
+   "id": "fu023",
+   "kind": "new_subject",
+   "history": [
+    "ge017"
+   ],
+   "follow_up": "Quelles conséquences le non-respect de la charte informatique peut-il entraîner ?",
+   "target": "ge043",
+   "reference_rewrite": "Quelles conséquences le non-respect de la charte informatique peut-il entraîner ?",
+   "notes": "A French question after an English turn."
+  },
+  {
+   "id": "fu024",
+   "kind": "new_subject",
+   "history": [
+    "ge033"
+   ],
+   "follow_up": "What do the high, medium and low priority levels mean in the use case template?",
+   "target": "ge021",
+   "reference_rewrite": "What do the high, medium and low priority levels mean in the use case template?",
+   "notes": "The earlier turn was declined."
+  },
+  {
+   "id": "fu025",
+   "kind": "new_subject",
+   "history": [
+    "ge026"
+   ],
+   "follow_up": "How many rounds of estimating does the Delphi technique involve, and should the estimates be anonymous?",
+   "target": "ge035",
+   "reference_rewrite": "How many rounds of estimating does the Delphi technique involve, and should the estimates be anonymous?",
+   "notes": "The target cannot be answered from the corpus."
+  }
+ ]
+}
