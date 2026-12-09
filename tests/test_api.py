@@ -788,10 +788,13 @@ def test_the_api_offers_only_reading_routes(pipeline):
         ("POST", "/ask"),
         ("GET", "/health"),
         ("GET", "/ready"),
+        # Who the caller is. Stores the user in the application database,
+        # never anything in the knowledge database.
+        ("GET", "/me"),
+        # Served here because sign-in is disabled in these tests.
         ("GET", "/openapi.json"),
         ("GET", "/docs"),
         ("GET", "/docs/oauth2-redirect"),
-        ("GET", "/redoc"),
     }
 
 
@@ -893,11 +896,16 @@ def test_the_serve_command_warns_when_it_listens_beyond_this_machine(
 
     monkeypatch.setattr(serve, "build_pm_assistant", lambda: pipeline)
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: None)
+    # Listening elsewhere is only possible with sign-in configured.
+    monkeypatch.setenv("AIPM_AUTH_MODE", "entra")
+    monkeypatch.setenv("AIPM_AUTH_TENANT_ID", "11111111-2222-3333-4444-555555555555")
+    monkeypatch.setenv("AIPM_AUTH_AUDIENCE", "api://aipm-test-audience")
+    monkeypatch.setenv("AIPM_AUTH_ALLOWED_DOMAINS", "school.example")
 
     with caplog.at_level(logging.WARNING, logger="scripts.serve"):
         assert serve.main(["--host", host]) == serve.EXIT_OK
 
-    assert ("no authentication" in caplog.text) is warned
+    assert ("no rate limit" in caplog.text) is warned
 
 
 def test_the_default_model_can_be_overridden_from_the_environment(monkeypatch):

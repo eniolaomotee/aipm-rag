@@ -90,7 +90,7 @@ uv run python -m scripts.ask "What does a project charter contain?"
 Serve it over HTTP (needs `uv sync --extra api --extra llm`; see [docs/api.md](docs/api.md)):
 
 ```
-uv run python -m scripts.serve
+AIPM_AUTH_MODE=disabled uv run python -m scripts.serve   # development only; see docs/sign-in.md
 curl -s -X POST localhost:8000/ask -H 'Content-Type: application/json' -d '{"question": "What does a project charter contain?"}'
 ```
 
@@ -114,6 +114,7 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 - [PM Assistant](docs/assistant.md)
 - [HTTP API](docs/api.md)
 - [Read-only serving role](docs/serving-role.md)
+- [Sign-in with Microsoft](docs/sign-in.md)
 - [Application database](docs/app-database.md)
 - [Sign-in and stored data: threat model](docs/auth-threat-model.md)
 - [Benchmark](docs/benchmark.md)
