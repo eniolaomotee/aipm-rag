@@ -1,6 +1,6 @@
 # Architecture
 
-The system answers questions about ingested documents. Ingestion, retrieval, generation and the adapter that joins them are built; the API is planned.
+The system answers questions about ingested documents. Ingestion, retrieval, generation, the adapter that joins them and the HTTP API are built.
 
 ## Status
 
@@ -12,7 +12,7 @@ The system answers questions about ingested documents. Ingestion, retrieval, gen
 | Retrieval pipeline factory with chunk metadata | Built (Stage 1) |
 | Generation behind an `LLMClient` interface (`aipm_generation`) | Built; tested with a scripted model, not yet with a real one |
 | PM Assistant adapter, read-only serving, approved-only retrieval | Built; see [assistant.md](assistant.md) |
-| FastAPI endpoints | Planned (Stage 4) |
+| HTTP API (`POST /ask`, `GET /health`, `GET /ready`) | Built; see [api.md](api.md) |
 | End-to-end evaluation | Planned (Stage 5) |
 
 ## Data flow
@@ -49,6 +49,7 @@ All code is under `src/aipm_rag/`.
 | `evaluation.py`, `evaluation_data.py` | Retrieval metrics and dataset loading |
 | `serving.py` | Read-only access to `aipm_rag_knowledge`, restricted to approved documents |
 | `assistant.py` | Retrieve, generate, check citations, build sources |
+| `api.py` | The HTTP API: request and response shapes, error codes, readiness |
 | `aipm_generation/` (separate package) | Prompt, model client, output validation; see its `NOTICE.md` |
 
 `scripts/` holds runnable entry points for ingestion, embedding, evaluation and inspection. `alembic/` holds the migrations.
@@ -100,4 +101,4 @@ Every retriever is a function `(question, k) -> list of chunk IDs`. That shared 
 
 - Generation depends only on a list of `{chunk_id, text}` and an `LLMClient` interface. It does not know how chunks were retrieved or which model provider is used.
 - `assistant.py` is the only place that calls both retrieval and generation.
-- Planned: the API will call the assistant and the ingestion functions; it will hold no retrieval or prompt logic.
+- `api.py` calls the assistant and holds no retrieval or prompt logic. It has no ingestion route: the corpus is admitted only by `scripts/ingest_corpus.py`, and a running server picks up what was ingested from the database.

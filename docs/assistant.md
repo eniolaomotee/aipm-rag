@@ -230,6 +230,7 @@ needs the `aipm_rag_test` database, as before, and no model. The `llm` extra is 
 | `tests/test_serving_credentials.py` | The `SERVING_DB_*` settings: both, neither, one only; credentials kept out of errors and logs; serving sends only `SELECT` on five tables. |
 | `tests/test_serving_privileges.py` | The startup check on the serving role: each excess or missing privilege is refused, and nothing is served when it fails. Development and production behaviour under `AIPM_ENV`. |
 | `tests/test_serving_role.py` | Opt-in check of a dedicated serving role's privileges. Skipped unless `AIPM_SERVING_ROLE_TEST=1`. |
+| `tests/test_api.py` | The HTTP API; see [api.md](api.md). |
 | `tests/test_generation_*.py` | The generation package's own tests. |
 
 These tests replace Gemma with a scripted client that returns whatever each test dictates. They show that the parts are connected correctly and that bad output is caught. They show nothing about the quality of a real model's answers.
