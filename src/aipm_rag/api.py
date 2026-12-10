@@ -79,13 +79,8 @@ from aipm_rag.app_store import (
 )
 from aipm_rag.api_sign_in import PUBLIC_PATHS, InvalidEmail, TooManyAttempts
 from aipm_rag.api_sign_in import register as register_sign_in
-from aipm_rag.model_provider import (
-    ALLOW_EXTERNAL_SETTING,
-    ModelProviderConfigurationError,
-    ProviderSettings,
-    client_from_settings,
-    named_for,
-)
+from aipm_rag.model_provider import ALLOW_EXTERNAL_SETTING, ModelProviderConfigurationError
+from aipm_rag.model_provider import resolve as resolve_model
 from aipm_rag.auth import (
     Authenticator,
     AuthSettings,
@@ -493,27 +488,28 @@ def create_app(
     settings = _generation_settings(config)
 
     if client is None:
-        # Which model answers is a setting. For Ollama nothing changes here:
-        # the answer path builds that client itself.
+        # Which model answers, and which one stands in when it cannot, are
+        # settings. For Ollama alone nothing changes here: the answer path
+        # builds that client itself.
         try:
-            provider = ProviderSettings.from_env()
+            resolved = resolve_model(settings, first_token_client, ollama_model_problem)
         except ModelProviderConfigurationError as error:
             raise AssistantConfigurationError(str(error)) from error
 
-        if provider.hosted:
-            client = client_from_settings(provider, settings)
-            settings = named_for(provider, settings)
+        settings = resolved.config
+
+        if resolved.client is not None:
+            client = resolved.client
 
             if model_probe is None:
-                hosted = client
-                model_probe = lambda _settings: hosted.problem()  # noqa: E731
+                model_probe = resolved.probe
 
-            if provider.external:
-                logger.warning(
-                    "Answers come from a model provider that is not on this machine: each "
-                    "question and the passages retrieved for it are sent to it (%s is set).",
-                    ALLOW_EXTERNAL_SETTING,
-                )
+        if resolved.external:
+            logger.warning(
+                "Answers can come from a model provider that is not on this machine: each "
+                "question and the passages retrieved for it are sent to it (%s is set).",
+                ALLOW_EXTERNAL_SETTING,
+            )
 
     if auth is None:
         # Raises AuthConfigurationError: no settings, no server.
