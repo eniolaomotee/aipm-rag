@@ -12,6 +12,7 @@ export const PATHS = {
   ask: '/',
   history: '/history',
   library: '/library',
+  admin: '/admin',
   signIn: '/sign-in',
   /** Where an emailed sign-in link lands, with its token in the fragment. */
   verify: '/sign-in/verify',

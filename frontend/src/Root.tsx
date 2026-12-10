@@ -6,11 +6,13 @@ import { PageFrame } from './components/PageFrame';
 import { isWorkspace } from './hooks/useAssistant';
 import { useSession } from './hooks/useSession';
 import { errorCopy } from './lib/format';
+import { AdminPage } from './pages/AdminPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { SignInPage } from './pages/SignInPage';
 import { Link, navigate, PATHS, usePath } from './router';
 
+const ADMIN: NavItem = { to: PATHS.admin, label: 'Admin' };
 const ASK: NavItem = { to: PATHS.ask, label: 'Ask' };
 /** The pages that need what only a backend with stored data offers. */
 const STORED: NavItem[] = [
@@ -84,13 +86,23 @@ export function Root({ client }: { client: AssistantClient }) {
 
   // A named user means a backend that stores things for them.
   const workspace = isWorkspace(session.client) && state.user !== null ? session.client : null;
-  const pages = workspace ? [ASK, ...STORED] : [ASK];
+  // Offered to admins only. The backend refuses a student either way; this
+  // only keeps a page that would fail out of their way.
+  const admin = workspace !== null && state.user?.role === 'admin';
+  const pages = workspace ? [ASK, ...STORED, ...(admin ? [ADMIN] : [])] : [ASK];
 
   const account = (
     <AccountBar user={state.user} items={pages} current={path} onSignOut={() => void session.signOut()} />
   );
   const onAsk = path === PATHS.ask || SIGN_IN_PATHS.includes(path);
-  const page = workspace && path === PATHS.history ? 'history' : workspace && path === PATHS.library ? 'library' : null;
+  const page =
+    workspace && path === PATHS.history
+      ? 'history'
+      : workspace && path === PATHS.library
+        ? 'library'
+        : admin && path === PATHS.admin
+          ? 'admin'
+          : null;
 
   return (
     <>
@@ -126,6 +138,12 @@ export function Root({ client }: { client: AssistantClient }) {
       {workspace && page === 'library' && (
         <PageFrame account={account}>
           <LibraryPage client={workspace} />
+        </PageFrame>
+      )}
+
+      {workspace && page === 'admin' && (
+        <PageFrame account={account}>
+          <AdminPage client={workspace} />
         </PageFrame>
       )}
 

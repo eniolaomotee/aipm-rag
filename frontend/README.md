@@ -68,7 +68,7 @@ src/
     sse.ts           Reads the event stream of POST /ask/events
     mock/            Mock adapter and its invented answers
     index.ts         Chooses the adapter; the only place that reads VITE_API_MODE
-  pages/             SignInPage, HistoryPage, LibraryPage
+  pages/             SignInPage, HistoryPage, LibraryPage, AdminPage
   hooks/             useAssistant (asking, follow-ups, rating, cancelling), useSession, usePaged, useBackendHealth
   components/        Composer, AnswerView, AnswerActions, Citation, ProgressSteps, States, History, MockNotice
   lib/format.ts      Wording for codes the backend sends
@@ -144,7 +144,7 @@ Only paths under `/api/` are forwarded. The proxy sets no time limit of its own.
 
 ## The planned routes
 
-The backend's `docs/api.md` has a "Planned" section: sign-in, conversations, follow-up questions, feedback, progress events, the queue and the library. The backend has not built them. The API layer here already speaks them, so the interface can be built against the mock while the backend is written. The page uses sign-in, conversations, follow-ups, progress and feedback; the admin view (invites and feedback) has no screen yet.
+The backend's `docs/api.md` has a "Planned" section: sign-in, conversations, follow-up questions, feedback, progress events, the queue and the library. The backend has not built them. The API layer here already speaks them, so the interface can be built against the mock while the backend is written. The page uses sign-in, conversations, follow-ups, progress and feedback; every planned route now has a screen.
 
 | Planned | In this frontend |
 |---|---|
@@ -203,6 +203,7 @@ An `unauthenticated` reply from any later request returns the user to the sign-i
 | `/` | Ask |
 | `/history` | The user's stored conversations: open one again, or delete it |
 | `/library` | The approved documents the assistant answers from |
+| `/admin` | Admins only: who can sign in, and what people said about answers |
 | `/sign-in`, `/sign-in/verify` | Sign in; where an emailed link lands |
 
 Paths are handled in the browser (`src/router.tsx`, no library). `vite` and `vite preview` answer any path with the page. **Whatever serves the built page must do the same:** answer every path that is not a file with `index.html`, or a reload on `/sign-in/verify` is a 404 and emailed links do not work. The backend's `AIPM_AUTH_LINK_BASE_URL` must be this page's address followed by `/sign-in/verify`.
@@ -218,6 +219,13 @@ Lists `GET /conversations`, most recently used first, 20 at a time with "Show mo
 ### Library
 
 Lists `GET /documents` with a filter by collection, and shows each document's kind, version, attribution and terms of use, or "None recorded". Documents cannot be opened or downloaded: the backend offers no route for it.
+
+### Admin
+
+Offered only when `GET /me` says the user is an admin; for anyone else the address shows "no page at this address". This is a convenience, not the protection: the backend refuses a student on every admin route.
+
+- **Who can sign in.** Lists `GET /admin/invites`, newest first, revoked ones included. Inviting an address (`POST /admin/invites`) sends no email, and the page says so: the person asks for their own link on the sign-in page. Revoking (`DELETE /admin/invites/{id}`) asks once more first, since it signs the person out. Admins named only in the server's configuration have no invite and are not listed.
+- **What people said about answers.** Lists `GET /admin/feedback`, newest first, with a filter by rating. Each entry shows the rating, the question, what was searched for when that differs, the reason if one was given, and the rated answer with its sources. It does not say who gave the rating; the backend does not send it.
 
 A list that cannot be fetched is shown as a failure with "Try again", never as an empty list.
 
