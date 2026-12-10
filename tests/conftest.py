@@ -61,13 +61,22 @@ def development_environment(monkeypatch, request):
 
     # Sign-in is off unless a test is about sign-in, so that the tests of
     # everything else need no token. Whatever this machine's `.env` holds
-    # about a tenant is ignored.
+    # about sign-in is ignored.
     for name in list(os.environ):
         if name.startswith("AIPM_AUTH_"):
             monkeypatch.delenv(name, raising=False)
 
     if request.module.__name__ != "test_auth":
         monkeypatch.setenv("AIPM_AUTH_MODE", "disabled")
+
+    # No test sends email. Whatever this machine's `.env` says about a mail
+    # server is ignored; an app that enforces sign-in and is given no sender
+    # gets the development one, which writes the link to the log.
+    for name in list(os.environ):
+        if name.startswith(("AIPM_SMTP_", "AIPM_EMAIL_")):
+            monkeypatch.delenv(name, raising=False)
+
+    monkeypatch.setenv("AIPM_EMAIL_MODE", "log")
 
     # The application database is always the test one, as the project's user.
     if request.module.__name__ != "test_app_role":

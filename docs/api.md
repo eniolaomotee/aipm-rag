@@ -45,7 +45,7 @@ All bodies are JSON. Every response carries an `X-Request-ID` header, which also
 
 ### Sign-in
 
-> **Changed on 2026-12-10, and being built.** Sign-in was by Microsoft Entra ID tokens. It is now by invitation and emailed links, described here. Until the pull request that implements it is merged, the code on `main` still verifies Microsoft tokens as [sign-in.md](sign-in.md) describes. Microsoft sign-in is removed, not kept as an option.
+Built. Sign-in was by Microsoft Entra ID tokens until 2026-12-10; that is removed, not kept as an option.
 
 Sign-in is by invitation. An admin invites an email address. The invited person asks for a sign-in link, receives it by email, and opening it gives them a session. There is no password, and nothing for a user to register.
 
@@ -126,6 +126,8 @@ Errors: 401 `invalid_link`; 422 `invalid_request`; 429 `rate_limited`, with `Ret
 #### `DELETE /auth/sessions/current`
 
 Sign out: ends the session whose token is in the `Authorization` header. Status 204, also when the token is missing, unknown or already ended. The token cannot be used afterwards.
+
+Errors: 503 `storage_unavailable` when the application database cannot be used. The session is then **not** ended, and the page should say so instead of showing the user as signed out.
 
 #### Invites (admin)
 
@@ -720,7 +722,7 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py 
 
 ## Known limits
 
-- **Sign-in by invitation is specified and being built;** see [Sign-in](#sign-in). No email provider is chosen yet. The queue and the per-user limits are in one process's memory: they reset on restart, and the limits count questions, not failed sign-ins. The server listens on `127.0.0.1` by default; `scripts.serve` logs a warning when `--host` is not a local address, and refuses one when sign-in is disabled. TLS must come from a proxy in front. CORS is not access control; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
+- **No email provider is chosen yet,** and no sign-in link has been sent through a real mail server; see [sign-in.md](sign-in.md). The queue and the per-user limits are in one process's memory: they reset on restart, and the limits count questions, not failed sign-ins. The server listens on `127.0.0.1` by default; `scripts.serve` logs a warning when `--host` is not a local address, and refuses one when sign-in is disabled. TLS must come from a proxy in front. CORS is not access control; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
 - **One process.** `scripts.serve` runs a single worker. Each further worker would load its own models and its own BM25 index.
 - **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
 - **Readiness loads the model.** See `GET /ready`.
@@ -824,6 +826,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-10 | Invite sign-in built as specified. Made explicit, not changed: `DELETE /auth/sessions/current` answers 503 `storage_unavailable` when the session could not be ended; `rate_limited` from the sign-in routes has its own message; `POST /auth/sessions` and a refused link carry `Cache-Control: no-store`. | the invite sign-in pull request |
 | 2026-12-10 | **Sign-in changed after it was built: Microsoft Entra ID tokens are replaced by invite-only email links.** Added: `POST /auth/links`, `POST /auth/sessions`, `DELETE /auth/sessions/current`, `POST`, `GET /admin/invites`, `DELETE /admin/invites/{id}`; codes `invalid_link`, `invite_exists`, `invite_not_found`; `rate_limited` also for the sign-in routes. Withdrawn: `auth_unavailable`; access by tenant and domain; the rule that no route takes an email address, replaced by the rule that `POST /auth/links` answers identically for every address. Changed in meaning, not in shape: the bearer token is a session token issued by this API; `forbidden` now only means a student on an admin route; `GET /me` returns `name` as null; routes that need a session can answer `storage_unavailable`. Unchanged: `GET /me`'s shape, the user's stable identifier, the two roles, `unauthenticated` and `forbidden` and their messages, and every other route. | the invite sign-in contract pull request |
 | 2026-12-10 | Library built. **One addition:** `file_type` may also be `"other"`, for a stored file whose extension is not one of the three; no such document exists today. Made explicit, not changed: the order, that project files are never listed, and the bounds of `limit`. | the library pull request |
 | 2026-12-10 | Queue and limits built as specified; `queued` is now sent. Made explicit, not changed: the order of the checks; a question that leaves the queue does not count; with sign-in disabled the per-user rules are off; `DELETE /conversations/{id}` returns `question_in_progress` only for the caller's own question. The defaults (8, 20, 3600) are unchanged and still proposals: the deployment hardware is not chosen. | the queue pull request |

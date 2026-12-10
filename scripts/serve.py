@@ -9,10 +9,10 @@ read-only, approved documents only. If either fails the reason is printed
 and nothing listens. Ollama is not contacted until a question is asked; `GET
 /ready` reports whether it can be used.
 
-Sign-in with Microsoft is enforced unless AIPM_AUTH_MODE=disabled, and the
-server does not start until it is configured; see docs/sign-in.md. With
-sign-in disabled it listens on this machine only, and refuses any other
-`--host`. There is no rate limit yet. See docs/api.md.
+Sign-in by invitation is enforced unless AIPM_AUTH_MODE=disabled, and the
+server does not start until it and the sending of its email are configured;
+see docs/sign-in.md. With sign-in disabled it listens on this machine only,
+and refuses any other `--host`. See docs/api.md.
 
 Needs the optional dependencies: uv sync --extra api --extra llm
 
@@ -28,6 +28,7 @@ from aipm_rag.assistant import AssistantConfigurationError, build_pm_assistant
 from aipm_rag.auth import AuthConfigurationError, Authenticator, AuthSettings
 from aipm_rag.database import create_session_factory
 from aipm_rag.serving import PRODUCTION, ServingConfigurationError, serving_environment
+from aipm_rag.sign_in_email import EmailConfigurationError, LogSender, sender_from_env
 
 EXIT_OK = 0
 EXIT_CONFIGURATION = 5
@@ -88,13 +89,15 @@ def main(argv: list[str] | None = None) -> int:
         # Sign-in and the application database first: they are quick to
         # refuse, and the retrieval models take seconds to load.
         auth = Authenticator(sign_in_settings(arguments.host))
+        email = sender_from_env() if auth.enforced else None
         storage = create_session_factory(open_app_engine())
-        app = create_app(pipeline=build_pm_assistant(), storage=storage, auth=auth)
+        app = create_app(pipeline=build_pm_assistant(), storage=storage, auth=auth, email=email)
     except (
         ServingConfigurationError,
         AssistantConfigurationError,
         AppDatabaseConfigurationError,
         AuthConfigurationError,
+        EmailConfigurationError,
     ) as error:
         print(f"Configuration error: {error}", file=sys.stderr)
         return EXIT_CONFIGURATION
@@ -103,6 +106,12 @@ def main(argv: list[str] | None = None) -> int:
         log.warning(
             "Sign-in is disabled (AIPM_AUTH_MODE=disabled): every request acts "
             "as a local admin. For development on this machine only."
+        )
+
+    if isinstance(email, LogSender):
+        log.warning(
+            "Sign-in links are written to this log, not sent (AIPM_EMAIL_MODE=log). "
+            "For development only: whoever can read the log can sign in."
         )
 
     if arguments.host not in LOCAL_HOSTS:

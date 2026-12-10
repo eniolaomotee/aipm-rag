@@ -1,6 +1,6 @@
 # Threat model: sign-in, stored conversations and the public API
 
-Status: rewritten on 2026-12-10 for invite-only email links, which replace Microsoft sign-in. The sign-in design below (threats 1 to 15) is **specified and being built**; the contract is in [api.md](api.md#sign-in). The rest is built: the application database and its role check, conversations, follow-up questions, feedback, progress events, the queue and limits, and the library. Each pull request that builds a part updates this page if what it built differs.
+Status: rewritten on 2026-12-10 for invite-only email links, which replace Microsoft sign-in. The sign-in design below (threats 1 to 15) is built, with the contract in [api.md](api.md#sign-in) and the details in [sign-in.md](sign-in.md); it has not sent email through a real mail server. The rest is built too: the application database and its role check, conversations, follow-up questions, feedback, progress events, the queue and limits, and the library. Each pull request that builds a part updates this page if what it built differs.
 
 ## What is being protected
 
@@ -81,6 +81,7 @@ The session is a random token the page sends in the `Authorization` header. The 
 - **The per-client limit sees the connection's address.** Behind a proxy that is the proxy, unless the server is told to trust the proxy's forwarding header. Misconfigured, the limit is either shared by everyone or set by the caller.
 - **Timing is equalised, not proven equal.** The response does not wait for the lookup or the email. Load on the server caused by sending could in principle still be observed from outside.
 - **An admin can read the invite list.** That is their job; it is a list of who is on the course.
+- **An address that changes hands takes its conversations with it.** The user is the address. Revoking an invite ends access and deletes nothing; before an address is reused for another person the operator has to remove its data.
 - **Admins by configuration cannot be revoked through the API.** Removing one is a change of `AIPM_AUTH_ADMIN_EMAILS` and a restart.
 - **Feedback text can identify its author.** An admin sees the question and the reason. Students should be told.
 - **The operator can read every conversation and every address.** Nothing is encrypted beyond what the database and its disk provide.

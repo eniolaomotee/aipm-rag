@@ -14,7 +14,7 @@ The system answers questions about ingested documents. Ingestion, retrieval, gen
 | PM Assistant adapter, read-only serving, approved-only retrieval | Built; see [assistant.md](assistant.md) |
 | HTTP API (`POST /ask`, `GET /health`, `GET /ready`) | Built; see [api.md](api.md) |
 | Application database (users, conversations, messages, feedback) | Schema, migrations and role check built; the dedicated role not yet created; see [app-database.md](app-database.md) |
-| Sign-in with Microsoft on every route except `/health` | Built; tested with self-signed tokens, not yet against a real tenant; see [sign-in.md](sign-in.md) |
+| Sign-in by invitation and emailed links, on every route except `/health` and the sign-in routes | Built; no email sent through a real mail server yet; see [sign-in.md](sign-in.md) |
 | Conversations: create, list, read, delete one's own | Built |
 | Follow-up questions within a conversation | Built; evaluated once on 25 draft cases with unvalidated labels; see [followup-evaluation.md](followup-evaluation.md) |
 | Feedback: rate an answer; admin-only list without identities | Built |
@@ -60,7 +60,7 @@ All code is under `src/aipm_rag/`.
 | `assistant.py` | Retrieve, generate, check citations, build sources |
 | `api.py` | The HTTP API: request and response shapes, error codes, readiness |
 | `app_models.py` | Tables of the application database: users, conversations, messages, feedback, invites, sign-in links, sessions |
-| `sign_in_store.py` | Invites, single-use sign-in links and sessions, stored as hashes. Not yet used by the API |
+| `sign_in_store.py` | Invites, single-use sign-in links and sessions, stored as hashes |
 | `sign_in_email.py` | Sending the sign-in link: an interface, an SMTP sender, and a development sender that writes the link to the log |
 | `app_database.py` | Access to the application database: refused names, the application role's check, the readiness check |
 | `app_store.py` | What the API reads and writes in the application database, scoped to the owner; the one exception is the admin's feedback list, which selects no identity |
@@ -70,7 +70,8 @@ All code is under `src/aipm_rag/`.
 | `api_queue.py` | Who may ask now, who waits and who is refused: slots, the queue, one question per user, the rate limit |
 | `api_progress.py` | Progress events: stages observed around the model client, and an Ollama client that reports the first token |
 | `followup.py` | Rewrites a follow-up into a self-contained question, then answers it as a first question |
-| `auth.py` | Sign-in: verifies Microsoft Entra ID tokens and decides who is allowed in, with which role |
+| `auth.py` | Sign-in: whose session a request carries, and with which role |
+| `api_sign_in.py` | The routes: ask for a link, exchange it, sign out, and manage invites; the limits on asking |
 | `aipm_generation/` (separate package) | Prompt, model client, output validation; see its `NOTICE.md` |
 
 `scripts/` holds runnable entry points for ingestion, embedding, evaluation and inspection. `alembic/` holds the migrations.
