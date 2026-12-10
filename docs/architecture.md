@@ -13,6 +13,8 @@ The system answers questions about ingested documents. Ingestion, retrieval, gen
 | Generation behind an `LLMClient` interface (`aipm_generation`) | Built; tested with a scripted model, and run with `gemma4:e2b-it-qat` in one evaluation |
 | PM Assistant adapter, read-only serving, approved-only retrieval | Built; see [assistant.md](assistant.md) |
 | HTTP API (`POST /ask`, `GET /health`, `GET /ready`) | Built; see [api.md](api.md) |
+| Application database (users, conversations, messages, feedback) | Schema, migrations and role check built; nothing stored yet; see [app-database.md](app-database.md) |
+| Sign-in, conversations, follow-ups, feedback, progress events, queue, library | Planned; contract in [api.md](api.md#planned) |
 | Generation evaluation (answers, support, citations) | Framework built; one run with `gemma4:e2b-it-qat`; see [generation-evaluation.md](generation-evaluation.md) |
 | End-to-end evaluation | Planned (Stage 5) |
 
@@ -51,6 +53,8 @@ All code is under `src/aipm_rag/`.
 | `serving.py` | Read-only access to `aipm_rag_knowledge`, restricted to approved documents |
 | `assistant.py` | Retrieve, generate, check citations, build sources |
 | `api.py` | The HTTP API: request and response shapes, error codes, readiness |
+| `app_models.py` | Tables of the application database: users, conversations, messages, feedback |
+| `app_database.py` | Access to the application database: refused names, the application role's check, the readiness check |
 | `aipm_generation/` (separate package) | Prompt, model client, output validation; see its `NOTICE.md` |
 
 `scripts/` holds runnable entry points for ingestion, embedding, evaluation and inspection. `alembic/` holds the migrations.

@@ -3,9 +3,10 @@
     python -m scripts.serve
     python -m scripts.serve --host 127.0.0.1 --port 8000
 
-Retrieval is built first, exactly as for `scripts.ask`: `aipm_rag_knowledge`,
-read-only, approved documents only. If that fails the reason is printed and
-nothing listens. Ollama is not contacted until a question is asked; `GET
+The application database is opened first (see docs/app-database.md), then
+retrieval is built exactly as for `scripts.ask`: `aipm_rag_knowledge`,
+read-only, approved documents only. If either fails the reason is printed
+and nothing listens. Ollama is not contacted until a question is asked; `GET
 /ready` reports whether it can be used.
 
 The API has no authentication and no rate limit. It listens on this machine
@@ -21,7 +22,9 @@ import argparse
 import logging
 import sys
 
+from aipm_rag.app_database import AppDatabaseConfigurationError, open_app_engine
 from aipm_rag.assistant import AssistantConfigurationError, build_pm_assistant
+from aipm_rag.database import create_session_factory
 from aipm_rag.serving import ServingConfigurationError
 
 EXIT_OK = 0
@@ -54,8 +57,15 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_CONFIGURATION
 
     try:
-        app = create_app(pipeline=build_pm_assistant())
-    except (ServingConfigurationError, AssistantConfigurationError) as error:
+        # The application database first: it is quick to refuse, and the
+        # retrieval models take seconds to load.
+        storage = create_session_factory(open_app_engine())
+        app = create_app(pipeline=build_pm_assistant(), storage=storage)
+    except (
+        ServingConfigurationError,
+        AssistantConfigurationError,
+        AppDatabaseConfigurationError,
+    ) as error:
         print(f"Configuration error: {error}", file=sys.stderr)
         return EXIT_CONFIGURATION
 

@@ -9,8 +9,10 @@
 This module holds no retrieval logic and no prompt. `POST /ask` calls
 `aipm_rag.assistant.answer` and returns what it returns; everything about
 which documents may be searched is decided in `aipm_rag.serving`, exactly as
-for `scripts.ask`. Nothing here writes to a database, and there is
-deliberately no route that ingests, approves or deletes a document.
+for `scripts.ask`. Nothing here writes to the knowledge database, and there
+is deliberately no route that ingests, approves or deletes a document. What
+the API stores goes to a separate application database, through sessions
+that cannot reach the corpus; see `aipm_rag.app_database`.
 
 Needs the optional dependency: uv sync --extra api
 """
@@ -44,6 +46,8 @@ from aipm_rag.assistant import (
     build_pm_assistant,
 )
 from aipm_rag.retrieval.pipeline import FROZEN_BASELINE
+from aipm_rag.app_database import open_app_engine, storage_problem
+from aipm_rag.database import create_session_factory
 from aipm_rag.serving import searchable_corpus
 
 logger = logging.getLogger(__name__)
@@ -314,6 +318,7 @@ def create_app(
     client=None,
     config: GenerationConfig | None = None,
     model_probe: Callable[[GenerationConfig], str | None] | None = None,
+    storage=None,
 ) -> FastAPI:
     """The API as an ASGI application.
 
@@ -331,6 +336,10 @@ def create_app(
     model_probe: `(config) -> reason or None`, used by `/ready`. By default
                  Ollama is asked, unless `client` is given, in which case the
                  model is reported as not checked.
+    storage:     a session factory for the application database, from
+                 `aipm_rag.app_database`. `/ready` then reports it as
+                 `checks.storage`. It is never the knowledge database:
+                 retrieval keeps its own read-only sessions.
     """
 
     settings = _generation_settings(config)
@@ -351,6 +360,9 @@ def create_app(
             # role. Any failure stops the server from starting.
             install(app, build_pm_assistant())
 
+            if app.state.storage is None:
+                app.state.storage = create_session_factory(open_app_engine())
+
         yield
 
     app = FastAPI(
@@ -361,6 +373,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.pipeline = None
+    app.state.storage = storage
 
     if pipeline is not None:
         install(app, pipeline)
@@ -469,8 +482,9 @@ def create_app(
     def ready(request: Request):
         """Whether a question can be answered right now.
 
-        200 when the database can be read, has something to search and the
-        model is loaded in memory; 503 otherwise, with the failing check
+        200 when the database can be read, has something to search, the
+        model is loaded in memory and the application database can be used;
+        503 otherwise, with the failing check
         named. Loads the model if it is not loaded, so the first call can
         take as long as that does.
         """
@@ -499,6 +513,10 @@ def create_app(
 
             if reason is not None:
                 logger.warning("ready: model check failed (%s)", reason)
+
+        if request.app.state.storage is not None:
+            reason = storage_problem(request.app.state.storage)
+            checks["storage"] = {"ok": True} if reason is None else {"ok": False, "reason": reason}
 
         is_ready = all(check["ok"] for check in checks.values())
 
