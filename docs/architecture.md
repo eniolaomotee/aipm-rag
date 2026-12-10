@@ -13,8 +13,14 @@ The system answers questions about ingested documents. Ingestion, retrieval, gen
 | Generation behind an `LLMClient` interface (`aipm_generation`) | Built; tested with a scripted model, and run with `gemma4:e2b-it-qat` in one evaluation |
 | PM Assistant adapter, read-only serving, approved-only retrieval | Built; see [assistant.md](assistant.md) |
 | HTTP API (`POST /ask`, `GET /health`, `GET /ready`) | Built; see [api.md](api.md) |
-| Application database (users, conversations, messages, feedback) | Schema, migrations and role check built; nothing stored yet; see [app-database.md](app-database.md) |
-| Sign-in, conversations, follow-ups, feedback, progress events, queue, library | Planned; contract in [api.md](api.md#planned) |
+| Application database (users, conversations, messages, feedback) | Schema, migrations and role check built; the dedicated role not yet created; see [app-database.md](app-database.md) |
+| Sign-in with Microsoft on every route except `/health` | Built; tested with self-signed tokens, not yet against a real tenant; see [sign-in.md](sign-in.md) |
+| Conversations: create, list, read, delete one's own | Built |
+| Follow-up questions within a conversation | Built; evaluated once on 25 draft cases with unvalidated labels; see [followup-evaluation.md](followup-evaluation.md) |
+| Feedback: rate an answer; admin-only list without identities | Built |
+| Progress events (`POST /ask/events`): stages only, never answer text | Built; checked once with the real model |
+| Bounded queue, one question per user, per-user rate limit | Built; limits are proposals until the deployment hardware is chosen; see [api.md](api.md#concurrency) |
+| Library: the approved documents, their attribution and terms | Built; see [api.md](api.md#get-documents) |
 | Generation evaluation (answers, support, citations) | Framework built; one run with `gemma4:e2b-it-qat`; see [generation-evaluation.md](generation-evaluation.md) |
 | End-to-end evaluation | Planned (Stage 5) |
 
@@ -55,6 +61,14 @@ All code is under `src/aipm_rag/`.
 | `api.py` | The HTTP API: request and response shapes, error codes, readiness |
 | `app_models.py` | Tables of the application database: users, conversations, messages, feedback |
 | `app_database.py` | Access to the application database: refused names, the application role's check, the readiness check |
+| `app_store.py` | What the API reads and writes in the application database, scoped to the owner; the one exception is the admin's feedback list, which selects no identity |
+| `api_conversations.py` | The conversation routes |
+| `api_feedback.py` | The feedback routes and the admin check |
+| `api_library.py` | `GET /documents`: one read-only query over the knowledge database |
+| `api_queue.py` | Who may ask now, who waits and who is refused: slots, the queue, one question per user, the rate limit |
+| `api_progress.py` | Progress events: stages observed around the model client, and an Ollama client that reports the first token |
+| `followup.py` | Rewrites a follow-up into a self-contained question, then answers it as a first question |
+| `auth.py` | Sign-in: verifies Microsoft Entra ID tokens and decides who is allowed in, with which role |
 | `aipm_generation/` (separate package) | Prompt, model client, output validation; see its `NOTICE.md` |
 
 `scripts/` holds runnable entry points for ingestion, embedding, evaluation and inspection. `alembic/` holds the migrations.

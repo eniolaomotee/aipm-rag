@@ -4,7 +4,7 @@ The API puts the [PM Assistant](assistant.md) behind HTTP. It adds no behaviour 
 
 Status: built and covered by automated tests with a scripted model. The opt-in live tests pass on the development machine with `gemma4:e2b-it-qat`, the knowledge corpus and the dedicated read-only database role. That shows the parts connect. It is not an evaluation of answer quality.
 
-Routes that are specified but not built yet are under [Planned](#planned). Nothing in that section works today.
+Every route once specified under [Planned](#planned) is now built; that section is kept as the record of the contract and its changes.
 
 ## Running it
 
@@ -18,235 +18,32 @@ Startup opens the [application database](app-database.md), then builds retrieval
 
 The model is `gemma4:e2b-it-qat` unless `AIPM_GEN_MODEL` names another; see [the assistant's settings](assistant.md#ollama).
 
-Interactive documentation is at `/docs`, and the OpenAPI schema at `/openapi.json`.
+Sign-in with Microsoft is enforced by default, and the server does not start until it is configured; see [sign-in.md](sign-in.md). For development on one machine, without Microsoft:
 
 ```
+AIPM_AUTH_MODE=disabled uv run python -m scripts.serve
 curl -s localhost:8000/ready
 curl -s -X POST localhost:8000/ask -H 'Content-Type: application/json' \
      -d '{"question": "What does a project charter contain?"}'
 ```
 
+With sign-in disabled, interactive documentation is at `/docs` and the OpenAPI schema at `/openapi.json`. With it enforced, neither is served, and every request except `GET /health` needs `-H "Authorization: Bearer <token>"`.
+
 Settings, in addition to those of [the assistant](assistant.md#ollama) and [the serving role](serving-role.md):
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AIPM_API_MAX_CONCURRENT` | `2` | Questions answered at the same time. One more is refused with `busy`. |
+| `AIPM_API_MAX_CONCURRENT` | `2` | Questions answered at the same time. One more waits in the queue. See [Concurrency](#concurrency). |
+| `AIPM_API_MAX_QUEUE` | `8` | Questions that may wait. One more is refused with `busy`. `0`: no queue, refuse at once. |
+| `AIPM_API_RATE_LIMIT` | `20` | Questions one user may ask per period. `0` turns the limit off. |
+| `AIPM_API_RATE_PERIOD_S` | `3600` | The period, in seconds. |
 | `AIPM_API_CORS_ORIGINS` | none | Comma-separated origins a browser may call from, for example `http://localhost:5173`. |
 
 ## Contract
 
-All bodies are JSON. Every response carries an `X-Request-ID` header, which also appears in the server's log.
+All bodies are JSON. Every response carries an `X-Request-ID` header, which also appears in the server's log. Every route except `GET /health` needs a token; see [Sign-in](#sign-in).
 
-### `POST /ask`
-
-Request:
-
-| Field | Type | |
-|---|---|---|
-| `question` | string | Required. Not blank, at most 4,000 characters. |
-| `k` | integer | Optional, 1 to 20, default 5. How many chunks to retrieve and offer the model. |
-
-Any other field is refused, and types are strict: `"5"` is not accepted for `k`.
-
-Response, status 200. These are the fields of `AssistantAnswer`, unchanged:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `answer` | string | The answer. A fixed English sentence when the assistant declines. |
-| `sources` | array of Source | The cited chunks, in citation order, without duplicates. Empty when declining. |
-| `insufficient_context` | boolean | `true` when the assistant declined. |
-| `evidence_level` | string | `"sufficient"`, `"partial"` or `"none"`. |
-| `limitation` | string or null | Partial: what the documents do not cover. None: why there is no answer. Otherwise null. |
-| `retrieved_chunk_ids` | array of integer | Every chunk retrieved, best first, cited or not. |
-| `rejected_citations` | array of string | References the model gave that match no retrieved chunk. Normally empty. |
-
-Source:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `chunk_id` | integer | The cited chunk. Valid for the current ingestion of the corpus only. |
-| `document_id` | string | Stable identifier of the document. |
-| `document_title` | string | Display title. |
-| `page` | integer or null | Page number for a PDF, sheet position for a workbook, null for a Word file. |
-| `chunk_index` | integer | Position of the chunk within its page, sheet or file. |
-| `version_number` | integer | Version of the document the chunk belongs to. |
-| `source_type` | string | `school`, `general`, `template`, `approved_faq` or `project_file`. |
-| `collection` | string or null | `school` or `general`. |
-| `attribution` | string or null | The source's ownership notice. |
-| `usage_conditions` | string or null | The source's stated terms and the project's basis for using it. |
-
-Show `attribution` and `usage_conditions` wherever a source is displayed.
-
-The chunk's text and the stored file path are not returned. There are no relevance scores, because retrieval does not produce any.
-
-**Declining is not an error.** The status is 200, `insufficient_context` is `true`, `sources` is empty and `limitation` says why.
-
-```json
-{
-  "answer": "The paper introduces four stages of meeting management: planning, preparation, process management, and follow-up.",
-  "sources": [
-    {
-      "chunk_id": 50,
-      "document_id": "pm-general/got-to-have-meeting",
-      "document_title": "GotToHaveMeeting.pdf",
-      "page": 2,
-      "chunk_index": 1,
-      "version_number": 1,
-      "source_type": "general",
-      "collection": "general",
-      "attribution": "Copyright ©2005 …",
-      "usage_conditions": "Source-stated terms: …"
-    }
-  ],
-  "insufficient_context": false,
-  "evidence_level": "sufficient",
-  "limitation": null,
-  "retrieved_chunk_ids": [50, 54, 55, 63, 68],
-  "rejected_citations": []
-}
-```
-
-### Errors
-
-Every error, from any route, has this body:
-
-```json
-{"error": {"code": "model_unavailable", "message": "…", "request_id": "…"}}
-```
-
-Branch on `code`. `message` is fixed text for display or logging, except for `invalid_request` and `invalid_question`, where it says what to correct. It never contains a host, a user name or a driver's message; those are in the server log under the `request_id`.
-
-| Status | `code` | Meaning | Retry? |
-|---|---|---|---|
-| 422 | `invalid_request` | Body is not JSON, a field is missing, of the wrong type or unknown, or `k` is out of range. | No |
-| 422 | `invalid_question` | The question is blank or too long. | No |
-| 503 | `busy` | The limit of concurrent questions is reached. Has a `Retry-After` header in seconds. | Yes |
-| 503 | `model_unavailable` | Ollama is not running, timed out, cannot load the model or does not have it. `GET /ready` says which. | Later |
-| 503 | `retrieval_unavailable` | The database could not be searched. | Later |
-| 502 | `invalid_model_output` | The model gave no valid, citable answer after all attempts. | Maybe; the same question may succeed |
-| 502 | `invalid_citation` | A citation did not match a retrieved chunk at the final check. No answer is returned. | Maybe |
-| 502 | `generation_failed` | Generation failed in another way. | Maybe |
-| 500 | `configuration_error` | A server setting is invalid. | No |
-| 500 | `internal_error` | Anything unexpected. | No |
-| 404, 405 | `not_found`, `method_not_allowed` | | No |
-
-None of the 5xx codes says anything about the documents. Do not show them as "no answer found".
-
-### `GET /health`
-
-Always `200 {"status": "ok"}` while the process runs. It touches neither the database nor the model. Use it to tell whether the server is up.
-
-### `GET /ready`
-
-Whether a question can be answered now. 200 when every check passes, 503 otherwise, with the same body shape:
-
-```json
-{
-  "status": "ready",
-  "checks": {"database": {"ok": true}, "model": {"ok": true}, "storage": {"ok": true}},
-  "corpus": {"documents": 42, "chunks": 193},
-  "model": "gemma4:e2b-it-qat"
-}
-```
-
-- `status`: `"ready"` or `"not_ready"`.
-- `checks.database`: the database can be read and at least one approved document is searchable. On failure, `{"ok": false, "reason": "…"}`.
-- `checks.model`: Ollama has the model loaded in memory, with the context window questions use. On failure, `{"ok": false, "reason": "…"}`.
-- `checks.storage`: the [application database](app-database.md) can be reached and has been migrated. On failure, `{"ok": false, "reason": "…"}`.
-- `corpus`: approved documents and their searchable chunks (latest versions), or null when the database cannot be read.
-- `model`: the configured model tag.
-
-Ready means four things have just been verified: the database can be read, at least one approved document is searchable, the model is in memory, and the application database can be used. It does not promise that the model's answer to a particular question will be usable; that is `invalid_model_output`, and it depends on the question.
-
-The model check asks Ollama to load the model and waits until it has. Being installed is not enough: a model that needs more memory than the machine has free is installed and cannot answer, and is reported as not ready. Nothing is generated or downloaded.
-
-| `checks.model.reason` | Meaning |
-|---|---|
-| `the model server cannot be reached` | Ollama is not running, or not at `AIPM_GEN_HOST`. |
-| `the model is not installed` | Run `ollama pull` for the model. |
-| `the model server could not load the model` | Ollama has the model and could not load it, typically for lack of memory. Ollama's own message is in the server log. |
-| `the model did not load in time` | Loading took longer than `AIPM_GEN_REQUEST_TIMEOUT_S`. |
-| `the 'ollama' package is not installed` | Run `uv sync --extra llm`. |
-
-| `checks.storage.reason` | Meaning |
-|---|---|
-| `the application database cannot be reached` | It is not running, or the settings do not point at it. |
-| `the application database has not been migrated` | Run its migrations; see [app-database.md](app-database.md). |
-
-Nothing is stored yet, so a question can still be answered while this check fails. It is reported now because the planned routes depend on it.
-
-Two consequences of loading the model:
-
-- **The first call can be slow.** A loaded model answers the check in milliseconds. One that is not loaded takes as long as loading does (about 13 seconds for the default model on the development laptop), which is what the first question would otherwise wait for. Allow for that in a client's timeout.
-- **It keeps the model in memory.** Ollama unloads a model that has been idle for a few minutes. Each `/ready` call counts as use, so polling it keeps the model loaded.
-
-## Timing
-
-A question takes as long as the model does. On the development laptop the two manual questions took 20 and 64 seconds. The worst case is three model attempts of `AIPM_GEN_REQUEST_TIMEOUT_S` (180 seconds) each. A client should allow for that and show progress; there is no streaming. Closing the connection does not stop the work or free the slot.
-
-## Ingestion
-
-There is deliberately no route that ingests, approves or deletes a document, and a test fails if one is added. The corpus is admitted only by `scripts/ingest_corpus.py`, against the reviewed approvals (see [ingestion.md](ingestion.md)), and the serving role cannot write.
-
-A running server needs no restart after ingestion. Vector search reads the database on every question, the BM25 index is rebuilt when the searchable chunks change, and every chunk is checked again against the database before it is returned. Tests ingest a document, replace it with a new version, withdraw its approval and delete it, each time against a running API.
-
-## How it is built
-
-`aipm_rag/api.py`, with FastAPI.
-
-- **Two databases, never one session.** Retrieval reads the knowledge database through its read-only sessions. What the API stores goes to the application database through separate sessions that are refused the knowledge database by name.
-- **One pipeline per process**, built at startup. A pipeline that is not restricted to approved documents is refused at startup, and again by `answer` on every question.
-- **Questions run on worker threads.** Searches take turns behind a lock, because the tokenizers of the embedding model and the reranker must not be used by two threads at once. Model calls run in parallel up to `AIPM_API_MAX_CONCURRENT`. A question over the limit is refused at once instead of queueing behind calls that can each take minutes.
-- **Logging.** One line per question: request ID, status, error code or evidence level, counts and duration. The question and the answer are not logged. For an expected failure only the types of the exceptions are logged, not their messages.
-
-## Tests
-
-`tests/test_api.py` sends real HTTP requests through the application to real retrieval and the real generation code on `aipm_rag_test`, with a scripted model. It covers answers, declining, each error code, disclosure of hosts and users, the concurrency limit, readiness, startup refusals, CORS, ingestion reaching a running server, and that nothing is written.
-
-`tests/test_live_api.py` is opt-in and skipped in a normal run. It runs the application as `scripts.serve` does, against the knowledge corpus and a real model, and checks that `/ready` and `/ask` agree:
-
-```
-AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py -v -s
-```
-
-## Known limits
-
-- **No authentication and no rate limit.** This is a development server for one machine, and it listens on `127.0.0.1` by default. Both are required before it is reachable from anywhere else: anyone who can reach it can ask questions, occupy every slot and keep the model busy. `scripts.serve` logs a warning when `--host` is not a local address. CORS is not a substitute; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
-- **One process.** `scripts.serve` runs a single worker. Each further worker would load its own models and its own BM25 index.
-- **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
-- **Readiness loads the model.** See `GET /ready`.
-- **No streaming, no conversation history, no retrieval-only route.**
-
-## Planned
-
-**Nothing in this section is built.** It is the contract the frontend is developed against with a mock, written before the code. Each item is built in its own pull request, which moves it out of this section and into [Contract](#contract).
-
-This section does not change silently. After it is merged, any change to a shape, a status or a code here is made in a pull request that says so in its title and adds a line to [Changes to the planned contract](#changes-to-the-planned-contract).
-
-| # | Item | Routes | Status |
-|---|---|---|---|
-| 1 | Application database | none; `GET /ready` gains `checks.storage` | Built; see [`GET /ready`](#get-ready) and [app-database.md](app-database.md) |
-| 2 | Microsoft sign-in | every route except `GET /health`; `GET /me` | Planned |
-| 3 | Conversations | `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | Planned |
-| 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Planned |
-| 5 | Follow-up evaluation | none | Planned |
-| 6 | Feedback | `PUT`, `DELETE /messages/{id}/feedback`; `GET /admin/feedback` | Planned |
-| 7 | Progress events | `POST /ask/events` | Planned |
-| 8 | Queue and rate limit | changes `busy`; adds `rate_limited`, `question_in_progress` | Planned |
-| 9 | Library | `GET /documents` | Planned |
-
-### Conventions for the planned routes
-
-These hold for every planned route, and add to the rules under [Contract](#contract) and [Errors](#errors), which stay as they are.
-
-- **Identifiers** of conversations, messages and feedback are UUID strings. Treat them as opaque.
-- **Times** are ISO 8601 strings in UTC, for example `"2026-12-09T22:03:04Z"`.
-- **Strictness.** Unknown fields in a request body are refused and types are strict, as for `POST /ask`. Unknown query parameters are ignored.
-- **Additions.** A response may gain fields later. A client must ignore fields it does not know.
-- **Lists** take `limit` (1 to 100, default 20) and `cursor` as query parameters, and return the items with `next_cursor`: a string to pass as `cursor` for the next page, or null when there is no more. A cursor is opaque. A `limit` out of range or a cursor the server did not issue is `invalid_request`.
-- **Not yours looks like not there.** A conversation or message that belongs to someone else gets the same 404, with the same body, as one that does not exist.
-
-### Sign-in (item 2)
+### Sign-in
 
 Users sign in with Microsoft. The page obtains a token from Microsoft Entra ID and sends it on every request:
 
@@ -256,7 +53,7 @@ Authorization: Bearer <token>
 
 The API stores no password and has no route that takes one. It never sees the user's Microsoft credentials.
 
-Every route requires the token except `GET /health`. That includes `GET /ready`, which today needs none: a page must sign in before it can ask whether the backend is ready. While sign-in is enforced, `/docs` and `/openapi.json` are not served.
+Every route requires the token except `GET /health`. That includes `GET /ready`: a page must sign in before it can ask whether the backend is ready. While sign-in is enforced, `/docs` and `/openapi.json` are not served.
 
 On each request the API checks the token's signature against Microsoft's published keys, its issuer, its audience and its expiry. It then decides access from the token's claims:
 
@@ -275,22 +72,9 @@ Each of the three has one fixed `message`. `unauthenticated` does not say which 
 
 The token is checked before anything else. A request without a valid token gets 401 whatever its route, method or body, including for routes that do not exist.
 
-Settings. None has a default that grants access, and no value for them is committed to this repository:
+The settings, development without Microsoft (`AIPM_AUTH_MODE=disabled`) and exactly what is checked are in [sign-in.md](sign-in.md).
 
-| Variable | Meaning |
-|---|---|
-| `AIPM_AUTH_MODE` | `entra` (the default) or `disabled`. |
-| `AIPM_AUTH_TENANT_ID` | The Entra tenant whose tokens are accepted. |
-| `AIPM_AUTH_AUDIENCE` | The audience a token must carry: this application's registration. |
-| `AIPM_AUTH_ALLOWED_EMAILS` | Comma-separated addresses that may sign in. |
-| `AIPM_AUTH_ALLOWED_DOMAINS` | Comma-separated domains; an account of the configured tenant with an address in one of them may sign in. |
-| `AIPM_AUTH_ADMIN_EMAILS` | Comma-separated addresses that are admins. An admin must also be allowed by one of the two settings above. |
-
-With `entra` the server refuses to start unless the tenant, the audience and at least one of the two allow settings are set. `disabled` is for development on one machine: every request acts as one fixed local user with the role `admin`, and the server refuses to start if it would listen beyond this machine.
-
-Open, for the owner (see [auth-threat-model.md](auth-threat-model.md#open-decisions)): the app registration, the tenant, which kind of token the page sends (an access token for a scope this application exposes is proposed), and the contents of the lists. None of them changes a shape in this document.
-
-#### `GET /me`
+### `GET /me`
 
 Who the token belongs to, as the API sees it. Status 200:
 
@@ -305,23 +89,26 @@ Who the token belongs to, as the API sees it. Status 200:
 {"id": "0b9f6c1e-…", "email": "student@example.edu", "name": "A. Student", "role": "student"}
 ```
 
-Errors: `unauthenticated`, `forbidden`, `auth_unavailable`.
+The first call stores the user in the [application database](app-database.md).
 
-### Storage (item 1)
+Errors: `unauthenticated`, `forbidden`, `auth_unavailable`, and `storage_unavailable` (503) when the application database cannot be used.
 
-Users, conversations, messages and feedback are kept in a separate application database, with its own role and its own migrations. The knowledge database and its read-only serving role are unchanged, and nothing in the API writes to the knowledge database.
+### Identifiers, times and lists
 
-Built: `GET /ready` has the check `checks.storage`, documented under [`GET /ready`](#get-ready).
+For every route that stores or lists data:
 
-Still planned, because no route stores anything yet: a route that needs stored data when the application database cannot be used returns:
+- **Identifiers** of conversations, messages and feedback are UUID strings, in lower case with hyphens. Treat them as opaque.
+- **Times** are ISO 8601 strings in UTC, to the second, for example `"2026-12-09T22:03:04Z"`.
+- **Strictness.** Unknown fields in a request body are refused and types are strict, as for `POST /ask`. Unknown query parameters are ignored.
+- **Additions.** A response may gain fields later. A client must ignore fields it does not know.
+- **Lists** take `limit` (1 to 100, default 20) and `cursor` as query parameters, and return the items with `next_cursor`: a string to pass as `cursor` for the next page, or null when there is no more. A cursor is opaque, and is a position only: it gives no access to anything. A `limit` out of range or a cursor the server did not issue is `invalid_request`.
+- **Not yours looks like not there.** A conversation or message that belongs to someone else gets the same 404, with the same body, as one that does not exist. An identifier in a path that is not a UUID is not found either.
 
-| Status | `code` | Meaning | Retry? |
-|---|---|---|---|
-| 503 | `storage_unavailable` | The application database could not be read or written. Nothing was stored. | Later |
-
-### Conversations (item 3)
+### Conversations
 
 A conversation is a list of questions and answers that belongs to one user. A user sees only their own. An admin has no access to anyone else's conversations.
+
+The owner is always the account of the token. No route takes a user identifier, and anything in a request that looks like one is ignored or refused.
 
 Conversation:
 
@@ -342,9 +129,11 @@ Message:
 | `content` | string | The question, or the answer's text. |
 | `created_at` | string | |
 | `answer` | Answer or null | For an assistant message, the body `POST /ask` returned for it, complete. Null for a user message. |
-| `feedback` | Feedback or null | For an assistant message, this user's feedback if any. Null otherwise. See [Feedback](#feedback-item-6). |
+| `feedback` | Feedback or null | For an assistant message, this user's [feedback](#feedback) if any. Null otherwise. |
 
 Messages are stored in pairs, when an answer is returned: the question, then the answer. A declined question is an answer and is stored. A question that ends in an error stores nothing.
+
+Messages are stored by [`POST /ask`](#post-ask) when it is given a `conversation_id`.
 
 A stored answer is what was returned at the time. Its `chunk_id` values are valid for the ingestion of the corpus that produced them, and a document it cites may since have been replaced or withdrawn.
 
@@ -405,37 +194,13 @@ Errors: 404 `conversation_not_found`, `storage_unavailable`, and those of sign-i
 
 Deletes the conversation, its messages and the feedback on them, permanently. Status 204, no body. Deleting it again is 404.
 
-Errors: 404 `conversation_not_found`; 409 `question_in_progress` while a question in it is waiting or being answered; `storage_unavailable`; and those of sign-in.
+Errors: 404 `conversation_not_found`; `storage_unavailable`; and those of sign-in. 409 `question_in_progress` while a question of the caller's in it is waiting or being answered; see [The queue and the limits](#the-queue-and-the-limits).
 
 | Status | `code` | Meaning | Retry? |
 |---|---|---|---|
 | 404 | `conversation_not_found` | No such conversation, or it is not this user's. | No |
 
-### Follow-up questions (item 4)
-
-`POST /ask` gains one optional request field:
-
-| Field | Type | |
-|---|---|---|
-| `conversation_id` | string | A conversation of this user. The question is answered as its next turn and stored in it. |
-
-Without `conversation_id` the question is answered on its own, exactly as today, and nothing is stored.
-
-With it, earlier turns of the conversation are used to understand the question, so that "explain that more simply" works. They are never evidence. Every answer is still written from chunks retrieved for this question, with the same citation check and the same rule for declining, and a source is always a retrieved chunk.
-
-The response, for both forms, gains three fields. The existing fields are unchanged:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `conversation_id` | string or null | The conversation the answer was stored in, or null. |
-| `message_id` | string or null | The stored assistant message, for [feedback](#feedback-item-6), or null when nothing was stored. |
-| `retrieval_query` | string | What was searched for. The question itself, or, for a follow-up, the self-contained question it was turned into. |
-
-How a follow-up becomes a retrieval query, and how much history fits the model's context, are decided and documented by the pull request that builds this item. Neither changes these shapes.
-
-Additional errors: 404 `conversation_not_found`; 409 `question_in_progress`; `storage_unavailable`. If the answer cannot be stored it is not returned: the response is `storage_unavailable`, so that the page and the stored conversation never disagree.
-
-### Feedback (item 6)
+### Feedback
 
 A user can rate an answer stored in one of their conversations. One rating per answer; sending another replaces it.
 
@@ -460,6 +225,8 @@ Request:
 
 Response, status 200: the Feedback.
 
+A `reason` is stored without its surrounding spaces. Rating again replaces the rating and the reason together: `created_at` stays, `updated_at` moves.
+
 Errors: `invalid_request`; 404 `message_not_found`; `storage_unavailable`; and those of sign-in.
 
 #### `DELETE /messages/{message_id}/feedback`
@@ -468,13 +235,11 @@ Removes the rating. Status 204, also when there was none.
 
 Errors: 404 `message_not_found`; `storage_unavailable`; and those of sign-in.
 
-| Status | `code` | Meaning | Retry? |
-|---|---|---|---|
-| 404 | `message_not_found` | No such message, it is not this user's, or it is a question and not an answer. | No |
+`message_not_found` is the same response for an answer that does not exist, one in someone else's conversation, and a question: they are not told apart. An admin has no more right to rate a student's answer than another student has.
 
 #### `GET /admin/feedback`
 
-Admins only; a student gets 403 `forbidden`. Newest first. Takes `limit`, `cursor` and an optional `rating` (`up` or `down`). Status 200:
+Admins only; a student gets 403 `forbidden`, and nothing is read. The role is checked on every call, from configuration (`AIPM_AUTH_ADMIN_EMAILS`). Newest first. Takes `limit`, `cursor` and an optional `rating` (`up` or `down`). Status 200:
 
 ```json
 {
@@ -497,11 +262,99 @@ Admins only; a student gets 403 `forbidden`. Newest first. Takes `limit`, `curso
 
 `answer` is the stored answer, complete. `question` and `reason` are the student's own text. The entry does not say who the student is: no user identifier, address or name, and no conversation identifier. Feedback on a conversation that has been deleted is not listed, because it has been deleted with it.
 
+The list is ordered by when a rating was first given, so changing a rating does not move it. `next_cursor` works as for conversations.
+
 Errors: `invalid_request`, `forbidden`, `storage_unavailable`, and those of sign-in.
 
-### Progress events (item 7)
+### `POST /ask`
 
-#### `POST /ask/events`
+Request:
+
+| Field | Type | |
+|---|---|---|
+| `question` | string | Required. Not blank, at most 4,000 characters. |
+| `k` | integer | Optional, 1 to 20, default 5. How many chunks to retrieve and offer the model. |
+| `conversation_id` | string | Optional. One of the caller's [conversations](#conversations). The question is answered as its next turn and stored in it. |
+
+Any other field is refused, and types are strict: `"5"` is not accepted for `k`.
+
+Without `conversation_id` the question is answered on its own and nothing is stored.
+
+With it, earlier turns of the conversation are used to understand the question, so that "explain that more simply" works: the follow-up is first rewritten into a self-contained question, and that question is then answered like any other. The earlier turns are never evidence, and the step that writes the answer does not see them. Every answer is still written from chunks retrieved for this question, with the same citation check and the same rule for declining. See [Follow-up questions](assistant.md#follow-up-questions).
+
+Response, status 200. These are the fields of `AssistantAnswer`, unchanged, and three more:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `answer` | string | The answer. A fixed English sentence when the assistant declines. |
+| `sources` | array of Source | The cited chunks, in citation order, without duplicates. Empty when declining. |
+| `insufficient_context` | boolean | `true` when the assistant declined. |
+| `evidence_level` | string | `"sufficient"`, `"partial"` or `"none"`. |
+| `limitation` | string or null | Partial: what the documents do not cover. None: why there is no answer. Otherwise null. |
+| `retrieved_chunk_ids` | array of integer | Every chunk retrieved, best first, cited or not. |
+| `rejected_citations` | array of string | References the model gave that match no retrieved chunk. Normally empty. |
+| `conversation_id` | string or null | The conversation the answer was stored in, or null. |
+| `message_id` | string or null | The stored assistant message, or null when nothing was stored. |
+| `retrieval_query` | string | What was searched for. The question itself, or, for a follow-up, the self-contained question it was turned into. Show it: it is how a student sees what a follow-up was understood to mean. |
+
+Source:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `chunk_id` | integer | The cited chunk. Valid for the current ingestion of the corpus only. |
+| `document_id` | string | Stable identifier of the document. |
+| `document_title` | string | Display title. |
+| `page` | integer or null | Page number for a PDF, sheet position for a workbook, null for a Word file. |
+| `chunk_index` | integer | Position of the chunk within its page, sheet or file. |
+| `version_number` | integer | Version of the document the chunk belongs to. |
+| `source_type` | string | `school`, `general`, `template`, `approved_faq` or `project_file`. |
+| `collection` | string or null | `school` or `general`. |
+| `attribution` | string or null | The source's ownership notice. |
+| `usage_conditions` | string or null | The source's stated terms and the project's basis for using it. |
+
+Show `attribution` and `usage_conditions` wherever a source is displayed.
+
+The chunk's text and the stored file path are not returned. There are no relevance scores, because retrieval does not produce any.
+
+**Declining is not an error.** The status is 200, `insufficient_context` is `true`, `sources` is empty and `limitation` says why.
+
+```json
+{
+  "answer": "The paper introduces four stages of meeting management: planning, preparation, process management, and follow-up.",
+  "sources": [
+    {
+      "chunk_id": 50,
+      "document_id": "pm-general/got-to-have-meeting",
+      "document_title": "GotToHaveMeeting.pdf",
+      "page": 2,
+      "chunk_index": 1,
+      "version_number": 1,
+      "source_type": "general",
+      "collection": "general",
+      "attribution": "Copyright ©2005 …",
+      "usage_conditions": "Source-stated terms: …"
+    }
+  ],
+  "insufficient_context": false,
+  "evidence_level": "sufficient",
+  "limitation": null,
+  "retrieved_chunk_ids": [50, 54, 55, 63, 68],
+  "rejected_citations": [],
+  "conversation_id": "6f1c…",
+  "message_id": "a2…",
+  "retrieval_query": "What stages does the white paper on productive meetings break meeting management into?"
+}
+```
+
+With a conversation:
+
+- The question and the answer are stored as two messages when the answer is returned. A declined question is an answer and is stored. A question that ends in an error stores nothing.
+- If the answer cannot be stored it is not returned: the response is `storage_unavailable`, so that the page and the stored conversation never disagree. The same holds if the conversation was deleted while the model was writing: `conversation_not_found`.
+- A conversation that is not the caller's, does not exist or is not a UUID is `conversation_not_found` (404), before any model is called.
+- An untitled conversation takes its first question's first 80 characters as its title.
+- A follow-up takes one more model call than a first question, and a rewrite that cannot be used after all attempts is `invalid_model_output`.
+
+### `POST /ask/events`
 
 The same request as `POST /ask`, including `conversation_id`. The response is a stream of server-sent events (`Content-Type: text/event-stream`) that reports what the server is doing and ends with the answer or an error.
 
@@ -522,9 +375,9 @@ Each event has an `event:` line and one `data:` line holding a JSON object:
 
 | `stage` | Meaning |
 |---|---|
-| `searching` | Retrieving passages from the documents. |
+| `searching` | Retrieving passages from the documents. Sent as soon as work starts; for a follow-up it includes turning the question into a self-contained one. |
 | `reading` | The model has been given the passages and has not started its answer. |
-| `writing` | The model is writing its answer. |
+| `writing` | The model has produced the first piece of its reply. |
 | `checking_citations` | The answer is being checked against the retrieved passages. |
 
 `attempt` starts at 1 and rises when the model is asked again because its output could not be used; `reading`, `writing` and `checking_citations` then repeat. A stage may be skipped. A client must ignore a stage or an event it does not know.
@@ -533,7 +386,9 @@ Exactly one of `answer` and `error` is sent, and nothing follows it. A stream th
 
 **No answer text is sent before `answer`.** The citation check and the rule for declining run after the model has finished and can discard what it wrote, so there is nothing partial that would be safe to show.
 
-A comment line (`: keep-alive`) is sent at least every 15 seconds so that proxies keep the connection open. If the client closes the connection while the question is still queued, the question is dropped. Once it is being answered it runs to the end, and with a `conversation_id` it is stored.
+A comment line (`: keep-alive`) is sent at least every 15 seconds so that proxies keep the connection open. If the client closes the connection while the question is still queued, the question is dropped and does not count towards the user's limit. Once it is being answered it runs to the end, and with a `conversation_id` it is stored: read the conversation to find the answer.
+
+The response has `Cache-Control: no-store` and `X-Accel-Buffering: no`. A proxy in front must not buffer it.
 
 ```
 event: queued
@@ -555,37 +410,9 @@ event: answer
 data: {"answer": "…", "sources": [], "insufficient_context": false, "…": "…"}
 ```
 
-### Queue and rate limit (item 8)
+**How the stages are known.** The server watches the calls to the model from outside; the code that retrieves, generates and checks citations is the code `POST /ask` runs, unchanged. `writing` needs the model's reply as a stream, which only this route requests from Ollama. The pieces of that stream are joined on the server and handed to the same checks; none is forwarded.
 
-Today a question that arrives when `AIPM_API_MAX_CONCURRENT` questions are being answered is refused with `busy`. Planned: it waits in a queue instead.
-
-- `POST /ask` waits in the queue and then answers; the response is the same, later. The position is not visible on this route.
-- `POST /ask/events` reports the position with `queued` events.
-- `busy` (503, with `Retry-After`) stays, and now means the queue is full.
-- A user may have one question waiting or being answered at a time. Another is refused with `question_in_progress`. This also keeps the turns of a conversation in order.
-- Each user may ask a limited number of questions in a period. One over the limit is refused with `rate_limited`.
-
-| Status | `code` | Meaning | Retry? |
-|---|---|---|---|
-| 503 | `busy` | The queue is full. Has a `Retry-After` header in seconds. | Yes |
-| 409 | `question_in_progress` | This user already has a question waiting or being answered, or, for `DELETE /conversations/{id}`, the conversation has one. | When that question has finished |
-| 429 | `rate_limited` | This user has asked too many questions. Has a `Retry-After` header in seconds, after which one more is accepted. | Yes, after that time |
-
-Only `POST /ask` and `POST /ask/events` count towards the limit and the queue. A question refused with any 4xx status or with `busy` does not count.
-
-Abandoning `POST /ask` does not end the question: the user's next one is refused with `question_in_progress` until it has finished. Use `POST /ask/events` to be able to leave the queue.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `AIPM_API_MAX_QUEUE` | `8` | Questions that may wait. `0` restores the immediate refusal. |
-| `AIPM_API_RATE_LIMIT` | `20` | Questions a user may ask per period. `0` turns the limit off. |
-| `AIPM_API_RATE_PERIOD_S` | `3600` | The period, in seconds. |
-
-The defaults are proposals; the pull request that builds this item sets them from the load test and records them here. How `AIPM_API_MAX_CONCURRENT` relates to Ollama's `OLLAMA_NUM_PARALLEL` and to memory is documented there too.
-
-### Library (item 9)
-
-#### `GET /documents`
+### `GET /documents`
 
 The approved documents the assistant can answer from, by title. Read-only. Takes `limit`, `cursor` and an optional `collection` (`school` or `general`). Status 200:
 
@@ -614,7 +441,281 @@ The approved documents the assistant can answer from, by title. Read-only. Takes
 
 Only approved documents with a searchable version are listed: the documents `POST /ask` can cite. No chunk text, no file path and no way to download a document. Show `attribution` and `usage_conditions` wherever a document is displayed.
 
-Errors: `invalid_request`; 503 `retrieval_unavailable` when the knowledge database cannot be read; and those of sign-in.
+- **Order.** By title without regard to case, then by `document_id`. Two documents may share a title.
+- **`file_type`** is `"pdf"`, `"docx"`, `"xlsx"` or `"other"`. It is taken from the extension of the stored file inside the database; the path itself is never read out.
+- **`collection`** is never null in practice, because only shared documents are listed. A file that belongs to one user's project is not listed to anyone, approved or not. (No project file exists today, and the assistant has no project scope yet.)
+- **Everyone signed in sees the same list.** It is read through the read-only connection of the knowledge database, is not rate limited, and does not wait in the question queue.
+- `limit` is 1 to 100, default 20. A `cursor` belongs to the `collection` it was issued with.
+
+Errors: 422 `invalid_request`; 503 `retrieval_unavailable` when the knowledge database cannot be read; and those of sign-in.
+
+### The queue and the limits
+
+A question on `POST /ask` or `POST /ask/events` is answered at once if one of the `AIPM_API_MAX_CONCURRENT` slots is free. Otherwise it waits in a queue, first come first served.
+
+- `POST /ask` waits and then answers; the response is the same, later. The position is not visible on this route.
+- `POST /ask/events` reports the position with `queued` events.
+- When `AIPM_API_MAX_QUEUE` questions are already waiting, one more is refused with `busy`.
+- **One question per user at a time.** A user with a question waiting or being answered may not send another: `question_in_progress`. This also keeps the turns of a conversation in order. While it lasts, the conversation it belongs to cannot be deleted either.
+- **A limit per user.** Each user may ask `AIPM_API_RATE_LIMIT` questions in any `AIPM_API_RATE_PERIOD_S` seconds. One over is refused with `rate_limited`, with a `Retry-After` header saying after how many seconds one more is accepted.
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 503 | `busy` | The queue is full. Has a `Retry-After` header in seconds. | Yes |
+| 409 | `question_in_progress` | This user already has a question waiting or being answered, or, for `DELETE /conversations/{id}`, the conversation has one. | When that question has finished |
+| 429 | `rate_limited` | This user has asked too many questions. Has a `Retry-After` header in seconds. | Yes, after that time |
+
+A request is checked in this order, and the first refusal wins: sign-in; the shape of the request and the question (422); the conversation (404); `question_in_progress`; `rate_limited`; `busy`.
+
+Only a question that gets a slot or a place in the queue counts towards the limit. One refused with any status does not, and neither does one that left the queue before its turn. Other routes are not limited.
+
+Abandoning `POST /ask` does not end the question: the user's next one is refused with `question_in_progress` until it has finished. On `POST /ask/events`, closing the connection while still queued drops the question; once it is being answered it runs to the end.
+
+**With sign-in disabled** every request is the same local developer, so the per-user rules (`question_in_progress` and `rate_limited`) are off. The queue and `busy` still apply.
+
+The queue and the counts are in the memory of the one server process. They are empty after a restart.
+
+### Errors
+
+Every error, from any route, has this body:
+
+```json
+{"error": {"code": "model_unavailable", "message": "…", "request_id": "…"}}
+```
+
+Branch on `code`. `message` is fixed text for display or logging, except for `invalid_request` and `invalid_question`, where it says what to correct. It never contains a host, a user name or a driver's message; those are in the server log under the `request_id`.
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 401 | `unauthenticated` | No valid token. See [Sign-in](#sign-in). | After signing in again |
+| 403 | `forbidden` | This account may not sign in, or may not use this route (the admin list). | No |
+| 503 | `auth_unavailable` | Tokens cannot be checked right now. | Later |
+| 503 | `storage_unavailable` | The application database could not be read or written. Nothing was stored. | Later |
+| 404 | `conversation_not_found` | No such conversation, or it is not this user's. | No |
+| 404 | `message_not_found` | No such answer, it is not this user's, or it is a question. | No |
+| 422 | `invalid_request` | Body is not JSON, a field is missing, of the wrong type or unknown, or `k` is out of range. | No |
+| 422 | `invalid_question` | The question is blank or too long. | No |
+| 409 | `question_in_progress` | This user already has a question waiting or being answered. | When it has finished |
+| 429 | `rate_limited` | This user has asked too many questions. Has a `Retry-After` header in seconds. | After that time |
+| 503 | `busy` | The queue is full. Has a `Retry-After` header in seconds. | Yes |
+| 503 | `model_unavailable` | Ollama is not running, timed out, cannot load the model or does not have it. `GET /ready` says which. | Later |
+| 503 | `retrieval_unavailable` | The database could not be searched. | Later |
+| 502 | `invalid_model_output` | The model gave no valid, citable answer after all attempts. | Maybe; the same question may succeed |
+| 502 | `invalid_citation` | A citation did not match a retrieved chunk at the final check. No answer is returned. | Maybe |
+| 502 | `generation_failed` | Generation failed in another way. | Maybe |
+| 500 | `configuration_error` | A server setting is invalid. | No |
+| 500 | `internal_error` | Anything unexpected. | No |
+| 404, 405 | `not_found`, `method_not_allowed` | | No |
+
+None of the 5xx codes says anything about the documents. Do not show them as "no answer found".
+
+### `GET /health`
+
+Always `200 {"status": "ok"}` while the process runs. It touches neither the database nor the model, and it is the only route that needs no token. Use it to tell whether the server is up.
+
+### `GET /ready`
+
+Whether a question can be answered now. 200 when every check passes, 503 otherwise, with the same body shape:
+
+```json
+{
+  "status": "ready",
+  "checks": {"database": {"ok": true}, "model": {"ok": true}, "storage": {"ok": true}},
+  "corpus": {"documents": 42, "chunks": 193},
+  "model": "gemma4:e2b-it-qat"
+}
+```
+
+- `status`: `"ready"` or `"not_ready"`.
+- `checks.database`: the database can be read and at least one approved document is searchable. On failure, `{"ok": false, "reason": "…"}`.
+- `checks.model`: Ollama has the model loaded in memory, with the context window questions use. On failure, `{"ok": false, "reason": "…"}`.
+- `checks.storage`: the [application database](app-database.md) can be reached and has been migrated. On failure, `{"ok": false, "reason": "…"}`.
+- `corpus`: approved documents and their searchable chunks (latest versions), or null when the database cannot be read.
+- `model`: the configured model tag.
+
+Ready means four things have just been verified: the database can be read, at least one approved document is searchable, the model is in memory, and the application database can be used. It does not promise that the model's answer to a particular question will be usable; that is `invalid_model_output`, and it depends on the question.
+
+The model check asks Ollama to load the model and waits until it has. Being installed is not enough: a model that needs more memory than the machine has free is installed and cannot answer, and is reported as not ready. Nothing is generated or downloaded.
+
+| `checks.model.reason` | Meaning |
+|---|---|
+| `the model server cannot be reached` | Ollama is not running, or not at `AIPM_GEN_HOST`. |
+| `the model is not installed` | Run `ollama pull` for the model. |
+| `the model server could not load the model` | Ollama has the model and could not load it, typically for lack of memory. Ollama's own message is in the server log. |
+| `the model did not load in time` | Loading took longer than `AIPM_GEN_REQUEST_TIMEOUT_S`. |
+| `the 'ollama' package is not installed` | Run `uv sync --extra llm`. |
+
+| `checks.storage.reason` | Meaning |
+|---|---|
+| `the application database cannot be reached` | It is not running, or the settings do not point at it. |
+| `the application database has not been migrated` | Run its migrations; see [app-database.md](app-database.md). |
+
+Nothing is stored yet, so a question can still be answered while this check fails. It is reported now because the planned routes depend on it.
+
+Two consequences of loading the model:
+
+- **The first call can be slow.** A loaded model answers the check in milliseconds. One that is not loaded takes as long as loading does (about 13 seconds for the default model on the development laptop), which is what the first question would otherwise wait for. Allow for that in a client's timeout.
+- **It keeps the model in memory.** Ollama unloads a model that has been idle for a few minutes. Each `/ready` call counts as use, so polling it keeps the model loaded.
+
+## Timing
+
+A question takes as long as the model does. On the development laptop the two manual questions took 20 and 64 seconds. The worst case is three model attempts of `AIPM_GEN_REQUEST_TIMEOUT_S` (180 seconds) each, and for a follow-up three more, for the rewrite, before them. A client should allow for that and show progress; there is no streaming. Closing the connection does not stop the work or free the slot.
+
+## Concurrency
+
+Three settings decide how many questions are worked on at once, and they are in two different programs:
+
+| Setting | Where | What it limits |
+|---|---|---|
+| `AIPM_API_MAX_CONCURRENT` (default 2) | this API | Questions past the queue at one time: being searched for, sent to the model, or checked. |
+| `AIPM_API_MAX_QUEUE` (default 8) | this API | Questions waiting for one of those slots. |
+| `OLLAMA_NUM_PARALLEL` | the Ollama server | Requests the model processes at the same time. Ollama's documentation gives the default as 1, except on its MLX backend on Apple hardware, where it is chosen from available memory. |
+
+How they relate:
+
+- **A slot is not a model call in progress.** With `AIPM_API_MAX_CONCURRENT` above `OLLAMA_NUM_PARALLEL`, the extra questions do their retrieval, send their request, and then wait inside Ollama, which queues requests and processes them in order. The asker waits just as long; the only gain is that retrieval overlaps the model call of the question in front.
+- **Waiting inside Ollama is the worse place to wait.** The API's queue reports a position and lets an asker leave; Ollama's does neither. And each model call has `AIPM_GEN_REQUEST_TIMEOUT_S` (180 seconds), which keeps running while the request waits inside Ollama. Behind enough slow answers a waiting question fails with `model_unavailable` although nothing is wrong.
+- **So keep `AIPM_API_MAX_CONCURRENT` at or just above `OLLAMA_NUM_PARALLEL`,** and let the API's queue hold the rest.
+- **Raising `OLLAMA_NUM_PARALLEL` costs memory.** Ollama's documentation: "Parallel request processing for a given model results in increasing the context size by the number of parallel requests", and it gives the example that a 2K context with 4 parallel requests becomes an 8K context. This API asks for an 8,192-token context (`AIPM_GEN_NUM_CTX`), so `OLLAMA_NUM_PARALLEL=4` means a 32,768-token context held in memory for the one model. Ollama allows parallel processing only "if there is sufficient available memory when the model is loaded". How much memory that is for this model has not been measured here.
+- **Parallel is not the same as faster.** On one machine, two answers generated at once share the same processor or GPU. Whether throughput rises is a question for the load test on the deployment hardware.
+- **Ollama has its own queue limit,** `OLLAMA_MAX_QUEUE` (default 512), beyond which it answers 503; this API reports that as `model_unavailable`. With the API's queue in front it should never be reached.
+- **Searches still take turns** behind a lock, whatever the settings: see [How it is built](#how-it-is-built).
+
+### Measuring it
+
+`scripts/load_test.py` sends 1, 2, 4 and 8 questions at the same moment to a running API and reports the time per answer as the asker saw it, queueing included:
+
+```
+AIPM_AUTH_MODE=disabled uv run python -m scripts.serve            # one terminal, local only
+uv run python -m scripts.load_test --url http://127.0.0.1:8000    # another
+```
+
+It needs sign-in disabled, because a signed-in user may have only one question in progress. It asks one question first so that loading the model is not measured, stores nothing, and counts refusals separately instead of folding them into the timings.
+
+### One measurement, on the development laptop
+
+10 December 2026. An 8 GB Apple M1, Ollama 0.40.21 with `OLLAMA_NUM_PARALLEL` not set, `gemma4:e2b-it-qat` loaded at an 8,192-token context, queue of 8, sign-in disabled, the API served in-process without the application database. Eight different answerable questions; every question was answered, none refused.
+
+Seconds per answer as the asker saw it (fastest / median / slowest), and the time for the whole batch:
+
+| Questions at once | `AIPM_API_MAX_CONCURRENT=1` | batch | `AIPM_API_MAX_CONCURRENT=2` | batch |
+|---|---|---|---|---|
+| 1 | 7.9 | 8.0 s | 14.1 | 14.1 s |
+| 2 | 6.6 / 12.6 / 18.6 | 18.6 s | 7.8 / 9.7 / 11.7 | 11.7 s |
+| 4 | 8.4 / 22.0 / 30.1 | 30.1 s | 6.1 / 12.4 / 27.4 | 27.4 s |
+| 8 | 8.0 / 37.2 / 74.3 | 74.4 s | 10.0 / 24.8 / 34.6 | 34.6 s |
+
+What it shows, and what it does not:
+
+- **The queue works as intended.** With one slot, eight simultaneous questions were all answered, the last after 74 seconds; before the queue, seven of them would have been refused.
+- **Waiting grows with the number of askers.** With one slot the median wait roughly doubles each time the number of askers doubles.
+- **Two slots finished the batch of eight in about half the time** (35 seconds against 74). That is one run of each setting. A single question took 8 seconds in one run and 14 in the other, so the run-to-run variation is as large as some of the differences in the table, and this measurement cannot say why two slots were faster: overlapping retrieval, Ollama processing two requests at once, or chance.
+- **It says nothing about the deployment hardware,** which is not chosen. The defaults (2 slots, 8 waiting, 20 questions per user per hour) are the proposals of the contract and were not tuned from this. Run the script on the machine that will serve students, more than once per setting, before changing them.
+## Ingestion
+
+There is deliberately no route that ingests, approves or deletes a document, and a test fails if one is added. The corpus is admitted only by `scripts/ingest_corpus.py`, against the reviewed approvals (see [ingestion.md](ingestion.md)), and the serving role cannot write.
+
+A running server needs no restart after ingestion. Vector search reads the database on every question, the BM25 index is rebuilt when the searchable chunks change, and every chunk is checked again against the database before it is returned. Tests ingest a document, replace it with a new version, withdraw its approval and delete it, each time against a running API.
+
+## How it is built
+
+`aipm_rag/api.py`, with FastAPI.
+
+- **Two databases, never one session.** Retrieval reads the knowledge database through its read-only sessions. What the API stores goes to the application database through separate sessions that are refused the knowledge database by name.
+- **Sign-in runs before routing**, as middleware inside CORS: a preflight needs no token, a refusal still carries the CORS headers a browser needs to read it, and an unknown path is refused like any other.
+- **One pipeline per process**, built at startup. A pipeline that is not restricted to approved documents is refused at startup, and again by `answer` on every question.
+- **Questions run on worker threads.** Searches take turns behind a lock, because the tokenizers of the embedding model and the reranker must not be used by two threads at once. Model calls run in parallel up to `AIPM_API_MAX_CONCURRENT`. A question over the limit waits in a bounded queue (`aipm_rag.api_queue`); see [Concurrency](#concurrency). An event stream runs on the event loop and holds no worker thread while it waits.
+- **Logging.** One line per question: request ID, status, error code or evidence level, counts and duration. The question and the answer are not logged. For an expected failure only the types of the exceptions are logged, not their messages.
+
+## Tests
+
+`tests/test_api.py` sends real HTTP requests through the application to real retrieval and the real generation code on `aipm_rag_test`, with a scripted model. It covers answers, declining, each error code, disclosure of hosts and users, the concurrency limit, readiness, startup refusals, CORS, ingestion reaching a running server, and that nothing is written. It runs with sign-in disabled; `tests/test_auth.py` covers sign-in, with tokens it signs itself. `tests/test_conversations.py` covers conversations with two signed-in students and an admin: one student cannot read, list or delete another's, a missing conversation and someone else's are answered identically, and every SQL statement that touches conversations names the owner. `tests/test_progress.py` covers the event stream: the order of stages, that answer text appears only in the final event, that an answer discarded by the citation check is never sent, and, with a real server and a closed connection, that a question is still answered and stored. `tests/test_feedback.py` does the same for ratings, and checks that a student is refused the admin list before anything is read and that the list selects no identity.
+
+`tests/test_live_api.py` is opt-in and skipped in a normal run. It runs the application as `scripts.serve` does, against the knowledge corpus and a real model, and checks that `/ready` and `/ask` agree:
+
+```
+AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py -v -s
+```
+
+## Known limits
+
+- **Sign-in is not yet run against a real tenant.** The queue and the per-user limits are in one process's memory: they reset on restart, and the limits count questions, not failed sign-ins. The server listens on `127.0.0.1` by default; `scripts.serve` logs a warning when `--host` is not a local address, and refuses one when sign-in is disabled. TLS must come from a proxy in front. CORS is not access control; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
+- **One process.** `scripts.serve` runs a single worker. Each further worker would load its own models and its own BM25 index.
+- **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
+- **Readiness loads the model.** See `GET /ready`.
+- **Follow-ups have one unvalidated evaluation.** See [followup-evaluation.md](followup-evaluation.md). In it a complete question was often reworded, and one French question was translated into English and answered in English; `retrieval_query` shows what was searched for.
+- **Answer text is never streamed;** see [`POST /ask/events`](#post-askevents).
+- **The defaults for the queue and the limits are proposals.** They were not derived from the deployment hardware, which is not chosen yet; see [Concurrency](#concurrency).
+- **No retrieval-only route.**
+
+## Planned
+
+**Every item in this section is now built**, each in its own pull request, and described under [Contract](#contract). The section stays as the record of what was planned: it is the contract the frontend was developed against with a mock, written before the code.
+
+This section does not change silently. After it is merged, any change to a shape, a status or a code here is made in a pull request that says so in its title and adds a line to [Changes to the planned contract](#changes-to-the-planned-contract).
+
+| # | Item | Routes | Status |
+|---|---|---|---|
+| 1 | Application database | none; `GET /ready` gains `checks.storage` | Built; see [`GET /ready`](#get-ready) and [app-database.md](app-database.md) |
+| 2 | Microsoft sign-in | every route except `GET /health`; `GET /me` | Built; see [Sign-in](#sign-in) and [sign-in.md](sign-in.md). Not yet run against a real tenant |
+| 3 | Conversations | `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | Built; see [Conversations](#conversations) |
+| 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Built; see [`POST /ask`](#post-ask). Evaluated once, unvalidated: [followup-evaluation.md](followup-evaluation.md) |
+| 5 | Follow-up evaluation | none | Planned |
+| 6 | Feedback | `PUT`, `DELETE /messages/{id}/feedback`; `GET /admin/feedback` | Built; see [Feedback](#feedback) |
+| 7 | Progress events | `POST /ask/events` | Built; see [`POST /ask/events`](#post-askevents) |
+| 8 | Queue and rate limit | changes `busy`; adds `rate_limited`, `question_in_progress` | Built; see [The queue and the limits](#the-queue-and-the-limits) |
+| 9 | Library | `GET /documents` | Built; see [`GET /documents`](#get-documents) |
+
+### Conventions for the planned routes
+
+These hold for every planned route, and add to the rules under [Contract](#contract) and [Errors](#errors), which stay as they are. They are already in force for the routes that are built: see [Identifiers, times and lists](#identifiers-times-and-lists).
+
+- **Identifiers** of conversations, messages and feedback are UUID strings. Treat them as opaque.
+- **Times** are ISO 8601 strings in UTC, for example `"2026-12-09T22:03:04Z"`.
+- **Strictness.** Unknown fields in a request body are refused and types are strict, as for `POST /ask`. Unknown query parameters are ignored.
+- **Additions.** A response may gain fields later. A client must ignore fields it does not know.
+- **Lists** take `limit` (1 to 100, default 20) and `cursor` as query parameters, and return the items with `next_cursor`: a string to pass as `cursor` for the next page, or null when there is no more. A cursor is opaque. A `limit` out of range or a cursor the server did not issue is `invalid_request`.
+- **Not yours looks like not there.** A conversation or message that belongs to someone else gets the same 404, with the same body, as one that does not exist.
+
+### Sign-in (item 2)
+
+Built: see [Sign-in](#sign-in) and [`GET /me`](#get-me) under Contract, and [sign-in.md](sign-in.md). The shapes are the ones this section specified.
+
+### Storage (item 1)
+
+Users, conversations, messages and feedback are kept in a separate application database, with its own role and its own migrations. The knowledge database and its read-only serving role are unchanged, and nothing in the API writes to the knowledge database.
+
+Built: `GET /ready` has the check `checks.storage`, documented under [`GET /ready`](#get-ready).
+
+Still planned, because no route stores anything yet: a route that needs stored data when the application database cannot be used returns:
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 503 | `storage_unavailable` | The application database could not be read or written. Nothing was stored. | Later |
+
+### Conversations (item 3)
+
+Built: see [Conversations](#conversations) under Contract. The shapes are the ones this section specified.
+
+### Follow-up questions (item 4)
+
+Built: see [`POST /ask`](#post-ask) under Contract and [Follow-up questions](assistant.md#follow-up-questions). The shapes are the ones this section specified.
+
+### Feedback (item 6)
+
+Built: see [Feedback](#feedback) under Contract. The shapes are the ones this section specified.
+
+### Progress events (item 7)
+
+Built: see [`POST /ask/events`](#post-askevents) under Contract.
+
+### Queue and rate limit (item 8)
+
+Built: see [The queue and the limits](#the-queue-and-the-limits) under Contract, and [Concurrency](#concurrency) for how the settings relate to Ollama's.
+
+### Library (item 9)
+
+Built: see [`GET /documents`](#get-documents) under Contract.
 
 ### All planned codes
 
@@ -638,4 +739,11 @@ Added to the table under [Errors](#errors). The body shape is the same.
 
 | Date | Change | Pull request |
 |---|---|---|
-| 2026-12-09 | First version. | this one |
+| 2026-12-09 | First version. | #43 |
+| 2026-12-10 | Library built. **One addition:** `file_type` may also be `"other"`, for a stored file whose extension is not one of the three; no such document exists today. Made explicit, not changed: the order, that project files are never listed, and the bounds of `limit`. | the library pull request |
+| 2026-12-10 | Queue and limits built as specified; `queued` is now sent. Made explicit, not changed: the order of the checks; a question that leaves the queue does not count; with sign-in disabled the per-user rules are off; `DELETE /conversations/{id}` returns `question_in_progress` only for the caller's own question. The defaults (8, 20, 3600) are unchanged and still proposals: the deployment hardware is not chosen. | the queue pull request |
+| 2026-12-10 | Progress events built as specified, without `queued`, which needs the queue of item 8. Made explicit, not changed: `searching` is sent when work starts and covers the rewrite of a follow-up; `writing` is the model's first piece of output; a client that leaves does not stop a question that has started. | the progress events pull request |
+| 2026-12-10 | Feedback built as specified. Made explicit, not changed: a reason is stored trimmed; rating again keeps `created_at`; the admin list is ordered by `created_at`; an admin cannot rate a student's answer. | the feedback pull request |
+| 2026-12-10 | Follow-ups built as specified. Added, not changed: the stored `answer` of a message is the full response body, so it includes `conversation_id`, `message_id` and `retrieval_query`; and `conversation_not_found` is also returned when a conversation is deleted while its question is being answered. | the follow-up pull request |
+| 2026-12-09 | Conversations built as specified. Made explicit, not changed: identifiers are lower-case UUIDs with hyphens, and times are to the second. `DELETE /conversations/{id}` does not yet return `question_in_progress`; that arrives with item 8. | the conversations pull request |
+| 2026-12-09 | `GET /me` documents `storage_unavailable` among its errors: it stores the user, so it needs the application database. No shape changed. | the sign-in pull request |

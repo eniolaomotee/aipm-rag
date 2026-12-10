@@ -108,21 +108,28 @@ def test_a_question_is_answered_with_sources_from_the_database(pipeline):
     ]
 
 
+NOT_STORED = {"conversation_id": None, "message_id": None, "retrieval_query": CHARTER_QUESTION}
+
+
 def test_the_response_is_exactly_what_the_assistant_returns(pipeline):
     charter = chunk_of(pipeline, "pm-general/charter", CHARTER_QUESTION)
     direct = answer(CHARTER_QUESTION, pipeline, config=CONFIG, client=cite(charter.chunk_id))
 
     response = ask(serve_with(pipeline, cite(charter.chunk_id)))
 
-    # Tuples become lists in JSON; nothing else differs.
-    assert response.json() == AskResponse(**direct.to_dict()).model_dump()
-    assert set(response.json()) == {field.name for field in dataclasses.fields(AssistantAnswer)}
+    # Tuples become lists in JSON. The assistant's fields are unchanged; the
+    # API adds where the answer was stored (nowhere, here) and what was
+    # searched for (the question itself, for a first question).
+    assert response.json() == AskResponse(**direct.to_dict(), **NOT_STORED).model_dump()
+    assert set(response.json()) == {
+        field.name for field in dataclasses.fields(AssistantAnswer)
+    } | set(NOT_STORED)
 
 
 def test_the_documented_schema_has_the_assistants_fields():
     assert set(AskResponse.model_fields) == {
         field.name for field in dataclasses.fields(AssistantAnswer)
-    }
+    } | set(NOT_STORED)
     assert set(SourceResponse.model_fields) == {
         field.name for field in dataclasses.fields(Source)
     }
@@ -479,6 +486,8 @@ def test_a_question_beyond_the_limit_is_refused_at_once_and_the_slot_is_given_ba
     pipeline, monkeypatch
 ):
     monkeypatch.setenv("AIPM_API_MAX_CONCURRENT", "1")
+    # No queue: the behaviour before there was one. The queue is in test_queue.
+    monkeypatch.setenv("AIPM_API_MAX_QUEUE", "0")
     charter = chunk_of(pipeline, "pm-general/charter", CHARTER_QUESTION)
     client = WaitingClient(model_reply(citations=[str(charter.chunk_id)]))
     http = serve_with(pipeline, client)
@@ -773,7 +782,7 @@ def test_a_generation_setting_that_cannot_be_parsed_stops_startup(pipeline, monk
         create_app(pipeline=pipeline, client=cite(1))
 
 
-def test_the_api_offers_only_reading_routes(pipeline):
+def test_the_api_has_no_route_that_changes_the_documents(pipeline):
     app = create_app(pipeline=pipeline, client=cite(1), config=CONFIG)
 
     routes = {
@@ -783,15 +792,34 @@ def test_the_api_offers_only_reading_routes(pipeline):
         if method not in ("HEAD", "OPTIONS")
     }
 
-    # No route ingests, approves or deletes. Adding one must be deliberate.
+    # No route ingests, approves or deletes a document. Adding a route must
+    # be deliberate, and one that writes may only write to the application
+    # database (see test_app_database and test_conversations).
     assert routes == {
         ("POST", "/ask"),
+        # The same question, answered as a stream of progress events.
+        ("POST", "/ask/events"),
         ("GET", "/health"),
         ("GET", "/ready"),
+        # Who the caller is. Stores the user in the application database,
+        # never anything in the knowledge database.
+        ("GET", "/me"),
+        # The caller's own conversations, in the application database.
+        ("POST", "/conversations"),
+        ("GET", "/conversations"),
+        ("GET", "/conversations/{conversation_id}"),
+        ("DELETE", "/conversations/{conversation_id}"),
+        # The caller's rating of one of their own answers, and, for an admin,
+        # every rating. In the application database.
+        ("PUT", "/messages/{message_id}/feedback"),
+        ("DELETE", "/messages/{message_id}/feedback"),
+        ("GET", "/admin/feedback"),
+        # The approved documents, read through the read-only connection.
+        ("GET", "/documents"),
+        # Served here because sign-in is disabled in these tests.
         ("GET", "/openapi.json"),
         ("GET", "/docs"),
         ("GET", "/docs/oauth2-redirect"),
-        ("GET", "/redoc"),
     }
 
 
@@ -893,11 +921,16 @@ def test_the_serve_command_warns_when_it_listens_beyond_this_machine(
 
     monkeypatch.setattr(serve, "build_pm_assistant", lambda: pipeline)
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: None)
+    # Listening elsewhere is only possible with sign-in configured.
+    monkeypatch.setenv("AIPM_AUTH_MODE", "entra")
+    monkeypatch.setenv("AIPM_AUTH_TENANT_ID", "11111111-2222-3333-4444-555555555555")
+    monkeypatch.setenv("AIPM_AUTH_AUDIENCE", "api://aipm-test-audience")
+    monkeypatch.setenv("AIPM_AUTH_ALLOWED_DOMAINS", "school.example")
 
     with caplog.at_level(logging.WARNING, logger="scripts.serve"):
         assert serve.main(["--host", host]) == serve.EXIT_OK
 
-    assert ("no authentication" in caplog.text) is warned
+    assert ("no rate limit" in caplog.text) is warned
 
 
 def test_the_default_model_can_be_overridden_from_the_environment(monkeypatch):

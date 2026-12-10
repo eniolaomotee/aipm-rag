@@ -3,11 +3,14 @@
     uv run python -m scripts.serve
 
     POST /ask     {"question": "...", "k": 5}  ->  the answer and its sources
-    GET  /health  the process is up
+    GET  /health  the process is up; the only route that needs no token
+    GET  /me      who the caller is
+    /conversations  the caller's own conversations (aipm_rag.api_conversations)
     GET  /ready   the corpus can be searched and the model is loaded
 
 This module holds no retrieval logic and no prompt. `POST /ask` calls
-`aipm_rag.assistant.answer` and returns what it returns; everything about
+`aipm_rag.assistant.answer` (through `aipm_rag.followup` when the question
+continues a conversation) and returns what it returns; everything about
 which documents may be searched is decided in `aipm_rag.serving`, exactly as
 for `scripts.ask`. Nothing here writes to the knowledge database, and there
 is deliberately no route that ingests, approves or deletes a document. What
@@ -17,8 +20,11 @@ that cannot reach the corpus; see `aipm_rag.app_database`.
 Needs the optional dependency: uv sync --extra api
 """
 
+import asyncio
+import importlib.util
 import logging
 import os
+import queue
 import threading
 import time
 from collections.abc import Callable
@@ -28,7 +34,8 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -42,12 +49,43 @@ from aipm_rag.assistant import (
     InvalidGenerationOutputError,
     ModelUnavailableError,
     RetrievalError,
-    answer,
     build_pm_assistant,
 )
 from aipm_rag.retrieval.pipeline import FROZEN_BASELINE
 from aipm_rag.app_database import open_app_engine, storage_problem
+from aipm_rag.api_conversations import register as register_conversations
+from aipm_rag.api_feedback import register as register_feedback
+from aipm_rag.api_library import register as register_library
+from aipm_rag.api_queue import Busy, QuestionInProgress, QuestionQueue, RateLimited
+from aipm_rag.api_progress import (
+    KEEPALIVE,
+    KEEPALIVE_S,
+    SEARCHING,
+    ProgressClient,
+    first_token_client,
+    sse,
+)
+from aipm_rag.app_store import (
+    ConversationNotFound,
+    InvalidCursor,
+    MessageNotFound,
+    StorageUnavailable,
+    StoredConversation,
+    append_turn,
+    as_uuid,
+    get_conversation,
+    remember_user,
+)
+from aipm_rag.auth import (
+    Authenticator,
+    AuthSettings,
+    AuthUnavailable,
+    Forbidden,
+    Principal,
+    Unauthenticated,
+)
 from aipm_rag.database import create_session_factory
+from aipm_rag.followup import Turn, answer_in_conversation, check_before_answering
 from aipm_rag.serving import searchable_corpus
 
 logger = logging.getLogger(__name__)
@@ -59,10 +97,22 @@ MAX_K = FROZEN_BASELINE.candidate_k
 MAX_CONCURRENT_SETTING = "AIPM_API_MAX_CONCURRENT"
 CORS_ORIGINS_SETTING = "AIPM_API_CORS_ORIGINS"
 DEFAULT_MAX_CONCURRENT = 2
+MAX_QUEUE_SETTING = "AIPM_API_MAX_QUEUE"
+RATE_LIMIT_SETTING = "AIPM_API_RATE_LIMIT"
+RATE_PERIOD_SETTING = "AIPM_API_RATE_PERIOD_S"
+# Questions that may wait for a slot. 0: refuse at once, as before the queue.
+DEFAULT_MAX_QUEUE = 8
+# Questions one user may ask per period. 0: no limit.
+DEFAULT_RATE_LIMIT = 20
+DEFAULT_RATE_PERIOD_S = 3600
 # What a refused caller is told to wait, in seconds, before trying again.
 BUSY_RETRY_AFTER_S = 10
+# How often an event stream looks for its next event, in seconds.
+STREAM_POLL_S = 0.05
 
 REQUEST_ID_HEADER = "X-Request-ID"
+# The one route that needs no token.
+PUBLIC_PATH = "/health"
 
 
 # --- What goes over the wire --------------------------------------------------
@@ -78,6 +128,9 @@ class AskRequest(BaseModel):
 
     question: str
     k: int = Field(default=DEFAULT_K, ge=1, le=MAX_K)
+    # One of the caller's conversations. The question is answered as its
+    # next turn and stored in it.
+    conversation_id: str | None = None
 
 
 class SourceResponse(BaseModel):
@@ -102,6 +155,19 @@ class AskResponse(BaseModel):
     limitation: str | None
     retrieved_chunk_ids: list[int]
     rejected_citations: list[str]
+    # Where the answer was stored, if it was.
+    conversation_id: str | None
+    message_id: str | None
+    # What was searched for: the question, or the self-contained question a
+    # follow-up was turned into.
+    retrieval_query: str
+
+
+class MeResponse(BaseModel):
+    id: str
+    email: str
+    name: str | None
+    role: str
 
 
 class ErrorDetail(BaseModel):
@@ -122,13 +188,25 @@ class ErrorResponse(BaseModel):
 # its message is written by our own code and says what to correct.
 
 
-class Busy(Exception):
-    """Every slot for answering a question is taken."""
-
-
 _FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
     # Most specific first: the first match wins.
     (Busy, 503, "busy", "The assistant is answering other questions. Try again shortly."),
+    # One message each, whatever the reason: which check a token failed, or
+    # why an account is not allowed, is not the caller's to know.
+    (Unauthenticated, 401, "unauthenticated", "Sign in to use the assistant."),
+    (Forbidden, 403, "forbidden", "This account may not do this."),
+    (AuthUnavailable, 503, "auth_unavailable",
+     "Sign-in cannot be checked right now. Try again shortly."),
+    (StorageUnavailable, 503, "storage_unavailable",
+     "Stored data cannot be reached right now. Nothing was stored."),
+    # The same for a conversation that is someone else's and one that does
+    # not exist.
+    (ConversationNotFound, 404, "conversation_not_found", "No such conversation."),
+    (MessageNotFound, 404, "message_not_found", "No such answer."),
+    (QuestionInProgress, 409, "question_in_progress",
+     "A question is already waiting or being answered. Wait for it to finish."),
+    (RateLimited, 429, "rate_limited", "Too many questions for now. Try again later."),
+    (InvalidCursor, 422, "invalid_request", "cursor: not a cursor this server issued"),
     (ModelUnavailableError, 503, "model_unavailable",
      "The language model cannot be reached. This says nothing about the documents."),
     (InvalidCitationError, 502, "invalid_citation",
@@ -168,12 +246,21 @@ def _cause_names(error: BaseException) -> str:
     return " <- ".join(names)
 
 
-def _error_response(request: Request, status: int, code: str, message: str) -> JSONResponse:
+def _error_response(
+    request: Request, status: int, code: str, message: str, retry_after_s: int | None = None
+) -> JSONResponse:
     request_id = getattr(request.state, "request_id", None) or uuid4().hex
     headers = {REQUEST_ID_HEADER: request_id}
 
     if code == "busy":
         headers["Retry-After"] = str(BUSY_RETRY_AFTER_S)
+
+    if code == "rate_limited" and retry_after_s is not None:
+        # After this many seconds one more question is accepted.
+        headers["Retry-After"] = str(retry_after_s)
+
+    if code == "unauthenticated":
+        headers["WWW-Authenticate"] = "Bearer"
 
     return JSONResponse(
         {"error": {"code": code, "message": message, "request_id": request_id}},
@@ -182,26 +269,55 @@ def _error_response(request: Request, status: int, code: str, message: str) -> J
     )
 
 
+def earlier_turns(conversation: StoredConversation) -> list[Turn]:
+    """The turns of a stored conversation, as the rewrite of a follow-up is
+    shown them: what each turn searched for, and its answer unless the
+    assistant declined."""
+
+    return [
+        Turn(
+            question=message.answer.get("retrieval_query") or message.content,
+            answer=None if message.answer.get("insufficient_context") else message.content,
+        )
+        for message in conversation.messages or ()
+        if message.role == "assistant" and isinstance(message.answer, dict)
+    ]
+
+
 # --- Settings -----------------------------------------------------------------
 
 
-def max_concurrent_questions() -> int:
-    raw = os.environ.get(MAX_CONCURRENT_SETTING, "").strip()
+def _whole_number(setting: str, default: int, least: int) -> int:
+    raw = os.environ.get(setting, "").strip()
 
     if not raw:
-        return DEFAULT_MAX_CONCURRENT
+        return default
 
     try:
         value = int(raw)
     except ValueError:
-        value = 0
+        value = least - 1
 
-    if value < 1:
-        raise AssistantConfigurationError(
-            f"{MAX_CONCURRENT_SETTING} must be a whole number of at least 1."
-        )
+    if value < least:
+        raise AssistantConfigurationError(f"{setting} must be a whole number of at least {least}.")
 
     return value
+
+
+def max_concurrent_questions() -> int:
+    return _whole_number(MAX_CONCURRENT_SETTING, DEFAULT_MAX_CONCURRENT, 1)
+
+
+def question_queue() -> QuestionQueue:
+    """The queue and the limits, from the environment. Raises
+    AssistantConfigurationError for a value that is not a usable number."""
+
+    return QuestionQueue(
+        max_concurrent=max_concurrent_questions(),
+        max_queue=_whole_number(MAX_QUEUE_SETTING, DEFAULT_MAX_QUEUE, 0),
+        rate_limit=_whole_number(RATE_LIMIT_SETTING, DEFAULT_RATE_LIMIT, 0),
+        rate_period_s=_whole_number(RATE_PERIOD_SETTING, DEFAULT_RATE_PERIOD_S, 1),
+    )
 
 
 def cors_origins() -> list[str]:
@@ -319,6 +435,7 @@ def create_app(
     config: GenerationConfig | None = None,
     model_probe: Callable[[GenerationConfig], str | None] | None = None,
     storage=None,
+    auth: Authenticator | None = None,
 ) -> FastAPI:
     """The API as an ASGI application.
 
@@ -340,10 +457,31 @@ def create_app(
                  `aipm_rag.app_database`. `/ready` then reports it as
                  `checks.storage`. It is never the knowledge database:
                  retrieval keeps its own read-only sessions.
+    auth:        who may call. By default sign-in is enforced as the
+                 `AIPM_AUTH_*` settings say, and the server does not start
+                 if they are incomplete.
     """
 
     settings = _generation_settings(config)
-    slots = threading.BoundedSemaphore(max_concurrent_questions())
+
+    if auth is None:
+        # Raises AuthConfigurationError: no settings, no server.
+        auth = Authenticator(AuthSettings.from_env())
+
+    questions = question_queue()
+
+    def asker(request: Request):
+        """Who a question is counted against: the verified account. None with
+        sign-in disabled, where everyone is the same local developer and the
+        per-user rules would only get in the way."""
+
+        if not auth.enforced:
+            return None
+
+        identity = request.state.principal.identity
+
+        return (identity.tenant_id, identity.object_id)
+
 
     if model_probe is None and client is None:
         model_probe = ollama_model_problem
@@ -371,12 +509,45 @@ def create_app(
         "knowledge corpus, with cited sources.",
         version="0.1.0",
         lifespan=lifespan,
+        # The interactive documentation describes the whole API to anyone
+        # who asks, so it is served only while sign-in is switched off.
+        docs_url=None if auth.enforced else "/docs",
+        redoc_url=None,
+        openapi_url=None if auth.enforced else "/openapi.json",
     )
     app.state.pipeline = None
     app.state.storage = storage
+    app.state.keepalive_s = KEEPALIVE_S
+    app.state.questions = questions
+    app.state.asker = asker
 
     if pipeline is not None:
         install(app, pipeline)
+
+    # Middleware added later runs earlier. Sign-in is added first, so it is
+    # the innermost: the request ID exists when it refuses, CORS has already
+    # answered a preflight (which carries no token), and a refusal still
+    # gets the CORS headers a browser needs in order to read it.
+    @app.middleware("http")
+    async def sign_in(request: Request, call_next):
+        if request.url.path == PUBLIC_PATH:
+            return await call_next(request)
+
+        try:
+            # On a worker thread: fetching Microsoft's keys blocks.
+            request.state.principal = await run_in_threadpool(
+                auth.principal, request.headers.get("Authorization")
+            )
+        except (Unauthenticated, Forbidden, AuthUnavailable) as error:
+            status, code, message = describe_failure(error)
+            # Neither the token nor the address is logged.
+            logger.info(
+                "auth request_id=%s status=%s code=%s path=%s",
+                request.state.request_id, status, code, request.url.path,
+            )
+            return _error_response(request, status, code, message)
+
+        return await call_next(request)
 
     origins = cors_origins()
 
@@ -384,8 +555,8 @@ def create_app(
         app.add_middleware(
             CORSMiddleware,
             allow_origins=origins,
-            allow_methods=["GET", "POST"],
-            allow_headers=["Content-Type"],
+            allow_methods=["GET", "POST", "PUT", "DELETE"],
+            allow_headers=["Content-Type", "Authorization"],
             expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
         )
 
@@ -411,6 +582,24 @@ def create_app(
         code = {404: "not_found", 405: "method_not_allowed"}.get(error.status_code, "http_error")
         return _error_response(request, error.status_code, code, str(error.detail))
 
+    @app.exception_handler(StorageUnavailable)
+    @app.exception_handler(ConversationNotFound)
+    @app.exception_handler(MessageNotFound)
+    @app.exception_handler(QuestionInProgress)
+    @app.exception_handler(Forbidden)
+    @app.exception_handler(InvalidCursor)
+    @app.exception_handler(RetrievalError)
+    async def stored_data_failure(request: Request, error: Exception):
+        status, code, message = describe_failure(error)
+        # Types only: a driver's message can name the host and the user.
+        logger.log(
+            logging.WARNING if status >= 500 else logging.INFO,
+            "%s %s request_id=%s status=%s code=%s cause=%s",
+            request.method, request.scope["route"].path if "route" in request.scope else "-",
+            request.state.request_id, status, code, _cause_names(error),
+        )
+        return _error_response(request, status, code, message)
+
     @app.exception_handler(Exception)
     async def unexpected(request: Request, error: Exception):
         logger.exception("Unhandled error, request_id=%s", getattr(request.state, "request_id", "-"))
@@ -422,6 +611,71 @@ def create_app(
         422: {"model": ErrorResponse, "description": "Invalid question or k"},
         500: {"model": ErrorResponse, "description": "Configuration or internal error"},
     }
+
+    def prepare(body: AskRequest, request: Request):
+        """Whose conversation the question continues and what was said in
+        it. Before a slot is taken: someone else's is refused without the
+        model being touched."""
+
+        if body.conversation_id is None:
+            return None, None, []
+
+        conversation_id = as_uuid(body.conversation_id)
+
+        if conversation_id is None:
+            raise ConversationNotFound()
+
+        storage = request.app.state.storage
+        user = remember_user(storage, request.state.principal.identity)
+
+        return conversation_id, user, earlier_turns(get_conversation(storage, user.id, conversation_id))
+
+    def complete(body: AskRequest, storage, conversation_id, user, result, retrieval_query) -> dict:
+        """The response body, stored first when the question continues a
+        conversation. If it cannot be stored it is not returned, so the page
+        and the conversation never differ."""
+
+        def response(message_id=None) -> dict:
+            return {
+                **result.to_dict(),
+                "conversation_id": str(conversation_id) if conversation_id else None,
+                "message_id": str(message_id) if message_id else None,
+                "retrieval_query": retrieval_query,
+            }
+
+        if conversation_id is None:
+            return response()
+
+        message_id = append_turn(
+            storage, user.id, conversation_id, body.question.strip(),
+            result.answer, retrieval_query, response,
+        )
+
+        return response(message_id)
+
+    def log_failure(route: str, request_id: str, body: AskRequest, started: float, error: Exception):
+        status, code, message = describe_failure(error)
+        log = logger.exception if code == "internal_error" else logger.warning
+        # Types only for an expected failure: a driver's message can name
+        # the host and the user.
+        log(
+            "%s request_id=%s status=%s code=%s k=%s duration_ms=%.0f cause=%s",
+            route, request_id, status, code, body.k,
+            (time.monotonic() - started) * 1000, _cause_names(error),
+        )
+
+        return status, code, message
+
+    def log_answer(route: str, request_id: str, body: AskRequest, started: float, result, turns, in_conversation):
+        # The question and the answer are not logged.
+        logger.info(
+            "%s request_id=%s status=200 evidence=%s k=%s retrieved=%s sources=%s "
+            "turn=%s rewritten=%s duration_ms=%.0f",
+            route, request_id, result.evidence_level, body.k,
+            len(result.retrieved_chunk_ids), len(result.sources),
+            len(turns) + 1 if in_conversation else "-", bool(turns),
+            (time.monotonic() - started) * 1000,
+        )
 
     # A plain function, so FastAPI runs it on a worker thread: retrieval and
     # the model call block, and must not block the event loop.
@@ -435,42 +689,211 @@ def create_app(
 
         request_id = request.state.request_id
         started = time.monotonic()
+        turns: list[Turn] = []
+        conversation_id = None
 
         try:
-            if not slots.acquire(blocking=False):
-                raise Busy()
+            conversation_id, user, turns = prepare(body, request)
+            # A question that would be refused anyway is refused before it
+            # takes a place or counts towards the asker's limit.
+            check_before_answering(body.question, request.app.state.searches, settings)
+            # Refused here, or given a place. Then wait for the turn: the
+            # position is not visible on this route.
+            ticket = questions.join(asker(request), conversation_id)
 
             try:
-                result = answer(
+                ticket.wait()
+                # With no earlier turns this is `answer(question, ...)` and
+                # nothing more. With some, the question is first rewritten
+                # to stand on its own; the answer never sees the history.
+                result, retrieval_query = answer_in_conversation(
                     body.question,
+                    turns,
                     request.app.state.searches,
                     body.k,
                     config=settings,
                     client=client,
                 )
             finally:
-                slots.release()
+                ticket.release()
+
+            payload = complete(
+                body, request.app.state.storage, conversation_id, user, result, retrieval_query
+            )
         except Exception as error:
+            status, code, message = log_failure("ask", request_id, body, started, error)
+            return _error_response(
+                request, status, code, message, getattr(error, "retry_after_s", None)
+            )
+
+        log_answer("ask", request_id, body, started, result, turns, conversation_id is not None)
+
+        return payload
+
+    @app.post(
+        "/ask/events",
+        responses={
+            200: {
+                "content": {"text/event-stream": {}},
+                "description": "Server-sent events: `queued`, `stage`, then `answer` or `error`",
+            },
+            **failures,
+        },
+    )
+    def ask_events(body: AskRequest, request: Request):
+        """The same question as `POST /ask`, answered as a stream of events
+        that say which stage the answer has reached.
+
+        No answer text is sent before the final `answer` event: the citation
+        check and the rule for declining run after the model has finished.
+        """
+
+        request_id = request.state.request_id
+        started = time.monotonic()
+        searches = request.app.state.searches
+        storage = request.app.state.storage
+
+        # Everything that refuses a question is checked before the stream
+        # starts, and answered with an ordinary JSON error.
+        try:
+            conversation_id, user, turns = prepare(body, request)
+            checked = check_before_answering(body.question, searches, settings)
+
+            if client is not None:
+                model = client
+            elif importlib.util.find_spec("ollama") is None:
+                raise AssistantConfigurationError("The 'ollama' package is not installed.")
+            else:
+                model = first_token_client(checked)
+
+            ticket = questions.join(asker(request), conversation_id)
+        except Exception as error:
+            status, code, message = log_failure("ask_events", request_id, body, started, error)
+            return _error_response(
+                request, status, code, message, getattr(error, "retry_after_s", None)
+            )
+
+        events: queue.Queue = queue.Queue()
+        # Set when the client has gone. It matters only while the question
+        # is still waiting: it is then dropped.
+        gone = threading.Event()
+
+        def work() -> None:
+            """Answers the question whether or not anyone is still listening:
+            once started it runs to the end and, in a conversation, is stored."""
+
+            try:
+                try:
+                    if not ticket.wait(
+                        on_position=lambda position: events.put(sse("queued", {"position": position})),
+                        gone=gone,
+                    ):
+                        logger.info(
+                            "ask_events request_id=%s left the queue duration_ms=%.0f",
+                            request_id, (time.monotonic() - started) * 1000,
+                        )
+                        return
+
+                    events.put(sse("stage", {"stage": SEARCHING, "attempt": 1}))
+                    result, retrieval_query = answer_in_conversation(
+                        body.question,
+                        turns,
+                        searches,
+                        body.k,
+                        config=checked,
+                        client=ProgressClient(
+                            model,
+                            lambda stage, attempt: events.put(
+                                sse("stage", {"stage": stage, "attempt": attempt})
+                            ),
+                        ),
+                    )
+                finally:
+                    ticket.release()
+
+                payload = complete(body, storage, conversation_id, user, result, retrieval_query)
+            except Exception as error:
+                status, code, message = log_failure("ask_events", request_id, body, started, error)
+                events.put(
+                    sse(
+                        "error",
+                        {
+                            "status": status,
+                            "error": {"code": code, "message": message, "request_id": request_id},
+                        },
+                    )
+                )
+            else:
+                log_answer(
+                    "ask_events", request_id, body, started, result, turns, conversation_id is not None
+                )
+                # The only event that carries answer text, and the last.
+                events.put(sse("answer", payload))
+            finally:
+                events.put(None)
+
+        threading.Thread(target=work, name=f"ask-events-{request_id}", daemon=True).start()
+
+        async def stream():
+            # On the event loop, not a worker thread: a waiting stream costs
+            # no thread, and a client that leaves is noticed at once, either
+            # because the server cancels this generator or by asking.
+            quiet = 0.0
+
+            try:
+                while True:
+                    try:
+                        event = events.get_nowait()
+                    except queue.Empty:
+                        if await request.is_disconnected():
+                            return
+
+                        await asyncio.sleep(STREAM_POLL_S)
+                        quiet += STREAM_POLL_S
+
+                        if quiet >= app.state.keepalive_s:
+                            quiet = 0.0
+                            yield KEEPALIVE
+
+                        continue
+
+                    if event is None:
+                        return
+
+                    quiet = 0.0
+                    yield event
+            finally:
+                # Reached when the stream ends and when the client leaves.
+                gone.set()
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            # Not to be cached, and not to be held back by a proxy.
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+
+    register_conversations(app)
+    register_feedback(app)
+    register_library(app)
+
+    @app.get("/me", response_model=MeResponse)
+    def me(request: Request):
+        """Who the token belongs to, as the API sees it."""
+
+        principal: Principal = request.state.principal
+
+        try:
+            user = remember_user(request.app.state.storage, principal.identity)
+        except StorageUnavailable as error:
             status, code, message = describe_failure(error)
-            log = logger.exception if code == "internal_error" else logger.warning
-            # Types only for an expected failure: a driver's message can name
-            # the host and the user.
-            log(
-                "ask request_id=%s status=%s code=%s k=%s duration_ms=%.0f cause=%s",
-                request_id, status, code, body.k,
-                (time.monotonic() - started) * 1000, _cause_names(error),
+            logger.warning(
+                "me request_id=%s status=%s code=%s cause=%s",
+                request.state.request_id, status, code, _cause_names(error),
             )
             return _error_response(request, status, code, message)
 
-        # The question and the answer are not logged.
-        logger.info(
-            "ask request_id=%s status=200 evidence=%s k=%s retrieved=%s sources=%s duration_ms=%.0f",
-            request_id, result.evidence_level, body.k,
-            len(result.retrieved_chunk_ids), len(result.sources),
-            (time.monotonic() - started) * 1000,
-        )
-
-        return result.to_dict()
+        return {"id": str(user.id), "email": user.email, "name": user.name, "role": principal.role}
 
     @app.get("/health")
     def health():

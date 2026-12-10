@@ -90,7 +90,8 @@ uv run python -m scripts.ask "What does a project charter contain?"
 Serve it over HTTP (needs `uv sync --extra api --extra llm`; see [docs/api.md](docs/api.md)):
 
 ```
-uv run python -m scripts.serve
+AIPM_AUTH_MODE=disabled uv run python -m scripts.serve   # development only; see docs/sign-in.md
+uv run python -m scripts.load_test                        # time per answer at 1, 2, 4, 8 at once; see docs/api.md
 curl -s -X POST localhost:8000/ask -H 'Content-Type: application/json' -d '{"question": "What does a project charter contain?"}'
 ```
 
@@ -101,6 +102,7 @@ uv run pytest                               # needs the aipm_rag_test and aipm_r
 uv run python -m scripts.evaluate_all       # retrieval benchmark table
 uv run python -m scripts.evaluate_knowledge --validate-only   # knowledge corpus dataset check
 uv run python -m scripts.evaluate_generation validate         # generation evaluation dataset check
+uv run python -m scripts.evaluate_followups validate          # follow-up evaluation cases check
 AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_gemma.py -v -s   # opt-in: needs Ollama and the model
 ```
 
@@ -114,11 +116,13 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 - [PM Assistant](docs/assistant.md)
 - [HTTP API](docs/api.md)
 - [Read-only serving role](docs/serving-role.md)
+- [Sign-in with Microsoft](docs/sign-in.md)
 - [Application database](docs/app-database.md)
 - [Sign-in and stored data: threat model](docs/auth-threat-model.md)
 - [Benchmark](docs/benchmark.md)
 - [Knowledge corpus evaluation](docs/knowledge-evaluation.md)
 - [Generation evaluation](docs/generation-evaluation.md)
+- [Follow-up evaluation](docs/followup-evaluation.md)
 - [Known limitations](docs/known-limitations.md)
 - [Engineering decisions](docs/engineering-decisions.md)
 

@@ -1,5 +1,6 @@
 """Shared test helpers: fake models, generated files, and database fixtures."""
 
+import os
 import re
 import zlib
 from pathlib import Path
@@ -57,6 +58,16 @@ def development_environment(monkeypatch, request):
     if request.module.__name__ != "test_serving_role":
         monkeypatch.delenv("SERVING_DB_USER", raising=False)
         monkeypatch.delenv("SERVING_DB_PASSWORD", raising=False)
+
+    # Sign-in is off unless a test is about sign-in, so that the tests of
+    # everything else need no token. Whatever this machine's `.env` holds
+    # about a tenant is ignored.
+    for name in list(os.environ):
+        if name.startswith("AIPM_AUTH_"):
+            monkeypatch.delenv(name, raising=False)
+
+    if request.module.__name__ != "test_auth":
+        monkeypatch.setenv("AIPM_AUTH_MODE", "disabled")
 
     # The application database is always the test one, as the project's user.
     if request.module.__name__ != "test_app_role":
