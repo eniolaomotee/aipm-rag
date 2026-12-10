@@ -333,6 +333,6 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_followup.py -v -s
 - **Declining depends on the model.** Retrieval always supplies its nearest chunks, and the baseline showed that unanswerable questions retrieve plausible near-misses.
 - **Retrieval limits carry over.** English questions about the French school document often retrieve poor evidence (see [knowledge-evaluation.md](knowledge-evaluation.md)); generation cannot repair that.
 - **One language for the declining message.** It is English even for a French question.
-- **No streaming, no conversation history.** Each question is answered whole and on its own.
+- **No streaming of answer text.** `answer()` answers each question whole and on its own. Conversations are handled around it (see [Follow-up questions](#follow-up-questions)), and the API reports the stages of an answer, never its text, while it is written (see [api.md](api.md#post-askevents)).
 - **Slow in the worst case.** Up to three model calls per question.
 - **Not all of the generation package was brought in.** Its evaluation harness and benchmark scripts were left out; see `src/aipm_generation/NOTICE.md`.
