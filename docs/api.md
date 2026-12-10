@@ -130,7 +130,7 @@ Message:
 
 Messages are stored in pairs, when an answer is returned: the question, then the answer. A declined question is an answer and is stored. A question that ends in an error stores nothing.
 
-No route stores a message yet: that comes with [follow-up questions](#follow-up-questions-item-4), when `POST /ask` accepts a conversation. Until then a conversation can be created, listed, read and deleted, and is empty.
+Messages are stored by [`POST /ask`](#post-ask) when it is given a `conversation_id`.
 
 A stored answer is what was returned at the time. Its `chunk_id` values are valid for the ingestion of the corpus that produced them, and a document it cites may since have been replaced or withdrawn.
 
@@ -205,10 +205,15 @@ Request:
 |---|---|---|
 | `question` | string | Required. Not blank, at most 4,000 characters. |
 | `k` | integer | Optional, 1 to 20, default 5. How many chunks to retrieve and offer the model. |
+| `conversation_id` | string | Optional. One of the caller's [conversations](#conversations). The question is answered as its next turn and stored in it. |
 
 Any other field is refused, and types are strict: `"5"` is not accepted for `k`.
 
-Response, status 200. These are the fields of `AssistantAnswer`, unchanged:
+Without `conversation_id` the question is answered on its own and nothing is stored.
+
+With it, earlier turns of the conversation are used to understand the question, so that "explain that more simply" works: the follow-up is first rewritten into a self-contained question, and that question is then answered like any other. The earlier turns are never evidence, and the step that writes the answer does not see them. Every answer is still written from chunks retrieved for this question, with the same citation check and the same rule for declining. See [Follow-up questions](assistant.md#follow-up-questions).
+
+Response, status 200. These are the fields of `AssistantAnswer`, unchanged, and three more:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -219,6 +224,9 @@ Response, status 200. These are the fields of `AssistantAnswer`, unchanged:
 | `limitation` | string or null | Partial: what the documents do not cover. None: why there is no answer. Otherwise null. |
 | `retrieved_chunk_ids` | array of integer | Every chunk retrieved, best first, cited or not. |
 | `rejected_citations` | array of string | References the model gave that match no retrieved chunk. Normally empty. |
+| `conversation_id` | string or null | The conversation the answer was stored in, or null. |
+| `message_id` | string or null | The stored assistant message, or null when nothing was stored. |
+| `retrieval_query` | string | What was searched for. The question itself, or, for a follow-up, the self-contained question it was turned into. Show it: it is how a student sees what a follow-up was understood to mean. |
 
 Source:
 
@@ -262,9 +270,20 @@ The chunk's text and the stored file path are not returned. There are no relevan
   "evidence_level": "sufficient",
   "limitation": null,
   "retrieved_chunk_ids": [50, 54, 55, 63, 68],
-  "rejected_citations": []
+  "rejected_citations": [],
+  "conversation_id": "6f1c…",
+  "message_id": "a2…",
+  "retrieval_query": "What stages does the white paper on productive meetings break meeting management into?"
 }
 ```
+
+With a conversation:
+
+- The question and the answer are stored as two messages when the answer is returned. A declined question is an answer and is stored. A question that ends in an error stores nothing.
+- If the answer cannot be stored it is not returned: the response is `storage_unavailable`, so that the page and the stored conversation never disagree. The same holds if the conversation was deleted while the model was writing: `conversation_not_found`.
+- A conversation that is not the caller's, does not exist or is not a UUID is `conversation_not_found` (404), before any model is called.
+- An untitled conversation takes its first question's first 80 characters as its title.
+- A follow-up takes one more model call than a first question, and a rewrite that cannot be used after all attempts is `invalid_model_output`.
 
 ### Errors
 
@@ -347,7 +366,7 @@ Two consequences of loading the model:
 
 ## Timing
 
-A question takes as long as the model does. On the development laptop the two manual questions took 20 and 64 seconds. The worst case is three model attempts of `AIPM_GEN_REQUEST_TIMEOUT_S` (180 seconds) each. A client should allow for that and show progress; there is no streaming. Closing the connection does not stop the work or free the slot.
+A question takes as long as the model does. On the development laptop the two manual questions took 20 and 64 seconds. The worst case is three model attempts of `AIPM_GEN_REQUEST_TIMEOUT_S` (180 seconds) each, and for a follow-up three more, for the rewrite, before them. A client should allow for that and show progress; there is no streaming. Closing the connection does not stop the work or free the slot.
 
 ## Ingestion
 
@@ -381,7 +400,8 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py 
 - **One process.** `scripts.serve` runs a single worker. Each further worker would load its own models and its own BM25 index.
 - **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
 - **Readiness loads the model.** See `GET /ready`.
-- **Conversations are empty.** They can be created, listed, read and deleted, but `POST /ask` does not yet store into one or use earlier turns.
+- **Follow-ups are not evaluated.** See [assistant.md](assistant.md#follow-up-questions).
+- **Turns can interleave.** Two questions sent to one conversation at the same time are both answered and stored in the order they finish, each rewritten without the other. One question per user at a time is [planned](#queue-and-rate-limit-item-8).
 - **No streaming, no retrieval-only route.**
 
 ## Planned
@@ -394,8 +414,8 @@ This section does not change silently. After it is merged, any change to a shape
 |---|---|---|---|
 | 1 | Application database | none; `GET /ready` gains `checks.storage` | Built; see [`GET /ready`](#get-ready) and [app-database.md](app-database.md) |
 | 2 | Microsoft sign-in | every route except `GET /health`; `GET /me` | Built; see [Sign-in](#sign-in) and [sign-in.md](sign-in.md). Not yet run against a real tenant |
-| 3 | Conversations | `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | Built; see [Conversations](#conversations). Empty until item 4 stores messages |
-| 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Planned |
+| 3 | Conversations | `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | Built; see [Conversations](#conversations) |
+| 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Built; see [`POST /ask`](#post-ask). One live smoke test, not evaluated |
 | 5 | Follow-up evaluation | none | Planned |
 | 6 | Feedback | `PUT`, `DELETE /messages/{id}/feedback`; `GET /admin/feedback` | Planned |
 | 7 | Progress events | `POST /ask/events` | Planned |
@@ -435,27 +455,7 @@ Built: see [Conversations](#conversations) under Contract. The shapes are the on
 
 ### Follow-up questions (item 4)
 
-`POST /ask` gains one optional request field:
-
-| Field | Type | |
-|---|---|---|
-| `conversation_id` | string | A conversation of this user. The question is answered as its next turn and stored in it. |
-
-Without `conversation_id` the question is answered on its own, exactly as today, and nothing is stored.
-
-With it, earlier turns of the conversation are used to understand the question, so that "explain that more simply" works. They are never evidence. Every answer is still written from chunks retrieved for this question, with the same citation check and the same rule for declining, and a source is always a retrieved chunk.
-
-The response, for both forms, gains three fields. The existing fields are unchanged:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `conversation_id` | string or null | The conversation the answer was stored in, or null. |
-| `message_id` | string or null | The stored assistant message, for [feedback](#feedback-item-6), or null when nothing was stored. |
-| `retrieval_query` | string | What was searched for. The question itself, or, for a follow-up, the self-contained question it was turned into. |
-
-How a follow-up becomes a retrieval query, and how much history fits the model's context, are decided and documented by the pull request that builds this item. Neither changes these shapes.
-
-Additional errors: 404 `conversation_not_found`; 409 `question_in_progress`; `storage_unavailable`. If the answer cannot be stored it is not returned: the response is `storage_unavailable`, so that the page and the stored conversation never disagree.
+Built: see [`POST /ask`](#post-ask) under Contract and [Follow-up questions](assistant.md#follow-up-questions). The shapes are the ones this section specified.
 
 ### Feedback (item 6)
 
@@ -661,5 +661,6 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-10 | Follow-ups built as specified. Added, not changed: the stored `answer` of a message is the full response body, so it includes `conversation_id`, `message_id` and `retrieval_query`; and `conversation_not_found` is also returned when a conversation is deleted while its question is being answered. | the follow-up pull request |
 | 2026-12-09 | Conversations built as specified. Made explicit, not changed: identifiers are lower-case UUIDs with hyphens, and times are to the second. `DELETE /conversations/{id}` does not yet return `question_in_progress`; that arrives with item 8. | the conversations pull request |
 | 2026-12-09 | `GET /me` documents `storage_unavailable` among its errors: it stores the user, so it needs the application database. No shape changed. | the sign-in pull request |

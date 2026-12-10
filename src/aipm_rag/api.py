@@ -9,7 +9,8 @@
     GET  /ready   the corpus can be searched and the model is loaded
 
 This module holds no retrieval logic and no prompt. `POST /ask` calls
-`aipm_rag.assistant.answer` and returns what it returns; everything about
+`aipm_rag.assistant.answer` (through `aipm_rag.followup` when the question
+continues a conversation) and returns what it returns; everything about
 which documents may be searched is decided in `aipm_rag.serving`, exactly as
 for `scripts.ask`. Nothing here writes to the knowledge database, and there
 is deliberately no route that ingests, approves or deletes a document. What
@@ -45,7 +46,6 @@ from aipm_rag.assistant import (
     InvalidGenerationOutputError,
     ModelUnavailableError,
     RetrievalError,
-    answer,
     build_pm_assistant,
 )
 from aipm_rag.retrieval.pipeline import FROZEN_BASELINE
@@ -55,6 +55,10 @@ from aipm_rag.app_store import (
     ConversationNotFound,
     InvalidCursor,
     StorageUnavailable,
+    StoredConversation,
+    append_turn,
+    as_uuid,
+    get_conversation,
     remember_user,
 )
 from aipm_rag.auth import (
@@ -66,6 +70,7 @@ from aipm_rag.auth import (
     Unauthenticated,
 )
 from aipm_rag.database import create_session_factory
+from aipm_rag.followup import Turn, answer_in_conversation
 from aipm_rag.serving import searchable_corpus
 
 logger = logging.getLogger(__name__)
@@ -98,6 +103,9 @@ class AskRequest(BaseModel):
 
     question: str
     k: int = Field(default=DEFAULT_K, ge=1, le=MAX_K)
+    # One of the caller's conversations. The question is answered as its
+    # next turn and stored in it.
+    conversation_id: str | None = None
 
 
 class SourceResponse(BaseModel):
@@ -122,6 +130,12 @@ class AskResponse(BaseModel):
     limitation: str | None
     retrieved_chunk_ids: list[int]
     rejected_citations: list[str]
+    # Where the answer was stored, if it was.
+    conversation_id: str | None
+    message_id: str | None
+    # What was searched for: the question, or the self-contained question a
+    # follow-up was turned into.
+    retrieval_query: str
 
 
 class MeResponse(BaseModel):
@@ -222,6 +236,21 @@ def _error_response(request: Request, status: int, code: str, message: str) -> J
         status_code=status,
         headers=headers,
     )
+
+
+def earlier_turns(conversation: StoredConversation) -> list[Turn]:
+    """The turns of a stored conversation, as the rewrite of a follow-up is
+    shown them: what each turn searched for, and its answer unless the
+    assistant declined."""
+
+    return [
+        Turn(
+            question=message.answer.get("retrieval_query") or message.content,
+            answer=None if message.answer.get("insufficient_context") else message.content,
+        )
+        for message in conversation.messages or ()
+        if message.role == "assistant" and isinstance(message.answer, dict)
+    ]
 
 
 # --- Settings -----------------------------------------------------------------
@@ -531,13 +560,33 @@ def create_app(
         request_id = request.state.request_id
         started = time.monotonic()
 
+        storage = request.app.state.storage
+        conversation_id = user = None
+        turns: list[Turn] = []
+
         try:
+            if body.conversation_id is not None:
+                # Whose conversation it is and what was said in it, before a
+                # slot is taken: someone else's is refused without the model
+                # being touched.
+                conversation_id = as_uuid(body.conversation_id)
+
+                if conversation_id is None:
+                    raise ConversationNotFound()
+
+                user = remember_user(storage, request.state.principal.identity)
+                turns = earlier_turns(get_conversation(storage, user.id, conversation_id))
+
             if not slots.acquire(blocking=False):
                 raise Busy()
 
             try:
-                result = answer(
+                # With no earlier turns this is `answer(question, ...)` and
+                # nothing more. With some, the question is first rewritten
+                # to stand on its own; the answer never sees the history.
+                result, retrieval_query = answer_in_conversation(
                     body.question,
+                    turns,
                     request.app.state.searches,
                     body.k,
                     config=settings,
@@ -545,6 +594,25 @@ def create_app(
                 )
             finally:
                 slots.release()
+
+            def response(message_id=None) -> dict:
+                return {
+                    **result.to_dict(),
+                    "conversation_id": str(conversation_id) if conversation_id else None,
+                    "message_id": str(message_id) if message_id else None,
+                    "retrieval_query": retrieval_query,
+                }
+
+            if conversation_id is None:
+                payload = response()
+            else:
+                # Stored before it is returned. If it cannot be stored it is
+                # not returned, so the page and the conversation never differ.
+                message_id = append_turn(
+                    storage, user.id, conversation_id, body.question.strip(),
+                    result.answer, retrieval_query, response,
+                )
+                payload = response(message_id)
         except Exception as error:
             status, code, message = describe_failure(error)
             log = logger.exception if code == "internal_error" else logger.warning
@@ -559,13 +627,15 @@ def create_app(
 
         # The question and the answer are not logged.
         logger.info(
-            "ask request_id=%s status=200 evidence=%s k=%s retrieved=%s sources=%s duration_ms=%.0f",
+            "ask request_id=%s status=200 evidence=%s k=%s retrieved=%s sources=%s "
+            "turn=%s rewritten=%s duration_ms=%.0f",
             request_id, result.evidence_level, body.k,
             len(result.retrieved_chunk_ids), len(result.sources),
+            len(turns) + 1 if conversation_id else "-", bool(turns),
             (time.monotonic() - started) * 1000,
         )
 
-        return result.to_dict()
+        return payload
 
     register_conversations(app)
 

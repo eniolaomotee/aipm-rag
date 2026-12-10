@@ -108,21 +108,28 @@ def test_a_question_is_answered_with_sources_from_the_database(pipeline):
     ]
 
 
+NOT_STORED = {"conversation_id": None, "message_id": None, "retrieval_query": CHARTER_QUESTION}
+
+
 def test_the_response_is_exactly_what_the_assistant_returns(pipeline):
     charter = chunk_of(pipeline, "pm-general/charter", CHARTER_QUESTION)
     direct = answer(CHARTER_QUESTION, pipeline, config=CONFIG, client=cite(charter.chunk_id))
 
     response = ask(serve_with(pipeline, cite(charter.chunk_id)))
 
-    # Tuples become lists in JSON; nothing else differs.
-    assert response.json() == AskResponse(**direct.to_dict()).model_dump()
-    assert set(response.json()) == {field.name for field in dataclasses.fields(AssistantAnswer)}
+    # Tuples become lists in JSON. The assistant's fields are unchanged; the
+    # API adds where the answer was stored (nowhere, here) and what was
+    # searched for (the question itself, for a first question).
+    assert response.json() == AskResponse(**direct.to_dict(), **NOT_STORED).model_dump()
+    assert set(response.json()) == {
+        field.name for field in dataclasses.fields(AssistantAnswer)
+    } | set(NOT_STORED)
 
 
 def test_the_documented_schema_has_the_assistants_fields():
     assert set(AskResponse.model_fields) == {
         field.name for field in dataclasses.fields(AssistantAnswer)
-    }
+    } | set(NOT_STORED)
     assert set(SourceResponse.model_fields) == {
         field.name for field in dataclasses.fields(Source)
     }
