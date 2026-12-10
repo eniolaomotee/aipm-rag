@@ -55,6 +55,7 @@ from aipm_rag.retrieval.pipeline import FROZEN_BASELINE
 from aipm_rag.app_database import open_app_engine, storage_problem
 from aipm_rag.api_conversations import register as register_conversations
 from aipm_rag.api_feedback import register as register_feedback
+from aipm_rag.api_library import register as register_library
 from aipm_rag.api_queue import Busy, QuestionInProgress, QuestionQueue, RateLimited
 from aipm_rag.api_progress import (
     KEEPALIVE,
@@ -587,6 +588,7 @@ def create_app(
     @app.exception_handler(QuestionInProgress)
     @app.exception_handler(Forbidden)
     @app.exception_handler(InvalidCursor)
+    @app.exception_handler(RetrievalError)
     async def stored_data_failure(request: Request, error: Exception):
         status, code, message = describe_failure(error)
         # Types only: a driver's message can name the host and the user.
@@ -873,6 +875,7 @@ def create_app(
 
     register_conversations(app)
     register_feedback(app)
+    register_library(app)
 
     @app.get("/me", response_model=MeResponse)
     def me(request: Request):

@@ -4,7 +4,7 @@ The API puts the [PM Assistant](assistant.md) behind HTTP. It adds no behaviour 
 
 Status: built and covered by automated tests with a scripted model. The opt-in live tests pass on the development machine with `gemma4:e2b-it-qat`, the knowledge corpus and the dedicated read-only database role. That shows the parts connect. It is not an evaluation of answer quality.
 
-Routes that are specified but not built yet are under [Planned](#planned). Nothing in that section works today.
+Every route once specified under [Planned](#planned) is now built; that section is kept as the record of the contract and its changes.
 
 ## Running it
 
@@ -412,6 +412,43 @@ data: {"answer": "…", "sources": [], "insufficient_context": false, "…": "�
 
 **How the stages are known.** The server watches the calls to the model from outside; the code that retrieves, generates and checks citations is the code `POST /ask` runs, unchanged. `writing` needs the model's reply as a stream, which only this route requests from Ollama. The pieces of that stream are joined on the server and handed to the same checks; none is forwarded.
 
+### `GET /documents`
+
+The approved documents the assistant can answer from, by title. Read-only. Takes `limit`, `cursor` and an optional `collection` (`school` or `general`). Status 200:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `document_id` | string | The same identifier a Source carries. |
+| `title` | string | Display title. |
+| `file_type` | string | `"pdf"`, `"docx"` or `"xlsx"`. |
+| `source_type` | string | As in a Source. |
+| `collection` | string or null | As in a Source. |
+| `attribution` | string or null | The source's ownership notice. |
+| `usage_conditions` | string or null | The source's stated terms and the project's basis for using it. |
+| `version_number` | integer | The current version. |
+
+```json
+{
+  "documents": [
+    {"document_id": "pm-general/got-to-have-meeting", "title": "GotToHaveMeeting.pdf",
+     "file_type": "pdf", "source_type": "general", "collection": "general",
+     "attribution": "Copyright ©2005 …", "usage_conditions": "Source-stated terms: …",
+     "version_number": 1}
+  ],
+  "next_cursor": null
+}
+```
+
+Only approved documents with a searchable version are listed: the documents `POST /ask` can cite. No chunk text, no file path and no way to download a document. Show `attribution` and `usage_conditions` wherever a document is displayed.
+
+- **Order.** By title without regard to case, then by `document_id`. Two documents may share a title.
+- **`file_type`** is `"pdf"`, `"docx"`, `"xlsx"` or `"other"`. It is taken from the extension of the stored file inside the database; the path itself is never read out.
+- **`collection`** is never null in practice, because only shared documents are listed. A file that belongs to one user's project is not listed to anyone, approved or not. (No project file exists today, and the assistant has no project scope yet.)
+- **Everyone signed in sees the same list.** It is read through the read-only connection of the knowledge database, is not rate limited, and does not wait in the question queue.
+- `limit` is 1 to 100, default 20. A `cursor` belongs to the `collection` it was issued with.
+
+Errors: 422 `invalid_request`; 503 `retrieval_unavailable` when the knowledge database cannot be read; and those of sign-in.
+
 ### The queue and the limits
 
 A question on `POST /ask` or `POST /ask/events` is answered at once if one of the `AIPM_API_MAX_CONCURRENT` slots is free. Otherwise it waits in a queue, first come first served.
@@ -613,7 +650,7 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py 
 
 ## Planned
 
-**Nothing in this section is built.** It is the contract the frontend is developed against with a mock, written before the code. Each item is built in its own pull request, which moves it out of this section and into [Contract](#contract).
+**Every item in this section is now built**, each in its own pull request, and described under [Contract](#contract). The section stays as the record of what was planned: it is the contract the frontend was developed against with a mock, written before the code.
 
 This section does not change silently. After it is merged, any change to a shape, a status or a code here is made in a pull request that says so in its title and adds a line to [Changes to the planned contract](#changes-to-the-planned-contract).
 
@@ -627,7 +664,7 @@ This section does not change silently. After it is merged, any change to a shape
 | 6 | Feedback | `PUT`, `DELETE /messages/{id}/feedback`; `GET /admin/feedback` | Built; see [Feedback](#feedback) |
 | 7 | Progress events | `POST /ask/events` | Built; see [`POST /ask/events`](#post-askevents) |
 | 8 | Queue and rate limit | changes `busy`; adds `rate_limited`, `question_in_progress` | Built; see [The queue and the limits](#the-queue-and-the-limits) |
-| 9 | Library | `GET /documents` | Planned |
+| 9 | Library | `GET /documents` | Built; see [`GET /documents`](#get-documents) |
 
 ### Conventions for the planned routes
 
@@ -678,36 +715,7 @@ Built: see [The queue and the limits](#the-queue-and-the-limits) under Contract,
 
 ### Library (item 9)
 
-#### `GET /documents`
-
-The approved documents the assistant can answer from, by title. Read-only. Takes `limit`, `cursor` and an optional `collection` (`school` or `general`). Status 200:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `document_id` | string | The same identifier a Source carries. |
-| `title` | string | Display title. |
-| `file_type` | string | `"pdf"`, `"docx"` or `"xlsx"`. |
-| `source_type` | string | As in a Source. |
-| `collection` | string or null | As in a Source. |
-| `attribution` | string or null | The source's ownership notice. |
-| `usage_conditions` | string or null | The source's stated terms and the project's basis for using it. |
-| `version_number` | integer | The current version. |
-
-```json
-{
-  "documents": [
-    {"document_id": "pm-general/got-to-have-meeting", "title": "GotToHaveMeeting.pdf",
-     "file_type": "pdf", "source_type": "general", "collection": "general",
-     "attribution": "Copyright ©2005 …", "usage_conditions": "Source-stated terms: …",
-     "version_number": 1}
-  ],
-  "next_cursor": null
-}
-```
-
-Only approved documents with a searchable version are listed: the documents `POST /ask` can cite. No chunk text, no file path and no way to download a document. Show `attribution` and `usage_conditions` wherever a document is displayed.
-
-Errors: `invalid_request`; 503 `retrieval_unavailable` when the knowledge database cannot be read; and those of sign-in.
+Built: see [`GET /documents`](#get-documents) under Contract.
 
 ### All planned codes
 
@@ -732,6 +740,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-10 | Library built. **One addition:** `file_type` may also be `"other"`, for a stored file whose extension is not one of the three; no such document exists today. Made explicit, not changed: the order, that project files are never listed, and the bounds of `limit`. | the library pull request |
 | 2026-12-10 | Queue and limits built as specified; `queued` is now sent. Made explicit, not changed: the order of the checks; a question that leaves the queue does not count; with sign-in disabled the per-user rules are off; `DELETE /conversations/{id}` returns `question_in_progress` only for the caller's own question. The defaults (8, 20, 3600) are unchanged and still proposals: the deployment hardware is not chosen. | the queue pull request |
 | 2026-12-10 | Progress events built as specified, without `queued`, which needs the queue of item 8. Made explicit, not changed: `searching` is sent when work starts and covers the rewrite of a follow-up; `writing` is the model's first piece of output; a client that leaves does not stop a question that has started. | the progress events pull request |
 | 2026-12-10 | Feedback built as specified. Made explicit, not changed: a reason is stored trimmed; rating again keeps `created_at`; the admin list is ordered by `created_at`; an admin cannot rate a student's answer. | the feedback pull request |

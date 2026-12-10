@@ -1,6 +1,6 @@
 # Threat model: sign-in, stored conversations and the public API
 
-Status: written before the code, with the planned contract in [api.md](api.md#planned). Built so far: the application database and its role check (threats 10 and 11; [app-database.md](app-database.md)) sign-in (threats 1 to 6, 8, 16, 18 and 20; [sign-in.md](sign-in.md)) conversations (threats 7 and 12 for the conversation routes), follow-up questions (threat 13), feedback (threats 7 and 9), progress events (threat 17) and the queue and limits (threat 14). The role and sign-in have not yet been exercised against a real role or a real tenant. The rest is planned. Each pull request that builds a part updates this page if what it built differs.
+Status: written before the code, with the planned contract in [api.md](api.md#planned). Built so far: the application database and its role check (threats 10 and 11; [app-database.md](app-database.md)) sign-in (threats 1 to 6, 8, 16, 18 and 20; [sign-in.md](sign-in.md)) conversations (threats 7 and 12 for the conversation routes), follow-up questions (threat 13), feedback (threats 7 and 9), progress events (threat 17), the queue and limits (threat 14) and the library (threat 22). The role and sign-in have not yet been exercised against a real role or a real tenant. The rest is planned. Each pull request that builds a part updates this page if what it built differs.
 
 ## What is being protected
 
@@ -46,6 +46,7 @@ Status: written before the code, with the planned contract in [api.md](api.md#pl
 | 19 | Secrets or tenant details committed to the repository. | All of it is environment configuration with no defaults. CI runs a secret scan. Examples in the docs use `example.edu`. |
 | 20 | Sign-in switched off in a deployment. | `AIPM_AUTH_MODE=disabled` refuses to start when listening beyond the local machine or when `AIPM_ENV=production`, and logs a warning at every start. A misspelt mode is refused, and so is a tenant alias such as `common`, which would accept every tenant. |
 | 21 | Tokens with invented key IDs make the server call Microsoft on every request. | Keys are cached, and an unknown key ID triggers at most one fetch a minute. |
+| 22 | The library route is used to read documents, or to learn where files are stored or what a user uploaded. | `GET /documents` returns titles, types, attribution and terms only: no chunk text, no path, no version identifier, no download. The file type is derived inside the database and anything unrecognised is `other`. Files belonging to a user's project are never listed. It reads through the read-only serving connection. |
 
 ## Residual risks, accepted for now
 
