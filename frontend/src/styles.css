@@ -235,10 +235,6 @@ select {
 }
 
 /* A wait, not a warning: plain paper tones, no amber or red. */
-.banner--preparing {
-  background: var(--paper-sunk);
-  border-color: var(--rule-strong);
-}
 
 .banner--mock {
   background: var(--amber-wash);
