@@ -55,7 +55,7 @@ Other commands:
 - **Copy with sources.** Copies the question, the answer and its sources as plain text, with each source's attribution and terms of use.
 - **From a retrieved passage to its source.** In "How this answer was found", a cited passage's number opens and marks its source.
 - **Limits per person.** When the backend says an asker has reached their limit, "Ask again" stays disabled for the wait it gives, shown in minutes.
-- **Earlier questions.** The turns of the current conversation can be reopened. They are lost from this page on reload; with a backend that stores conversations they remain stored there, but no screen lists them yet.
+- **Earlier questions.** The turns of the current conversation can be reopened. After a reload the Ask page starts empty; the conversation is on the History page.
 
 ## Structure
 
@@ -68,7 +68,8 @@ src/
     sse.ts           Reads the event stream of POST /ask/events
     mock/            Mock adapter and its invented answers
     index.ts         Chooses the adapter; the only place that reads VITE_API_MODE
-  hooks/             useAssistant (asking, follow-ups, rating, cancelling), useBackendHealth
+  pages/             SignInPage, HistoryPage, LibraryPage
+  hooks/             useAssistant (asking, follow-ups, rating, cancelling), useSession, usePaged, useBackendHealth
   components/        Composer, AnswerView, AnswerActions, Citation, ProgressSteps, States, History, MockNotice
   lib/format.ts      Wording for codes the backend sends
 proxy.config.ts      How /api/... reaches the backend in `vite` and `vite preview`
@@ -143,7 +144,7 @@ Only paths under `/api/` are forwarded. The proxy sets no time limit of its own.
 
 ## The planned routes
 
-The backend's `docs/api.md` has a "Planned" section: sign-in, conversations, follow-up questions, feedback, progress events, the queue and the library. The backend has not built them. The API layer here already speaks them, so the interface can be built against the mock while the backend is written. The page uses sign-in, conversations, follow-ups, progress and feedback; the list of stored conversations, the library and the admin view have no screen yet.
+The backend's `docs/api.md` has a "Planned" section: sign-in, conversations, follow-up questions, feedback, progress events, the queue and the library. The backend has not built them. The API layer here already speaks them, so the interface can be built against the mock while the backend is written. The page uses sign-in, conversations, follow-ups, progress and feedback; the admin view (invites and feedback) has no screen yet.
 
 | Planned | In this frontend |
 |---|---|
@@ -200,11 +201,25 @@ An `unauthenticated` reply from any later request returns the user to the sign-i
 | Path | Page |
 |---|---|
 | `/` | Ask |
+| `/history` | The user's stored conversations: open one again, or delete it |
+| `/library` | The approved documents the assistant answers from |
 | `/sign-in`, `/sign-in/verify` | Sign in; where an emailed link lands |
 
 Paths are handled in the browser (`src/router.tsx`, no library). `vite` and `vite preview` answer any path with the page. **Whatever serves the built page must do the same:** answer every path that is not a file with `index.html`, or a reload on `/sign-in/verify` is a 404 and emailed links do not work. The backend's `AIPM_AUTH_LINK_BASE_URL` must be this page's address followed by `/sign-in/verify`.
 
 The Ask page stays in memory while another page is shown, so a conversation and a question in flight survive a look elsewhere.
+
+History and Library are offered only when the backend names the signed-in user, since both need what it stores. On a backend without sign-in routes or `GET /me` their addresses show "no page at this address".
+
+### History
+
+Lists `GET /conversations`, most recently used first, 20 at a time with "Show more". "Open" fetches the conversation and shows it on the Ask page: its turns, the newest in view, each with the rating it was given; the next question is a follow-up in it. A stored answer is shown as it was given at the time, so a source it cites may since have been replaced. "Delete" asks once more before calling `DELETE /conversations/{id}`; if the deleted conversation is the one open on the Ask page, that page starts afresh. A conversation that cannot be deleted because a question in it is still being answered says so.
+
+### Library
+
+Lists `GET /documents` with a filter by collection, and shows each document's kind, version, attribution and terms of use, or "None recorded". Documents cannot be opened or downloaded: the backend offers no route for it.
+
+A list that cannot be fetched is shown as a failure with "Try again", never as an empty list.
 
 ## Open points with the backend
 

@@ -3,6 +3,7 @@ import {
   AssistantApiError,
   type AssistantAnswer,
   type AssistantClient,
+  type ConversationDetail,
   type Feedback,
   type Progress,
   type Rating,
@@ -55,15 +56,46 @@ function saysNoConversations(error: AssistantApiError): boolean {
  * that is so; without it each question is answered on its own and the
  * answers are kept for this page visit only.
  */
-export function useAssistant(client: AssistantClient) {
-  const [view, setView] = useState<View>({ status: 'idle' });
-  const [history, setHistory] = useState<Entry[]>([]);
+/**
+ * The turns of a stored conversation, newest first: each question with the
+ * answer that followed it. A message without its pair is left out.
+ */
+export function entriesOf(conversation: ConversationDetail): Entry[] {
+  const entries: Entry[] = [];
+
+  conversation.messages.forEach((message, index) => {
+    const question = conversation.messages[index - 1];
+    if (message.role !== 'assistant' || !message.answer || question?.role !== 'user') return;
+
+    entries.unshift({
+      id: entries.length + 1,
+      question: question.content,
+      // An answer stored before follow-ups carried their own identifiers still has a message to rate.
+      answer: { ...message.answer, message_id: message.answer.message_id ?? message.id },
+      feedback: message.feedback,
+    });
+  });
+
+  return entries;
+}
+
+/**
+ * `resume` is a stored conversation to carry on with: its turns are shown,
+ * newest in view, and the next question is a follow-up in it. It is read
+ * once, when the hook is first used.
+ */
+export function useAssistant(client: AssistantClient, resume?: ConversationDetail) {
+  const [initial] = useState(() => (resume ? entriesOf(resume) : []));
+  const [view, setView] = useState<View>(() => (initial.length > 0 ? { status: 'answered', entry: initial[0] } : { status: 'idle' }));
+  const [history, setHistory] = useState<Entry[]>(initial);
+  /** The stored conversation the questions belong to. Null before the first, and without follow-ups. */
+  const [activeId, setActiveId] = useState<string | null>(resume?.id ?? null);
   const [rating, setRating] = useState<RatingState>({ status: 'idle' });
   const [followUps, setFollowUps] = useState(() => isWorkspace(client));
 
   const inFlight = useRef<AbortController | null>(null);
-  const nextId = useRef(1);
-  const conversationId = useRef<string | null>(null);
+  const nextId = useRef(initial.length + 1);
+  const conversationId = useRef<string | null>(resume?.id ?? null);
   const noConversations = useRef(false);
 
   const ask = useCallback(
@@ -88,6 +120,7 @@ export function useAssistant(client: AssistantClient) {
           if (conversationId.current === null && !noConversations.current) {
             try {
               conversationId.current = (await client.createConversation(undefined, signal)).id;
+              setActiveId(conversationId.current);
             } catch (error) {
               if (signal.aborted) return;
               if (!saysNoConversations(toApiError(error))) throw error;
@@ -118,7 +151,10 @@ export function useAssistant(client: AssistantClient) {
 
         const failure = toApiError(error);
         // The conversation has gone (deleted elsewhere). The next question starts another.
-        if (failure.code === 'not_found') conversationId.current = null;
+        if (failure.code === 'not_found') {
+          conversationId.current = null;
+          setActiveId(null);
+        }
         setView({ status: 'failed', question, error: failure });
       } finally {
         if (inFlight.current === controller) inFlight.current = null;
@@ -145,6 +181,7 @@ export function useAssistant(client: AssistantClient) {
     inFlight.current?.abort();
     inFlight.current = null;
     conversationId.current = null;
+    setActiveId(null);
     setHistory([]);
     setRating({ status: 'idle' });
     setView({ status: 'idle' });
@@ -180,5 +217,5 @@ export function useAssistant(client: AssistantClient) {
 
   useEffect(() => () => inFlight.current?.abort(), []);
 
-  return { view, history, ask, cancel, show, startOver, rate, rating, followUps };
+  return { view, history, ask, cancel, show, startOver, rate, rating, followUps, conversationId: activeId };
 }

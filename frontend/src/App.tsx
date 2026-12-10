@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { MockClient } from './api/mock/mockClient';
-import type { AssistantClient } from './api/types';
+import type { AssistantClient, ConversationDetail } from './api/types';
 import { AnswerView } from './components/AnswerView';
 import { Composer } from './components/Composer';
 import { History } from './components/History';
@@ -14,11 +14,22 @@ interface AppProps {
   client: AssistantClient;
   /** Shown in the masthead: who is signed in, and the way between pages. */
   account?: ReactNode;
+  /** A stored conversation to show and carry on with. Read once, when the page is created. */
+  resume?: ConversationDetail;
+  /** Told which stored conversation the questions belong to, whenever that changes. */
+  onConversation?: (id: string | null) => void;
 }
 
 /** The page that asks questions and shows answers. */
-export function App({ client, account }: AppProps) {
-  const { view, history, ask, cancel, show, startOver, rate, rating, followUps } = useAssistant(client);
+export function App({ client, account, resume, onConversation }: AppProps) {
+  const { view, history, ask, cancel, show, startOver, rate, rating, followUps, conversationId } = useAssistant(
+    client,
+    resume,
+  );
+
+  useEffect(() => {
+    onConversation?.(conversationId);
+  }, [conversationId, onConversation]);
   const { health, problem, detail, checking, alive, check } = useBackendHealth(client);
   const [draft, setDraft] = useState('');
   const resultHeading = useRef<HTMLHeadingElement>(null);
