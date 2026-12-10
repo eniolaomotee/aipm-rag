@@ -199,3 +199,11 @@ export function healthCopy(problem: HealthProblem | undefined, detail?: string):
 export function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
+
+const WHEN = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+
+/** A stored time in the reader's own time zone: "10 Dec 2026, 09:14". The text as sent if it cannot be read. */
+export function formatWhen(iso: string): string {
+  const time = Date.parse(iso);
+  return Number.isNaN(time) ? iso : WHEN.format(time);
+}
