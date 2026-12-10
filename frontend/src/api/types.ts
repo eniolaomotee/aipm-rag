@@ -42,6 +42,14 @@ export interface AssistantAnswer {
   retrieved_chunk_ids: number[];
   /** References the model gave that matched no retrieved passage. */
   rejected_citations: string[];
+  // The three below are planned (docs/api.md, "Follow-up questions"). A
+  // backend that has not built them leaves them out.
+  /** The conversation the answer was stored in, or null. */
+  conversation_id?: string | null;
+  /** The stored assistant message, for feedback, or null when nothing was stored. */
+  message_id?: string | null;
+  /** What was searched for: the question, or the follow-up made self-contained. */
+  retrieval_query?: string;
 }
 
 /**
@@ -62,6 +70,15 @@ export type ApiErrorCode =
   | 'model_unavailable'
   | 'generation_failed'
   | 'internal_error'
+  // Planned codes (docs/api.md, "All planned codes").
+  | 'unauthenticated'
+  | 'forbidden'
+  | 'auth_unavailable'
+  | 'storage_unavailable'
+  /** `conversation_not_found` and `message_not_found`. */
+  | 'not_found'
+  | 'question_in_progress'
+  | 'rate_limited'
   | 'gateway_error'
   | 'network_error'
   | 'timeout'
@@ -73,7 +90,7 @@ export class AssistantApiError extends Error {
   readonly status?: number;
   /** The backend's ID for the request, for finding it in the server log. */
   readonly requestId?: string;
-  /** For "busy": how many seconds the backend asked the caller to wait. */
+  /** For "busy" and "rate_limited": how many seconds the backend asked the caller to wait. */
   readonly retryAfterS?: number;
 
   constructor(code: ApiErrorCode, message: string, status?: number, requestId?: string, retryAfterS?: number) {
@@ -111,6 +128,8 @@ export type HealthProblem =
   | 'model_cannot_load'
   | 'model_load_timeout'
   | 'model_client_missing'
+  /** Planned: `checks.storage`. Conversations cannot be saved. */
+  | 'storage'
   | 'not_ready';
 
 export interface HealthReport {
@@ -125,7 +144,24 @@ export interface AskOptions {
   /** How many passages to retrieve, 1 to 20. The backend's default is 5. */
   k?: number;
   signal?: AbortSignal;
+  /** Answer as the next turn of this conversation, and store it there. */
+  conversationId?: string;
+  /**
+   * Called with what the backend is doing while the question waits and is
+   * answered. Giving it asks through `POST /ask/events`; a backend without
+   * that route is asked through `POST /ask` and reports nothing.
+   */
+  onProgress?: (progress: Progress) => void;
 }
+
+export type Stage = 'searching' | 'reading' | 'writing' | 'checking_citations';
+
+/** What the backend reports before the answer. No answer text is ever part of it. */
+export type Progress =
+  /** Waiting for a free slot; 1 is next. */
+  | { kind: 'queued'; position: number }
+  /** A stage has begun. `attempt` rises when the model is asked again. */
+  | { kind: 'stage'; stage: Stage; attempt: number };
 
 /** Everything the interface needs from a backend. Two adapters implement it. */
 export interface AssistantClient {
@@ -142,3 +178,120 @@ export interface AssistantClient {
 
 /** `max_question_chars` in the backend's GenerationConfig. */
 export const MAX_QUESTION_CHARS = 4000;
+
+// ---------------------------------------------------------------------------
+// Planned routes: sign-in, conversations, feedback, library.
+//
+// The shapes follow the "Planned" section of the backend's docs/api.md. The
+// backend has not built them; the mock adapter stands in until it has.
+// ---------------------------------------------------------------------------
+
+export type Role = 'student' | 'admin';
+
+/** `GET /me`. */
+export interface User {
+  id: string;
+  email: string;
+  name: string | null;
+  role: Role;
+}
+
+export interface Conversation {
+  id: string;
+  title: string | null;
+  created_at: string;
+  updated_at: string;
+  /** Messages stored: two per answered question. */
+  message_count: number;
+}
+
+export type Rating = 'up' | 'down';
+
+export interface Feedback {
+  message_id: string;
+  rating: Rating;
+  reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Message {
+  id: string;
+  role: 'user' | 'assistant';
+  /** The question, or the answer's text. */
+  content: string;
+  created_at: string;
+  /** For an assistant message, the answer as it was returned. Null for a question. */
+  answer: AssistantAnswer | null;
+  /** This user's rating of an assistant message, if any. */
+  feedback: Feedback | null;
+}
+
+/** `GET /conversations/{id}`: the conversation and all its messages, oldest first. */
+export interface ConversationDetail extends Conversation {
+  messages: Message[];
+}
+
+/** One entry of `GET /admin/feedback`. It never says who the student is. */
+export interface AdminFeedback {
+  id: string;
+  message_id: string;
+  rating: Rating;
+  reason: string | null;
+  created_at: string;
+  updated_at: string;
+  question: string;
+  retrieval_query: string;
+  answer: AssistantAnswer;
+}
+
+/** One entry of `GET /documents`: a document the assistant can cite. */
+export interface LibraryDocument {
+  document_id: string;
+  title: string;
+  /** pdf | docx | xlsx */
+  file_type: string;
+  source_type: string;
+  collection: string | null;
+  attribution: string | null;
+  usage_conditions: string | null;
+  version_number: number;
+}
+
+/** One page of a list. `nextCursor` is null when there is no more. */
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface PageOptions {
+  /** 1 to 100. The backend's default is 20. */
+  limit?: number;
+  cursor?: string;
+  signal?: AbortSignal;
+}
+
+/**
+ * Everything the signed-in interface needs from a backend: the assistant,
+ * and the planned routes around it.
+ */
+export interface WorkspaceClient extends AssistantClient {
+  me(signal?: AbortSignal): Promise<User>;
+
+  listConversations(options?: PageOptions): Promise<Page<Conversation>>;
+  createConversation(title?: string, signal?: AbortSignal): Promise<Conversation>;
+  getConversation(id: string, signal?: AbortSignal): Promise<ConversationDetail>;
+  deleteConversation(id: string, signal?: AbortSignal): Promise<void>;
+
+  /** One rating per answer; sending another replaces it. No reason clears an earlier one. */
+  setFeedback(messageId: string, rating: Rating, reason?: string, signal?: AbortSignal): Promise<Feedback>;
+  clearFeedback(messageId: string, signal?: AbortSignal): Promise<void>;
+  /** Admins only. */
+  listAdminFeedback(options?: PageOptions & { rating?: Rating }): Promise<Page<AdminFeedback>>;
+
+  listDocuments(options?: PageOptions & { collection?: 'school' | 'general' }): Promise<Page<LibraryDocument>>;
+}
+
+/** Limits the backend applies to the planned request bodies. */
+export const MAX_TITLE_CHARS = 200;
+export const MAX_FEEDBACK_REASON_CHARS = 1000;

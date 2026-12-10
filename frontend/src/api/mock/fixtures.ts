@@ -1,4 +1,4 @@
-import type { AssistantAnswer } from '../types';
+import type { AssistantAnswer, LibraryDocument } from '../types';
 
 /**
  * Invented answers for the mock adapter. The documents, wording and IDs are
@@ -79,3 +79,60 @@ export const declinedAnswer: AssistantAnswer = {
   retrieved_chunk_ids: [9020, 9021, 9022, 9023, 9024],
   rejected_citations: [],
 };
+
+/** What the mock answers to a follow-up, so a second turn reads differently from the first. */
+export const followUpAnswer: AssistantAnswer = {
+  answer:
+    'Put more simply: the charter is the one-page agreement that says what the project is for, who is in charge ' +
+    'of it, and what it is expected to deliver.',
+  sources: [sufficientAnswer.sources[0]],
+  insufficient_context: false,
+  evidence_level: 'sufficient',
+  limitation: null,
+  retrieved_chunk_ids: [9001, 9006, 9002, 9007, 9008],
+  rejected_citations: [],
+};
+
+/** Invented library entries. The first three are the documents the mock answers cite. */
+export const libraryDocuments: LibraryDocument[] = [
+  {
+    document_id: 'mock-charter-guide',
+    title: 'Sample Charter Guide (mock data)',
+    file_type: 'pdf',
+    source_type: 'general',
+    collection: 'general',
+    attribution: '© Example Institute, 2024 (invented for the mock)',
+    usage_conditions: 'Free to share for teaching with attribution (invented for the mock).',
+    version_number: 2,
+  },
+  {
+    document_id: 'mock-charter-template',
+    title: 'Sample Charter Template (mock data)',
+    file_type: 'docx',
+    source_type: 'template',
+    collection: 'school',
+    attribution: null,
+    usage_conditions: null,
+    version_number: 1,
+  },
+  {
+    document_id: 'mock-risk-workbook',
+    title: 'Sample Risk Register Workbook (mock data)',
+    file_type: 'xlsx',
+    source_type: 'template',
+    collection: 'general',
+    attribution: 'Example PM Office (invented for the mock)',
+    usage_conditions: 'Internal teaching use only (invented for the mock).',
+    version_number: 1,
+  },
+  {
+    document_id: 'mock-course-handbook',
+    title: 'Sample Course Handbook (mock data)',
+    file_type: 'pdf',
+    source_type: 'school',
+    collection: 'school',
+    attribution: 'Example School (invented for the mock)',
+    usage_conditions: null,
+    version_number: 3,
+  },
+];

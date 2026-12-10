@@ -69,6 +69,41 @@ const ERROR_COPY: Record<ApiErrorCode, ErrorCopy> = {
     advice: 'This is a fault in the service, not a gap in the documents. Asking again is unlikely to help; please report it.',
     retry: false,
   },
+  unauthenticated: {
+    title: 'You need to sign in again',
+    advice: 'Your sign-in has ended or was not accepted. Sign in again, then ask once more.',
+    retry: false,
+  },
+  forbidden: {
+    title: 'This account can’t use the assistant',
+    advice: 'You are signed in, but this account is not allowed to do that. Asking again will not help.',
+    retry: false,
+  },
+  auth_unavailable: {
+    title: 'Sign-in can’t be checked right now',
+    advice: 'The service could not confirm who is signed in. This is not about your account. Try again in a moment.',
+    retry: true,
+  },
+  storage_unavailable: {
+    title: 'Your conversations can’t be saved right now',
+    advice: 'Nothing was stored, so no answer is shown. Try again in a moment.',
+    retry: true,
+  },
+  not_found: {
+    title: 'That conversation is no longer there',
+    advice: 'It may have been deleted. Start a new conversation and ask again.',
+    retry: false,
+  },
+  question_in_progress: {
+    title: 'Your earlier question is still being answered',
+    advice: 'One question at a time. That includes one you stopped waiting for: the service finishes it first.',
+    retry: true,
+  },
+  rate_limited: {
+    title: 'You have asked as many questions as allowed for now',
+    advice: 'The limit is per person and resets by itself.',
+    retry: true,
+  },
   gateway_error: {
     title: 'No reply came from the assistant',
     advice:
@@ -135,6 +170,7 @@ const HEALTH_COPY: Record<HealthProblem, string> = {
   model_load_timeout: 'The documents can be searched, but the language model is taking too long to load.',
   model_client_missing:
     'The documents can be searched, but the service is missing the software it needs to reach the language model.',
+  storage: 'The service is running, but it can’t save conversations right now.',
   not_ready: 'The service is running, but it reports that it can’t answer questions.',
 };
 
