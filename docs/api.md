@@ -127,7 +127,7 @@ Errors: 401 `invalid_link`; 422 `invalid_request`; 429 `rate_limited`, with `Ret
 
 Sign out: ends the session whose token is in the `Authorization` header. Status 204, also when the token is missing, unknown or already ended. The token cannot be used afterwards.
 
-Errors: 503 `storage_unavailable` when the application database cannot be used. The session is then **not** ended, and the page should say so instead of showing the user as signed out.
+Errors: 503 `storage_unavailable` when the application database cannot be used. The session is then **not** ended on the server: it lasts until it expires or the invite is revoked. A page may still forget its copy of the token, so that a shared computer is not left signed in; the frontend does.
 
 #### Invites (admin)
 
