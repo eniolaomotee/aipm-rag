@@ -1,39 +1,31 @@
-"""Sign-in: which tokens are accepted, who is allowed in, and what a refused
-caller is told.
+"""Sign-in as the rest of the API sees it: the settings, which requests are
+let through, what a refused caller is told, `GET /me`, and the serve command.
 
-No call is made to Microsoft. The tests sign their own tokens with keys
-generated here and hand the API those keys in place of Microsoft's. The
-tenant, audience and addresses are invented.
+The link and session routes, with real invites, links and sessions, are in
+test_sign_in_api.py. Here, and in the tests of conversations, feedback and
+the rest, sessions come from a stand-in (`stand_in_sessions`) so that a test
+can be a named user without the whole sign-in exchange.
 """
 
 import logging
-import time
+from datetime import timedelta
 
-import jwt
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
 
-from aipm_rag import api
+from aipm_rag import api, auth
 from aipm_rag.api import create_app
 from aipm_rag.app_models import UserDB
 from aipm_rag.auth import (
-    KEY_REFRESH_INTERVAL_S,
     LOCAL_DEVELOPER,
     AuthConfigurationError,
     Authenticator,
     AuthSettings,
-    AuthUnavailable,
-    Forbidden,
-    Identity,
-    MicrosoftKeys,
-    TokenVerifier,
     Unauthenticated,
-    authorize,
     bearer_token,
 )
+from aipm_rag.sign_in_store import identity_of
 from scripts import serve
 from test_assistant import (  # noqa: F401  (corpus, pipeline, read_only are fixtures)
     CHARTER_QUESTION,
@@ -45,101 +37,51 @@ from test_assistant import (  # noqa: F401  (corpus, pipeline, read_only are fix
     read_only,
 )
 
-TENANT = "11111111-2222-3333-4444-555555555555"
-OTHER_TENANT = "99999999-8888-7777-6666-555555555555"
-AUDIENCE = "api://aipm-test-audience"
-ISSUER = f"https://login.microsoftonline.com/{TENANT}/v2.0"
-V1_ISSUER = f"https://sts.windows.net/{TENANT}/"
-
 STUDENT = "student@school.example"
-LISTED = "guest@elsewhere.example"
 ADMIN = "teacher@school.example"
 STRANGER = "stranger@elsewhere.example"
+PAGE = "https://assistant.school.example/sign-in/verify"
 
-SETTINGS = AuthSettings(
-    tenant_id=TENANT,
-    audiences=frozenset({AUDIENCE}),
-    allowed_emails=frozenset({LISTED}),
-    allowed_domains=frozenset({"school.example"}),
-    admin_emails=frozenset({ADMIN}),
-)
+SETTINGS = AuthSettings(admin_emails=frozenset({ADMIN}), link_base_url=PAGE)
 
+# --- A stand-in for stored sessions ----------------------------------------------
 
-# --- Keys and tokens made here --------------------------------------------------
+STAND_IN_PREFIX = "stand-in-session."
 
 
-def new_key():
-    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+def bearer(preferred_username: str = STUDENT, **ignored) -> dict:
+    """The header of a signed-in user with this address.
+
+    `oid`, `name` and the like are accepted and ignored: with sign-in by
+    invitation a user is their address and nothing else.
+    """
+
+    return {"Authorization": f"Bearer {STAND_IN_PREFIX}{preferred_username.lower()}"}
 
 
-KEY = new_key()
-ANOTHER_KEY = new_key()
+def stand_in_sessions(storage, token: str, admin_emails) -> str | None:
+    """As if everyone at school.example were invited and signed in."""
+
+    if not token.startswith(STAND_IN_PREFIX):
+        return None
+
+    email = token.removeprefix(STAND_IN_PREFIX)
+
+    return email if email.endswith("@school.example") or email in admin_emails else None
 
 
-def published(*keys_by_id) -> dict:
-    """A key set as Microsoft publishes it."""
-
-    published_keys = []
-
-    for key_id, key in keys_by_id:
-        entry = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
-        entry.update(kid=key_id, use="sig")
-        published_keys.append(entry)
-
-    return {"keys": published_keys}
+def authenticator(settings: AuthSettings = SETTINGS, sessions=stand_in_sessions) -> Authenticator:
+    return Authenticator(settings, sessions)
 
 
-class Fetches:
-    """Stands in for the download of Microsoft's keys, and counts the calls."""
+class Outbox:
+    """Stands in for the email sender and keeps what it was asked to send."""
 
-    def __init__(self, keys=None):
-        self.keys = keys if keys is not None else published(("key-1", KEY))
-        self.calls = 0
-        self.fail = False
+    def __init__(self):
+        self.sent: list[tuple[str, str]] = []
 
-    def __call__(self) -> dict:
-        self.calls += 1
-
-        if self.fail:
-            raise AuthUnavailable()
-
-        return self.keys
-
-
-def claims(**changes) -> dict:
-    now = int(time.time())
-    values = {
-        "iss": ISSUER,
-        "aud": AUDIENCE,
-        "tid": TENANT,
-        "oid": "object-1",
-        "preferred_username": STUDENT,
-        "name": "A. Student",
-        "iat": now - 10,
-        "nbf": now - 10,
-        "exp": now + 600,
-    }
-    values.update(changes)
-
-    return {name: value for name, value in values.items() if value is not None}
-
-
-def token(key=KEY, key_id="key-1", algorithm="RS256", headers=None, **changes) -> str:
-    return jwt.encode(
-        claims(**changes), key, algorithm=algorithm, headers={"kid": key_id, **(headers or {})}
-    )
-
-
-def bearer(**changes) -> dict:
-    return {"Authorization": f"Bearer {token(**changes)}"}
-
-
-def verifier(fetch=None, settings=SETTINGS) -> TokenVerifier:
-    return TokenVerifier(settings, MicrosoftKeys(settings.keys_url, fetch=fetch or Fetches()))
-
-
-def authenticator(fetch=None, settings=SETTINGS) -> Authenticator:
-    return Authenticator(settings, MicrosoftKeys(settings.keys_url, fetch=fetch or Fetches()))
+    def send_sign_in_link(self, address: str, link: str) -> None:
+        self.sent.append((address, link))
 
 
 @pytest.fixture
@@ -153,6 +95,7 @@ def http(pipeline, app_sessions):  # noqa: F811
         config=CONFIG,
         storage=app_sessions,
         auth=authenticator(),
+        email=Outbox(),
     )
 
     return TestClient(app)
@@ -163,9 +106,9 @@ def http(pipeline, app_sessions):  # noqa: F811
 
 def configure(monkeypatch, **values):
     defaults = {
-        "AIPM_AUTH_TENANT_ID": TENANT,
-        "AIPM_AUTH_AUDIENCE": AUDIENCE,
-        "AIPM_AUTH_ALLOWED_DOMAINS": "school.example",
+        "AIPM_AUTH_ADMIN_EMAILS": ADMIN,
+        "AIPM_AUTH_LINK_BASE_URL": PAGE,
+        "AIPM_EMAIL_MODE": "log",
     }
     defaults.update(values)
 
@@ -180,81 +123,108 @@ def test_sign_in_is_enforced_by_default_and_unset_settings_stop_startup():
     with pytest.raises(AuthConfigurationError) as raised:
         AuthSettings.from_env()
 
-    assert "AIPM_AUTH_TENANT_ID and AIPM_AUTH_AUDIENCE are not set" in str(raised.value)
-
-    # And so the API cannot be created open by leaving things out.
-    with pytest.raises(AuthConfigurationError):
-        create_app(pipeline=object(), config=CONFIG)
+    assert "AIPM_AUTH_ADMIN_EMAILS and AIPM_AUTH_LINK_BASE_URL are not set" in str(raised.value)
+    assert AuthSettings().mode == "invite" and AuthSettings().enforced
 
 
-def test_nobody_is_allowed_in_unless_a_rule_says_so(monkeypatch):
-    configure(monkeypatch, AIPM_AUTH_ALLOWED_DOMAINS=None)
+def test_without_an_admin_nobody_could_ever_be_invited(monkeypatch):
+    configure(monkeypatch, AIPM_AUTH_ADMIN_EMAILS=None)
 
-    with pytest.raises(AuthConfigurationError, match="nobody is allowed in"):
+    with pytest.raises(AuthConfigurationError, match="AIPM_AUTH_ADMIN_EMAILS is not set"):
         AuthSettings.from_env()
 
 
 def test_settings_are_read_from_the_environment(monkeypatch):
     configure(
         monkeypatch,
-        AIPM_AUTH_TENANT_ID=TENANT.upper(),
-        AIPM_AUTH_AUDIENCE=f" {AUDIENCE} , 0000-client-id ",
-        AIPM_AUTH_ALLOWED_EMAILS=" Guest@Elsewhere.example ,, ",
-        AIPM_AUTH_ALLOWED_DOMAINS="@School.Example",
-        AIPM_AUTH_ADMIN_EMAILS="Teacher@school.example",
+        AIPM_AUTH_MODE=" Invite ",
+        AIPM_AUTH_ADMIN_EMAILS=" Teacher@School.Example , head@school.example ",
+        AIPM_AUTH_SESSION_HOURS="12",
     )
 
     settings = AuthSettings.from_env()
 
     assert settings.enforced
-    assert settings.tenant_id == TENANT
-    assert settings.audiences == {AUDIENCE, "0000-client-id"}
-    assert settings.allowed_emails == {LISTED}
-    assert settings.allowed_domains == {"school.example"}
-    assert settings.admin_emails == {ADMIN}
-    assert settings.keys_url == f"https://login.microsoftonline.com/{TENANT}/discovery/v2.0/keys"
+    assert settings.admin_emails == {"teacher@school.example", "head@school.example"}
+    assert settings.link_base_url == PAGE
+    assert settings.session_lifetime == timedelta(hours=12)
+    assert settings.role_of("head@school.example") == "admin"
+    assert settings.role_of(STUDENT) == "student"
 
 
-@pytest.mark.parametrize("tenant", ["common", "organizations", "consumers", "school.example", f"{TENANT}/../x"])
-def test_the_tenant_must_be_one_tenants_id(monkeypatch, tenant):
-    """An alias such as "common" would accept tokens from every tenant."""
+def test_a_session_lasts_seven_days_unless_set(monkeypatch):
+    configure(monkeypatch)
 
-    configure(monkeypatch, AIPM_AUTH_TENANT_ID=tenant)
+    assert AuthSettings.from_env().session_lifetime == timedelta(days=7)
 
-    with pytest.raises(AuthConfigurationError, match="must be the tenant's ID"):
+
+@pytest.mark.parametrize("hours", ["0", "-1", "721", "1.5", "a week"])
+def test_a_session_length_out_of_range_is_refused(monkeypatch, hours):
+    configure(monkeypatch, AIPM_AUTH_SESSION_HOURS=hours)
+
+    with pytest.raises(AuthConfigurationError, match="AIPM_AUTH_SESSION_HOURS"):
         AuthSettings.from_env()
 
 
-@pytest.mark.parametrize(
-    ("name", "value", "message"),
-    [
-        ("AIPM_AUTH_ALLOWED_EMAILS", "not-an-address", "must list email addresses"),
-        ("AIPM_AUTH_ADMIN_EMAILS", "@school.example", "must list email addresses"),
-        ("AIPM_AUTH_ALLOWED_DOMAINS", "*", "must list domains"),
-        ("AIPM_AUTH_ALLOWED_DOMAINS", "*.example", "must list domains"),
-        ("AIPM_AUTH_ALLOWED_DOMAINS", "someone@school.example", "must list domains"),
-        ("AIPM_AUTH_ALLOWED_DOMAINS", "localdomain", "must list domains"),
-    ],
-)
-def test_a_list_that_would_mean_something_else_is_refused(monkeypatch, name, value, message):
-    configure(monkeypatch, **{name: value})
+@pytest.mark.parametrize("value", ["school.example", "teacher@", "@school.example", "a@b@c", "*@school.example x"])
+def test_the_admin_list_must_list_addresses(monkeypatch, value):
+    configure(monkeypatch, AIPM_AUTH_ADMIN_EMAILS=value)
 
-    with pytest.raises(AuthConfigurationError, match=message) as raised:
+    with pytest.raises(AuthConfigurationError) as raised:
         AuthSettings.from_env()
 
+    assert "AIPM_AUTH_ADMIN_EMAILS must list email addresses" in str(raised.value)
     assert value not in str(raised.value)
 
 
-@pytest.mark.parametrize("mode", ["off", "none", "disable", "entra-id"])
-def test_a_misspelt_mode_is_refused(monkeypatch, mode):
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://assistant.school.example/sign-in",      # a link is a credential: not in the clear
+        "assistant.school.example/sign-in",
+        "//assistant.school.example/sign-in",
+        "ftp://assistant.school.example/sign-in",
+        "javascript:alert(1)",
+        "https://",
+        "https://assistant.school.example/sign-in?next=x",
+        "https://assistant.school.example/sign-in#token=",
+        "https://user:pw@assistant.school.example/sign-in",
+        "https://assistant.school.example/sign in",
+        "http://localhost.attacker.example/sign-in",
+    ],
+)
+def test_the_link_address_must_be_an_https_page_with_nothing_extra(monkeypatch, address):
+    configure(monkeypatch, AIPM_AUTH_LINK_BASE_URL=address)
+
+    with pytest.raises(AuthConfigurationError) as raised:
+        AuthSettings.from_env()
+
+    assert "AIPM_AUTH_LINK_BASE_URL" in str(raised.value) and address not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "address", ["http://localhost:5173/sign-in/verify", "http://127.0.0.1:3000/sign-in", PAGE]
+)
+def test_the_link_address_may_be_plain_http_only_on_this_machine(monkeypatch, address):
+    configure(monkeypatch, AIPM_AUTH_LINK_BASE_URL=address)
+
+    assert AuthSettings.from_env().link_base_url == address
+
+
+def test_the_link_carries_the_token_in_the_fragment():
+    assert SETTINGS.link("abc-123") == PAGE + "#token=abc-123"
+
+
+@pytest.mark.parametrize("mode", ["off", "none", "disable", "entra", "invites", "microsoft"])
+def test_a_misspelt_or_removed_mode_is_refused(monkeypatch, mode):
     configure(monkeypatch, AIPM_AUTH_MODE=mode)
 
-    with pytest.raises(AuthConfigurationError, match="must be 'entra' or 'disabled'"):
+    with pytest.raises(AuthConfigurationError, match="must be 'invite' or 'disabled'"):
         AuthSettings.from_env()
 
 
 def test_disabled_must_be_asked_for_and_acts_as_one_local_admin(monkeypatch):
-    monkeypatch.setenv("AIPM_AUTH_MODE", " Disabled ")
+    monkeypatch.setenv("AIPM_AUTH_MODE", "disabled")
     settings = AuthSettings.from_env()
 
     assert not settings.enforced
@@ -262,107 +232,42 @@ def test_disabled_must_be_asked_for_and_acts_as_one_local_admin(monkeypatch):
     assert LOCAL_DEVELOPER.is_admin
 
 
-# --- Which tokens are accepted --------------------------------------------------
-
-
-def test_a_valid_token_gives_the_identity():
-    identity = verifier().verify(token(preferred_username=" Student@School.Example "))
-
-    assert identity == Identity(
-        tenant_id=TENANT, object_id="object-1", email=STUDENT, name="A. Student"
+def test_the_settings_of_microsoft_sign_in_do_nothing_and_are_pointed_out(monkeypatch, caplog):
+    configure(
+        monkeypatch,
+        AIPM_AUTH_TENANT_ID="11111111-2222-3333-4444-555555555555",
+        AIPM_AUTH_ALLOWED_DOMAINS="elsewhere.example",
+        AIPM_AUTH_ALLOWED_EMAILS=STRANGER,
     )
 
+    with caplog.at_level(logging.WARNING, logger="aipm_rag.auth"):
+        settings = AuthSettings.from_env()
 
-def test_the_older_issuer_form_of_the_same_tenant_is_accepted():
-    assert verifier().verify(token(iss=V1_ISSUER, preferred_username=None, upn=STUDENT)).email == STUDENT
-
-
-def test_the_address_falls_back_to_the_email_claim():
-    assert verifier().verify(token(preferred_username=None, email=STUDENT)).email == STUDENT
-    # The sign-in name wins when both are present.
-    assert verifier().verify(token(email="other@elsewhere.example")).email == STUDENT
-
-
-def hs256_with_the_public_key() -> str:
-    """The classic confusion: the public key used as an HMAC secret."""
-
-    public = KEY.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
-    message = jwt.encode(claims(), "x" * 32, algorithm="HS256", headers={"kid": "key-1"})
-    header, payload, _ = message.split(".")
-
-    import base64
-    import hashlib
-    import hmac
-
-    signature = hmac.new(public, f"{header}.{payload}".encode(), hashlib.sha256).digest()
-
-    return f"{header}.{payload}.{base64.urlsafe_b64encode(signature).rstrip(b'=').decode()}"
-
-
-def unsigned() -> str:
-    return jwt.encode(claims(), None, algorithm="none", headers={"kid": "key-1"})
-
-
-REFUSED_TOKENS = {
-    "expired": lambda: token(exp=int(time.time()) - 600),
-    "not-yet-valid": lambda: token(nbf=int(time.time()) + 600),
-    "issued-in-the-future": lambda: token(iat=int(time.time()) + 600),
-    "no-expiry": lambda: token(exp=None),
-    "another-audience": lambda: token(aud="api://some-other-application"),
-    "microsoft-graph-audience": lambda: token(aud="00000003-0000-0000-c000-000000000000"),
-    "no-audience": lambda: token(aud=None),
-    "another-issuer": lambda: token(iss="https://login.example.com/v2.0"),
-    "another-tenant": lambda: token(
-        iss=f"https://login.microsoftonline.com/{OTHER_TENANT}/v2.0", tid=OTHER_TENANT
-    ),
-    "our-issuer-another-tenant-claim": lambda: token(tid=OTHER_TENANT),
-    "no-tenant-claim": lambda: token(tid=None),
-    "consumer-account": lambda: token(
-        iss="https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0",
-        tid="9188040d-6c67-4c5b-b112-36a304b66dad",
-    ),
-    "signed-by-another-key": lambda: token(key=ANOTHER_KEY),
-    "unknown-key-id": lambda: token(key=ANOTHER_KEY, key_id="key-unknown"),
-    "no-key-id": lambda: jwt.encode(claims(), KEY, algorithm="RS256"),
-    "another-rsa-algorithm": lambda: token(algorithm="RS512"),
-    "public-key-as-hmac-secret": hs256_with_the_public_key,
-    "unsigned": unsigned,
-    "own-key-in-the-header": lambda: token(
-        key=ANOTHER_KEY,
-        headers={"jwk": published(("key-1", ANOTHER_KEY))["keys"][0], "jku": "https://attacker.example/keys"},
-    ),
-    "altered-payload": lambda: ".".join(
-        [token().split(".")[0], token(preferred_username=ADMIN).split(".")[1], token().split(".")[2]]
-    ),
-    "no-account": lambda: token(oid=None),
-    "no-address": lambda: token(preferred_username=None),
-    "address-is-not-one": lambda: token(preferred_username="student"),
-    "not-a-token": lambda: "not.a.token",
-    "empty-parts": lambda: "..",
-}
-
-
-@pytest.mark.parametrize("make", REFUSED_TOKENS.values(), ids=REFUSED_TOKENS.keys())
-def test_a_token_that_fails_any_check_is_refused_without_a_reason(make):
-    with pytest.raises(Unauthenticated) as raised:
-        verifier().verify(make())
-
-    assert str(raised.value) == ""
-    assert raised.value.__cause__ is None
-
-
-def test_a_small_clock_difference_is_tolerated_and_a_large_one_is_not():
-    assert verifier().verify(token(exp=int(time.time()) - 30))
-
+    assert "AIPM_AUTH_TENANT_ID, AIPM_AUTH_ALLOWED_EMAILS, AIPM_AUTH_ALLOWED_DOMAINS are set but no longer used" in caplog.text
+    # The values are not repeated, and they let nobody in.
+    assert "elsewhere.example" not in caplog.text and "11111111" not in caplog.text
+    assert not hasattr(settings, "allowed_domains") and not hasattr(settings, "tenant_id")
+    assert authenticator(settings).principal(bearer(STUDENT)["Authorization"]).role == "student"
     with pytest.raises(Unauthenticated):
-        verifier().verify(token(exp=int(time.time()) - 120))
+        authenticator(settings).principal(bearer(STRANGER)["Authorization"])
+
+
+def test_nothing_of_microsoft_sign_in_is_left_in_the_module():
+    source = open(auth.__file__).read().lower()
+
+    for gone in ("jwt", "tenant_setting", "audience_setting", "login.microsoftonline", "rs256", "entra"):
+        assert gone not in source, gone
+
+    with pytest.raises(ImportError):
+        from aipm_rag.auth import TokenVerifier  # noqa: F401
+
+
+# --- The header and the session --------------------------------------------------
 
 
 @pytest.mark.parametrize(
     "header",
-    [None, "", "Bearer", "Bearer ", "Basic abc", "abc", "Bearer a b", "Token abc"],
+    [None, "", "Bearer", "Bearer ", "Basic abc", "abc", "Bearer a b", "Token abc", "bearer"],
 )
 def test_a_header_that_is_not_a_bearer_token_is_refused(header):
     with pytest.raises(Unauthenticated):
@@ -370,142 +275,44 @@ def test_a_header_that_is_not_a_bearer_token_is_refused(header):
 
 
 def test_the_bearer_scheme_is_case_insensitive():
-    assert bearer_token("bearer abc.def.ghi") == "abc.def.ghi"
+    assert bearer_token("bearer abc") == bearer_token("BEARER abc") == "abc"
 
 
-# --- Microsoft's keys -----------------------------------------------------------
+def test_a_session_gives_the_user_of_its_address_with_the_role_from_configuration():
+    student = authenticator().principal(bearer(STUDENT)["Authorization"])
+    admin = authenticator().principal(bearer(ADMIN)["Authorization"])
+
+    assert student.identity == identity_of(STUDENT) and student.role == "student"
+    assert admin.role == "admin" and admin.is_admin and not student.is_admin
 
 
-def test_keys_are_fetched_once_and_then_remembered():
-    fetch = Fetches()
-    verify = verifier(fetch).verify
+def test_a_token_that_is_no_session_is_refused_without_a_reason():
+    for header in ("Bearer nonsense", bearer(STRANGER)["Authorization"], None):
+        with pytest.raises(Unauthenticated) as raised:
+            authenticator().principal(header)
 
-    for _ in range(5):
-        verify(token())
-
-    assert fetch.calls == 1
+        assert str(raised.value) == ""
 
 
-def test_invented_key_ids_do_not_make_the_server_fetch_again_and_again():
-    fetch = Fetches()
-    verify = verifier(fetch).verify
-    verify(token())
+def test_the_real_lookup_reads_stored_sessions(app_sessions):
+    from datetime import timedelta as delta
 
-    for number in range(20):
-        with pytest.raises(Unauthenticated):
-            verify(token(key=ANOTHER_KEY, key_id=f"invented-{number}"))
+    from aipm_rag.sign_in_store import create_invite, create_link, exchange_link
 
-    assert fetch.calls == 1
+    create_invite(app_sessions, STUDENT)
+    session = exchange_link(app_sessions, create_link(app_sessions, STUDENT), delta(hours=1))
+    real = Authenticator(SETTINGS)
 
+    principal = real.principal(f"Bearer {session.token}", app_sessions)
 
-def test_a_new_key_is_picked_up_once_the_interval_has_passed():
-    now = [1000.0]
-    fetch = Fetches()
-    keys = MicrosoftKeys(SETTINGS.keys_url, fetch=fetch, clock=lambda: now[0])
-    verify = TokenVerifier(SETTINGS, keys).verify
-    verify(token())
-
-    # Microsoft starts signing with a new key.
-    fetch.keys = published(("key-1", KEY), ("key-2", ANOTHER_KEY))
-    rotated = token(key=ANOTHER_KEY, key_id="key-2")
-
+    assert principal.identity.email == STUDENT and principal.role == "student"
     with pytest.raises(Unauthenticated):
-        verify(rotated)
-
-    now[0] += KEY_REFRESH_INTERVAL_S + 1
-
-    assert verify(rotated).email == STUDENT
-    assert fetch.calls == 2
+        real.principal(bearer(STUDENT)["Authorization"], app_sessions)
 
 
-def test_without_any_key_nothing_can_be_checked():
-    fetch = Fetches()
-    fetch.fail = True
+# --- Over HTTP: every route except /health and the sign-in routes -----------------
 
-    with pytest.raises(AuthUnavailable):
-        verifier(fetch).verify(token())
-
-
-def test_keys_already_held_keep_working_while_microsoft_cannot_be_reached():
-    now = [1000.0]
-    fetch = Fetches()
-    keys = MicrosoftKeys(SETTINGS.keys_url, fetch=fetch, clock=lambda: now[0])
-    verify = TokenVerifier(SETTINGS, keys).verify
-    verify(token())
-
-    fetch.fail = True
-    now[0] += KEY_REFRESH_INTERVAL_S + 1
-
-    assert verify(token()).email == STUDENT
-
-    with pytest.raises(Unauthenticated):
-        verify(token(key=ANOTHER_KEY, key_id="key-unknown"))
-
-
-def test_a_key_set_that_cannot_be_read_counts_as_unavailable():
-    with pytest.raises(AuthUnavailable):
-        verifier(Fetches(keys={"not": "keys"})).verify(token())
-
-
-def test_the_keys_come_from_the_configured_tenant_whatever_the_token_says():
-    keys = MicrosoftKeys(SETTINGS.keys_url)
-
-    assert keys._url == f"https://login.microsoftonline.com/{TENANT}/discovery/v2.0/keys"
-    # Only ever our own setting: no claim or header of a token reaches it.
-    assert TokenVerifier(SETTINGS)._keys._url == keys._url
-
-
-# --- Who is allowed in ----------------------------------------------------------
-
-
-def identity(email: str) -> Identity:
-    return Identity(tenant_id=TENANT, object_id="object", email=email)
-
-
-@pytest.mark.parametrize(
-    ("email", "role"),
-    [(STUDENT, "student"), (LISTED, "student"), (ADMIN, "admin")],
-)
-def test_the_allow_list_and_the_domain_let_people_in_with_a_role(email, role):
-    assert authorize(identity(email), SETTINGS).role == role
-
-
-@pytest.mark.parametrize(
-    "email",
-    [
-        STRANGER,
-        # Not the domain, though it ends or begins the same way.
-        "someone@notschool.example",
-        "someone@school.example.attacker.example",
-        "someone@sub.school.example",
-    ],
-)
-def test_everyone_else_is_refused(email):
-    with pytest.raises(Forbidden) as raised:
-        authorize(identity(email), SETTINGS)
-
-    assert str(raised.value) == ""
-
-
-def test_an_admin_address_that_is_not_allowed_in_is_not_let_in():
-    settings = AuthSettings(
-        tenant_id=TENANT,
-        audiences=frozenset({AUDIENCE}),
-        allowed_emails=frozenset({LISTED}),
-        admin_emails=frozenset({"boss@elsewhere.example"}),
-    )
-
-    with pytest.raises(Forbidden):
-        authorize(identity("boss@elsewhere.example"), settings)
-
-
-def test_the_role_cannot_be_asked_for_in_a_token(http):
-    response = http.get("/me", headers=bearer(roles=["admin"], role="admin", wids=["admin"]))
-
-    assert response.json()["role"] == "student"
-
-
-# --- Over HTTP: every route except /health --------------------------------------
+SIGN_IN_ROUTES = {"/auth/links", "/auth/sessions", "/auth/sessions/current"}
 
 
 def routes(http) -> list[tuple[str, str]]:
@@ -529,7 +336,7 @@ def test_every_other_route_refuses_a_request_without_a_token(http):
     checked = []
 
     for method, path in routes(http):
-        if path == "/health":
+        if path == "/health" or path in SIGN_IN_ROUTES:
             continue
 
         response = http.request(method, path)
@@ -540,7 +347,20 @@ def test_every_other_route_refuses_a_request_without_a_token(http):
         assert response.headers["WWW-Authenticate"] == "Bearer"
         assert response.headers["X-Request-ID"] == response.json()["error"]["request_id"]
 
-    assert {"/ask", "/ready", "/me"} <= set(checked)
+    assert {"/ask", "/ready", "/me", "/admin/invites", "/admin/invites/{invite_id}"} <= set(checked)
+
+
+def test_only_the_three_sign_in_routes_are_open_and_only_by_their_exact_paths(http):
+    open_paths = {
+        path for method, path in routes(http)
+        if http.request(method, path).status_code != 401
+    }
+
+    assert open_paths == {"/health", *SIGN_IN_ROUTES}
+
+    for path in ("/auth", "/auth/", "/auth/links/", "/auth/links/x", "/auth/sessions/other",
+                 "//auth/links", "/auth/invites", "/AUTH/LINKS"):
+        assert http.post(path, json={"email": STUDENT}).status_code == 401, path
 
 
 @pytest.mark.parametrize(
@@ -579,122 +399,144 @@ def test_with_a_token_the_routes_work_as_before(http):
 
 
 def test_every_refused_token_gets_the_same_answer(http):
-    """Which check failed is not the caller's to know."""
+    """Why a token was refused is not the caller's to know."""
 
     bodies = set()
 
-    for name, make in REFUSED_TOKENS.items():
-        response = http.get("/me", headers={"Authorization": f"Bearer {make()}"})
+    for header in (
+        None,
+        "Bearer nonsense",
+        "Basic c3R1ZGVudDpwYXNz",
+        bearer(STRANGER)["Authorization"],
+        "Bearer " + "x" * 5000,
+        "Bearer ' OR 1=1 --",
+    ):
+        response = http.get("/me", headers={"Authorization": header} if header else {})
 
-        assert response.status_code == 401, name
+        assert response.status_code == 401, header
+        assert response.headers["WWW-Authenticate"] == "Bearer"
         error = response.json()["error"]
         bodies.add((error["code"], error["message"]))
-
-    missing = http.get("/me").json()["error"]
-    bodies.add((missing["code"], missing["message"]))
 
     assert bodies == {("unauthenticated", "Sign in to use the assistant.")}
 
 
-def test_an_account_that_is_not_allowed_gets_403_and_no_reason(http):
-    response = http.get("/me", headers=bearer(preferred_username=STRANGER))
+def test_someone_who_is_not_invited_is_not_stored_and_cannot_ask(http, app_sessions):
+    refused = bearer(STRANGER)
 
-    assert response.status_code == 403
-    assert response.json()["error"]["code"] == "forbidden"
-    assert response.json()["error"]["message"] == "This account may not do this."
-    assert "WWW-Authenticate" not in response.headers
+    assert http.post("/ask", json={"question": CHARTER_QUESTION}, headers=refused).status_code == 401
+    assert http.get("/ready", headers=refused).status_code == 401
+    response = http.get("/me", headers=refused)
+    assert response.status_code == 401
 
-    for hint in (STRANGER, "elsewhere.example", "school.example", "list", "domain", "tenant", TENANT, AUDIENCE):
+    for hint in (STRANGER, "elsewhere.example", "school.example", "invite", "list", ADMIN):
         assert hint not in response.text
-
-
-def test_a_refused_account_is_not_stored_and_cannot_ask(http, app_sessions):
-    refused = bearer(preferred_username=STRANGER)
-
-    assert http.post("/ask", json={"question": CHARTER_QUESTION}, headers=refused).status_code == 403
-    assert http.get("/ready", headers=refused).status_code == 403
-    assert http.get("/me", headers=refused).status_code == 403
 
     with app_sessions() as session:
         assert session.query(UserDB).count() == 0
 
 
-def test_the_allow_list_is_applied_at_every_request(pipeline, app_sessions):  # noqa: F811
-    """Removing an address takes effect at once, for a token still valid."""
-
-    still_valid = bearer(preferred_username=LISTED)
+def test_the_role_is_decided_from_configuration_at_every_request(pipeline, app_sessions):  # noqa: F811
+    """Taking an address off the admin list takes effect at once, for a
+    session that is still valid."""
 
     def client(settings):
         return TestClient(
-            create_app(pipeline=pipeline, client=object(), config=CONFIG,
-                       storage=app_sessions, auth=authenticator(settings=settings))
+            create_app(pipeline=pipeline, client=object(), config=CONFIG, storage=app_sessions,
+                       auth=authenticator(settings=settings), email=Outbox())
         )
 
-    assert client(SETTINGS).get("/me", headers=still_valid).status_code == 200
+    was_admin = bearer("head@school.example")
+    with_head = AuthSettings(admin_emails=frozenset({ADMIN, "head@school.example"}), link_base_url=PAGE)
 
-    without = AuthSettings(
-        tenant_id=TENANT, audiences=frozenset({AUDIENCE}), allowed_domains=frozenset({"school.example"})
+    assert client(with_head).get("/me", headers=was_admin).json()["role"] == "admin"
+    assert client(with_head).get("/admin/feedback", headers=was_admin).status_code == 200
+    assert client(SETTINGS).get("/me", headers=was_admin).json()["role"] == "student"
+    assert client(SETTINGS).get("/admin/feedback", headers=was_admin).status_code == 403
+
+
+def test_the_role_cannot_be_asked_for_in_a_request(http):
+    response = http.get(
+        "/me?role=admin", headers={**bearer(), "X-Role": "admin", "X-Admin": "true"}
     )
 
-    assert client(without).get("/me", headers=still_valid).status_code == 403
+    assert response.json()["role"] == "student"
 
 
-def test_when_microsofts_keys_cannot_be_fetched_the_answer_is_503(pipeline):  # noqa: F811
-    fetch = Fetches()
-    fetch.fail = True
-    http = TestClient(create_app(pipeline=pipeline, client=object(), config=CONFIG, auth=authenticator(fetch)))
+def test_a_student_on_an_admin_route_gets_403_and_no_reason(http):
+    response = http.get("/admin/feedback", headers=bearer())
 
-    response = http.get("/me", headers=bearer())
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "forbidden"
+    assert response.json()["error"]["message"] == "This account may not do this."
+    assert "WWW-Authenticate" not in response.headers
+    assert STUDENT not in response.text and ADMIN not in response.text
 
-    assert response.status_code == 503
-    assert response.json()["error"]["code"] == "auth_unavailable"
-    assert "microsoft" not in response.text.lower()
-    # Health still answers: the process is up.
+
+def test_when_sessions_cannot_be_read_every_route_says_storage_unavailable(pipeline):  # noqa: F811
+    from test_app_database import unreachable_sessions
+
+    http = TestClient(
+        create_app(pipeline=pipeline, client=object(), config=CONFIG,
+                   storage=unreachable_sessions(), auth=Authenticator(SETTINGS), email=Outbox())
+    )
+
+    for method, path in (("GET", "/me"), ("POST", "/ask"), ("GET", "/documents"), ("GET", "/nowhere")):
+        response = http.request(method, path, headers={"Authorization": "Bearer anything"})
+
+        assert response.status_code == 503, path
+        assert response.json()["error"]["code"] == "storage_unavailable"
+        assert "127.0.0.1" not in response.text and "psycopg" not in response.text
+
+    # No session is needed to be told that there is none, or that the process is up.
+    assert http.get("/me").status_code == 401
     assert http.get("/health").status_code == 200
 
 
+def test_auth_unavailable_is_no_longer_an_error_code():
+    codes = {code for _, _, code, _ in api._FAILURES}
+
+    assert "auth_unavailable" not in codes
+    assert {"unauthenticated", "forbidden", "invalid_link", "invite_exists", "invite_not_found"} <= codes
+
+
 def test_neither_the_token_nor_the_address_is_logged(http, caplog):
-    good = token()
-    bad = token(aud="api://another")
+    good = bearer()["Authorization"].split()[1]
 
     with caplog.at_level(logging.DEBUG):
         http.get("/me", headers={"Authorization": f"Bearer {good}"})
-        http.get("/me", headers={"Authorization": f"Bearer {bad}"})
-        http.get("/me", headers=bearer(preferred_username=STRANGER))
+        http.get("/me", headers={"Authorization": "Bearer made-up-token-value"})
+        http.get("/me", headers=bearer(STRANGER))
 
-    for secret in (good, bad, good.split(".")[2], STUDENT, STRANGER):
+    for secret in (good, "made-up-token-value", STUDENT, STRANGER):
         assert secret not in caplog.text
 
-    # The reason a token was refused is there for the operator.
-    assert "token refused (InvalidAudienceError)" in caplog.text
+    assert "session token refused" in caplog.text
 
 
 # --- GET /me --------------------------------------------------------------------
 
 
-def test_me_says_who_the_token_belongs_to(http):
+def test_me_says_who_the_session_belongs_to(http):
     response = http.get("/me", headers=bearer())
 
     assert response.status_code == 200
     body = response.json()
     assert set(body) == {"id", "email", "name", "role"}
     assert body["email"] == STUDENT
-    assert body["name"] == "A. Student"
+    assert body["name"] is None
     assert body["role"] == "student"
 
-    assert http.get("/me", headers=bearer(preferred_username=ADMIN, oid="object-2")).json()["role"] == "admin"
+    assert http.get("/me", headers=bearer(ADMIN)).json()["role"] == "admin"
 
 
-def test_a_user_is_the_account_and_keeps_its_id_when_the_address_changes(http, app_sessions):
+def test_a_user_is_the_address_and_keeps_its_id(http, app_sessions):
     first = http.get("/me", headers=bearer()).json()
     again = http.get("/me", headers=bearer()).json()
-    renamed = http.get(
-        "/me", headers=bearer(preferred_username="renamed@school.example", name=None)
-    ).json()
-    someone_else = http.get("/me", headers=bearer(oid="object-2")).json()
+    other_case = http.get("/me", headers=bearer("Student@School.Example")).json()
+    someone_else = http.get("/me", headers=bearer("other@school.example")).json()
 
-    assert first["id"] == again["id"] == renamed["id"]
-    assert renamed["email"] == "renamed@school.example" and renamed["name"] is None
+    assert first["id"] == again["id"] == other_case["id"]
     assert someone_else["id"] != first["id"]
 
     with app_sessions() as session:
@@ -702,7 +544,7 @@ def test_a_user_is_the_account_and_keeps_its_id_when_the_address_changes(http, a
 
 
 def test_no_password_and_no_role_are_stored(http, app_sessions):
-    http.get("/me", headers=bearer(preferred_username=ADMIN))
+    http.get("/me", headers=bearer(ADMIN))
 
     columns = {column["name"] for column in inspect(app_sessions.kw["bind"]).get_columns("users")}
 
@@ -715,7 +557,9 @@ def test_no_password_and_no_role_are_stored(http, app_sessions):
 
 
 def test_me_is_storage_unavailable_when_nothing_can_be_stored(pipeline):  # noqa: F811
-    http = TestClient(create_app(pipeline=pipeline, client=object(), config=CONFIG, auth=authenticator()))
+    http = TestClient(
+        create_app(pipeline=pipeline, client=object(), config=CONFIG, auth=authenticator(), email=Outbox())
+    )
 
     response = http.get("/me", headers=bearer())
 
@@ -728,7 +572,7 @@ def test_me_does_not_leak_the_database_when_it_fails(pipeline):  # noqa: F811
 
     http = TestClient(
         create_app(pipeline=pipeline, client=object(), config=CONFIG,
-                   storage=unreachable_sessions(), auth=authenticator())
+                   storage=unreachable_sessions(), auth=authenticator(), email=Outbox())
     )
 
     response = http.get("/me", headers=bearer())
@@ -770,12 +614,41 @@ def test_with_sign_in_disabled_every_request_is_the_local_admin(pipeline, app_se
     assert body["role"] == "admin"
 
 
+def test_with_sign_in_disabled_there_are_no_sign_in_routes_and_no_email(pipeline, app_sessions, monkeypatch):  # noqa: F811
+    # Nothing about email is configured, and nothing is needed.
+    for name in ("AIPM_EMAIL_MODE", "AIPM_SMTP_HOST", "AIPM_EMAIL_FROM"):
+        monkeypatch.delenv(name, raising=False)
+
+    http = TestClient(
+        create_app(pipeline=pipeline, client=object(), config=CONFIG, storage=app_sessions,
+                   auth=Authenticator(AuthSettings(mode="disabled")))
+    )
+
+    assert http.post("/auth/links", json={"email": STUDENT}).status_code == 404
+    assert http.post("/auth/sessions", json={"token": "x"}).status_code == 404
+    assert http.delete("/auth/sessions/current").status_code == 404
+    # The local admin can still prepare invites.
+    assert http.post("/admin/invites", json={"email": STUDENT}).status_code == 201
+
+
+def test_the_app_does_not_start_enforced_without_a_way_to_send_the_link(pipeline, monkeypatch):  # noqa: F811
+    from aipm_rag.sign_in_email import EmailConfigurationError
+
+    for name in ("AIPM_EMAIL_MODE", "AIPM_SMTP_HOST", "AIPM_EMAIL_FROM"):
+        monkeypatch.delenv(name, raising=False)
+
+    with pytest.raises(EmailConfigurationError, match="AIPM_SMTP_HOST"):
+        create_app(pipeline=pipeline, client=object(), config=CONFIG, auth=authenticator())
+
+
 # --- Browsers -------------------------------------------------------------------
 
 
 def test_a_browser_can_send_the_token_and_read_a_refusal(pipeline, monkeypatch):  # noqa: F811
     monkeypatch.setenv("AIPM_API_CORS_ORIGINS", "http://localhost:5173")
-    http = TestClient(create_app(pipeline=pipeline, client=object(), config=CONFIG, auth=authenticator()))
+    http = TestClient(
+        create_app(pipeline=pipeline, client=object(), config=CONFIG, auth=authenticator(), email=Outbox())
+    )
     origin = {"Origin": "http://localhost:5173"}
 
     # The preflight carries no token and must not be refused for that.
@@ -790,6 +663,8 @@ def test_a_browser_can_send_the_token_and_read_a_refusal(pipeline, monkeypatch):
 
     assert preflight.status_code == 200
     assert "authorization" in preflight.headers["access-control-allow-headers"].lower()
+    # A header, not a cookie: the browser is never told to send credentials.
+    assert "access-control-allow-credentials" not in preflight.headers
 
     refused = http.post("/ask", json={"question": "?"}, headers=origin)
 
@@ -800,6 +675,25 @@ def test_a_browser_can_send_the_token_and_read_a_refusal(pipeline, monkeypatch):
 
     assert elsewhere.status_code == 401
     assert "access-control-allow-origin" not in elsewhere.headers
+
+
+def test_a_browser_may_sign_out_from_the_page(pipeline, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("AIPM_API_CORS_ORIGINS", "http://localhost:5173")
+    http = TestClient(
+        create_app(pipeline=pipeline, client=object(), config=CONFIG, auth=authenticator(), email=Outbox())
+    )
+
+    preflight = http.options(
+        "/auth/sessions/current",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "DELETE",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+
+    assert preflight.status_code == 200
+    assert "DELETE" in preflight.headers["access-control-allow-methods"]
 
 
 # --- The command ----------------------------------------------------------------
@@ -816,24 +710,59 @@ def serving(pipeline, app_sessions, monkeypatch):  # noqa: F811
     monkeypatch.setattr(serve, "build_pm_assistant", lambda: pipeline)
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: listened.append((app, kwargs)))
 
+    for name in ("AIPM_EMAIL_MODE", "AIPM_SMTP_HOST", "AIPM_EMAIL_FROM"):
+        monkeypatch.delenv(name, raising=False)
+
     return listened
 
 
 def test_the_serve_command_does_not_start_until_sign_in_is_configured(serving, capsys):
     assert serve.main([]) == serve.EXIT_CONFIGURATION
-    assert "AIPM_AUTH_TENANT_ID and AIPM_AUTH_AUDIENCE are not set" in capsys.readouterr().err
+    assert "AIPM_AUTH_ADMIN_EMAILS and AIPM_AUTH_LINK_BASE_URL are not set" in capsys.readouterr().err
     assert serving == []
 
 
-def test_the_serve_command_enforces_sign_in_when_configured(serving, monkeypatch):
+def test_the_serve_command_does_not_start_until_email_is_configured(serving, monkeypatch, capsys):
+    configure(monkeypatch, AIPM_EMAIL_MODE=None)
+
+    assert serve.main([]) == serve.EXIT_CONFIGURATION
+    assert "AIPM_SMTP_HOST and AIPM_EMAIL_FROM are not set" in capsys.readouterr().err
+    assert serving == []
+
+
+def test_the_serve_command_enforces_sign_in_when_configured(serving, monkeypatch, caplog):
     configure(monkeypatch)
 
-    assert serve.main(["--host", "0.0.0.0"]) == serve.EXIT_OK
+    with caplog.at_level(logging.WARNING, logger="scripts.serve"):
+        assert serve.main(["--host", "0.0.0.0"]) == serve.EXIT_OK
 
     (app, options), = serving
     assert options["host"] == "0.0.0.0"
     assert TestClient(app).get("/ready").status_code == 401
     assert TestClient(app).get("/health").status_code == 200
+    assert TestClient(app).post("/auth/links", json={"email": STUDENT}).status_code == 202
+    # Links in the log are for development, and the operator is told.
+    assert "Sign-in links are written to this log" in caplog.text
+
+
+def test_links_are_not_written_to_the_log_in_production(serving, monkeypatch, capsys):
+    configure(monkeypatch)
+    monkeypatch.setenv("AIPM_ENV", "production")
+
+    assert serve.main([]) == serve.EXIT_CONFIGURATION
+    assert "AIPM_EMAIL_MODE is 'log'" in capsys.readouterr().err
+    assert serving == []
+
+
+def test_the_serve_command_sends_by_smtp_when_that_is_configured(serving, monkeypatch, caplog):
+    configure(monkeypatch, AIPM_EMAIL_MODE="smtp", AIPM_SMTP_HOST="smtp.school.example",
+              AIPM_EMAIL_FROM="assistant@school.example")
+
+    with caplog.at_level(logging.WARNING, logger="scripts.serve"):
+        assert serve.main([]) == serve.EXIT_OK
+
+    assert len(serving) == 1
+    assert "written to this log" not in caplog.text
 
 
 def test_sign_in_can_be_disabled_on_this_machine_only(serving, monkeypatch, capsys, caplog):
@@ -861,10 +790,14 @@ def test_sign_in_cannot_be_disabled_in_production(serving, monkeypatch, capsys):
     assert serving == []
 
 
-def test_the_api_module_reads_no_token_from_anywhere_but_the_header():
-    """A token in the query string would end up in logs and histories."""
+def test_the_api_reads_no_token_from_anywhere_but_the_header_and_sets_no_cookie():
+    """A token in the query string would end up in logs and histories, and a
+    cookie would be sent by the browser on its own."""
 
-    source = open(api.__file__).read()
+    from aipm_rag import api_sign_in
 
-    assert "query_params" not in source
-    assert "cookies" not in source
+    for module in (api, api_sign_in, auth):
+        source = open(module.__file__).read()
+
+        assert "query_params" not in source
+        assert "cookies" not in source and "set_cookie" not in source

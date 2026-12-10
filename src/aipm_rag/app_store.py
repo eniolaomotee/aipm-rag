@@ -37,7 +37,7 @@ class StoredUser:
 def remember_user(SessionLocal: sessionmaker | None, identity: Identity) -> StoredUser:
     """The stored user for a verified identity, created at first sight.
 
-    A user is the Microsoft account (tenant and object ID), not the address:
+    A user is the identity (`tenant_id` and `object_id`), not the address:
     an address that changes keeps its user, and its latest value is kept.
     One statement, so two first requests at once make one user.
     """

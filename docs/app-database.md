@@ -27,7 +27,7 @@ The serving role, its grants and `aipm_rag.serving` are unchanged by any of this
 
 | Table | Holds |
 |---|---|
-| `users` | One row per person who has signed in: Microsoft tenant and object ID, address, name. No password, no role. |
+| `users` | One row per person who has signed in: address, and the identity derived from it (`tenant_id` is `invite`, `object_id` the address's SHA-256). No password, no role; `name` is null. |
 | `conversations` | Belongs to a user. Title and times. |
 | `messages` | A question or an answer, ordered within a conversation. An answer keeps the response that was returned for it. |
 | `feedback` | At most one rating (`up` or `down`) per answer, with an optional reason. |
@@ -35,7 +35,7 @@ The serving role, its grants and `aipm_rag.serving` are unchanged by any of this
 | `sign_in_links` | A link that was emailed and not yet used: the address, the SHA-256 hash of the link's token, and when it expires. Using a link deletes its row. |
 | `sessions` | A signed-in browser: the user, the SHA-256 hash of the session token, and when it expires. Signing out or revoking the invite deletes it. |
 
-No token is stored in any of these, only its hash, so a copy of the database signs nobody in. The last three tables are written by `aipm_rag.sign_in_store`; **they are not used by the API until the pull request that replaces Microsoft sign-in is merged**.
+No token is stored in any of these, only its hash, so a copy of the database signs nobody in. The last three tables are written by `aipm_rag.sign_in_store`; see [sign-in.md](sign-in.md).
 
 Deleting a conversation deletes its messages and their feedback; deleting a user deletes all of it, and their sessions. The database enforces that, and also refuses a second rating of an answer, an answer without its stored response and a role other than `user` or `assistant`.
 
