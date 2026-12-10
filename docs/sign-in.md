@@ -31,6 +31,8 @@ No value for any of these is committed, and none has a default that lets anyone 
 | `AIPM_AUTH_ADMIN_EMAILS` | none, required | Comma-separated addresses that are admins. They count as invited, which is how the first admin signs in on a fresh install. |
 | `AIPM_AUTH_LINK_BASE_URL` | none, required | The address of the page that handles the link, for example `https://assistant.example.edu/sign-in/verify`. Must be `https`, or `http` for `localhost`; no query, fragment or account in it. |
 | `AIPM_AUTH_SESSION_HOURS` | `168` | How long a session lasts, 1 to 720. Fixed from sign-in; not extended by use. |
+| `AIPM_AUTH_MAX_LINKS_PER_DAY` | `300` | Sign-in emails the server sends in any 24 hours, to everyone but the admins. `0` is no cap. Keep it below what the mail provider allows in a day. |
+| `AIPM_AUTH_MAX_NEW_ADDRESS_LINKS_PER_DAY` | `100` | Of those, how many may go to addresses that have never signed in. Applies with `open` only. `0` is no cap. |
 | `AIPM_EMAIL_MODE` | `smtp` | `smtp` sends the link. `log` writes it to the server log instead: development only, refused when `AIPM_ENV=production`. |
 | `AIPM_EMAIL_FROM` | none, required for `smtp` | The sender address. |
 | `AIPM_SMTP_HOST` | none, required for `smtp` | The mail server. |
@@ -75,7 +77,8 @@ Every request then acts as one fixed local user, `developer@localhost`, with the
 Asking for a link always answers 202, so the place to look is the server log.
 
 - **A line with `not delivered`**: the email could not be sent. The line before it names the type of the failure. `SMTPAuthenticationError` is a wrong account or password. `SMTPServerDisconnected` or a timeout, some 15 seconds after the request, usually means the network blocks outgoing mail: many campus, hotel and mobile networks filter ports 25, 465 and 587. This was seen on 2026-12-10: the same settings failed on one network and worked on another. Use a network that allows the port, or a provider that offers another one (some accept mail on 2525, set with `AIPM_SMTP_PORT`).
-- **No such line**: the address is neither invited nor on the admin list, so nothing was sent, by design.
+- **A line with `not sent: the daily limit`**: a daily cap on emails was reached; see [How many emails go out in a day](#how-many-emails-go-out-in-a-day).
+- **No such line**: the address may not sign in (not invited, or blocked), so nothing was sent, by design.
 - **Neither, and still no email**: it was accepted by the mail server. Look in the spam folder.
 
 For Gmail: `AIPM_SMTP_HOST=smtp.gmail.com`, the account as `AIPM_SMTP_USER` and `AIPM_EMAIL_FROM`, and an app password (which needs 2-Step Verification) as `AIPM_SMTP_PASSWORD`. An app password gives access to that account's mail, so use an account made for the assistant.
@@ -111,6 +114,18 @@ Steps 3 and 4 are evaluated on every request, so revoking an invite or taking an
 
 `POST /auth/links` must not reveal who is invited. Before it answers it does only what depends on the text of the address: the shape check (422) and the two rate limits (429), 3 requests per address and 10 per client in 15 minutes, counted the same for every address. Then it answers 202. Looking the address up, storing the link and sending the email run after the response has been sent. If the address is not invited nothing is stored and nothing is sent; if storing or sending fails, the type of the failure is logged under the request ID and the caller is not told.
 
+### How many emails go out in a day
+
+With open sign-in anyone can type any address, so the number of emails is capped, after the response and without changing it:
+
+- **In total**, `AIPM_AUTH_MAX_LINKS_PER_DAY` in any 24 hours. This keeps the server inside the mail provider's daily allowance whatever happens.
+- **To addresses that have never signed in**, `AIPM_AUTH_MAX_NEW_ADDRESS_LINKS_PER_DAY`. A flood of made-up addresses uses up this smaller budget only, so people who have signed in before still get their links. It is also the most new accounts that can be made in a day.
+- **Admins are never capped**, so an admin can always get in to see what is happening.
+
+When a cap is reached the request still answers 202 and no email is sent; the server log has a line `not sent: the daily limit for new addresses is reached` (or `for all addresses`), with the request ID and no address. An address that is blocked uses none of the budget. The counts are in one process's memory and start again when the server restarts.
+
+What one signed-in user can cost is bounded separately: `AIPM_API_RATE_LIMIT` questions an hour and `AIPM_API_DAILY_LIMIT` a day ([api.md](api.md)).
+
 ### The link and the session
 
 Both are 256 random bits. The database holds their SHA-256 hashes, never the tokens ([app-database.md](app-database.md#tables)). A link expires 15 minutes after it was made and is consumed by the one statement that checks it, so it works once even if exchanged twice at the same moment; a successful sign-in also cancels the address's other unused links. Exchanging is limited to 20 attempts per client in 15 minutes.
@@ -136,7 +151,7 @@ The tests of conversations, feedback and the other features sign their users in 
 - **One real email has been sent, to one inbox.** The automated tests use a stand-in for `smtplib`. Whether mail reaches every student's inbox, and not the spam folder, depends on the provider and, for a sender on one's own domain, its SPF and DKIM setup. The server must run on a network that allows outgoing mail; see [If no email arrives](#if-no-email-arrives).
 - **Email is the proof of identity.** Whoever can read a mailbox can sign in as it. There is no second factor.
 - **With open sign-in, anyone on the internet who reaches the server can use the model**, with as many addresses as they can read. What bounds them is the per-user limits and the queue, not who they are. Shutting an address out does not stop the same person using another address.
-- **With open sign-in, the server will email any address it is given**, up to 3 links per address and 10 per client in 15 minutes. Someone can use that to send unwanted sign-in emails to other people, and to use up the mail provider's daily allowance (about 500 a day for a Gmail account), after which nobody receives a link until it resets.
+- **With open sign-in, the server will email any address it is given**, up to 3 links per address and 10 per client in 15 minutes, and up to the daily caps above. Someone can still use that to send a bounded number of unwanted sign-in emails to other people, and to use up the day's budget for new addresses, after which nobody new can sign up until it frees; people who have signed in before, and admins, are not affected. There is no CAPTCHA.
 - **An address that changes hands takes its conversations with it.** The user is the address. Before an address is given to another person, its data has to be removed by the operator; revoking the invite ends access but deletes nothing.
 - **A stolen session token works until it ends**, up to the session length. An admin can end it by revoking the invite; a user by signing out.
 - **Limits are in one process's memory** and reset on restart.

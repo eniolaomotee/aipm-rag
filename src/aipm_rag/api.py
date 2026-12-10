@@ -104,11 +104,15 @@ DEFAULT_MAX_CONCURRENT = 2
 MAX_QUEUE_SETTING = "AIPM_API_MAX_QUEUE"
 RATE_LIMIT_SETTING = "AIPM_API_RATE_LIMIT"
 RATE_PERIOD_SETTING = "AIPM_API_RATE_PERIOD_S"
+DAILY_LIMIT_SETTING = "AIPM_API_DAILY_LIMIT"
 # Questions that may wait for a slot. 0: refuse at once, as before the queue.
 DEFAULT_MAX_QUEUE = 8
 # Questions one user may ask per period. 0: no limit.
 DEFAULT_RATE_LIMIT = 20
 DEFAULT_RATE_PERIOD_S = 3600
+# Questions one user may ask in any 24 hours. Sign-in is open to anyone, so
+# this is what one address can cost.
+DEFAULT_DAILY_LIMIT = 100
 # What a refused caller is told to wait, in seconds, before trying again.
 BUSY_RETRY_AFTER_S = 10
 # How often an event stream looks for its next event, in seconds.
@@ -328,6 +332,7 @@ def question_queue() -> QuestionQueue:
         max_queue=_whole_number(MAX_QUEUE_SETTING, DEFAULT_MAX_QUEUE, 0),
         rate_limit=_whole_number(RATE_LIMIT_SETTING, DEFAULT_RATE_LIMIT, 0),
         rate_period_s=_whole_number(RATE_PERIOD_SETTING, DEFAULT_RATE_PERIOD_S, 1),
+        daily_limit=_whole_number(DAILY_LIMIT_SETTING, DEFAULT_DAILY_LIMIT, 0),
     )
 
 

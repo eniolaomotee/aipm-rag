@@ -34,6 +34,7 @@ from aipm_rag.sign_in_store import (
     StoredInvite,
     create_invite,
     create_link,
+    has_signed_in,
     end_session,
     exchange_link,
     list_invites,
@@ -57,6 +58,10 @@ LINKS_PER_ADDRESS = 3
 LINKS_PER_CLIENT = 10
 # and links one client may try to exchange.
 EXCHANGES_PER_CLIENT = 20
+
+DAY_S = 24 * 60 * 60
+# The one key of a limiter that counts everybody together.
+EVERYONE = "everyone"
 
 # Longer than any token this server issues.
 TOKEN_MAX_LENGTH = 512
@@ -231,7 +236,42 @@ def register(app: FastAPI, auth: Authenticator, sender: EmailSender | None) -> N
 
     link_limits = (AttemptLimiter(LINKS_PER_CLIENT), AttemptLimiter(LINKS_PER_ADDRESS))
     exchange_limit = AttemptLimiter(EXCHANGES_PER_CLIENT)
-    app.state.sign_in_limits = (*link_limits, exchange_limit)
+    # How many sign-in emails go out in a day: to everyone, and to addresses
+    # that have never signed in. The second is what a flood of made-up
+    # addresses uses up, so it cannot stop returning users from signing in
+    # or spend the mail provider's allowance. Admins are never capped.
+    all_links = AttemptLimiter(settings.links_per_day, period_s=DAY_S)
+    new_address_links = AttemptLimiter(settings.new_address_links_per_day, period_s=DAY_S)
+    app.state.sign_in_limits = (*link_limits, exchange_limit, all_links, new_address_links)
+
+    def within_the_daily_budget(email: str, request_id: str) -> bool:
+        """Counts this email against the day's budgets, or says no and
+        counts nothing. Runs after the response, like the lookup."""
+
+        if email in settings.admin_emails:
+            return True
+
+        budgets = [(all_links, "all addresses")] if settings.links_per_day else []
+
+        if (
+            settings.open_sign_up
+            and settings.new_address_links_per_day
+            and not has_signed_in(app.state.storage, email)
+        ):
+            budgets.append((new_address_links, "new addresses"))
+
+        for budget, name in budgets:
+            if budget.retry_after(EVERYONE) is not None:
+                logger.warning(
+                    "sign-in link request_id=%s not sent: the daily limit for %s is reached",
+                    request_id, name,
+                )
+                return False
+
+        for budget, _ in budgets:
+            budget.count(EVERYONE)
+
+        return True
 
     def deliver(email: str, request_id: str) -> None:
         """After the response: make a link if the address may sign in, and
@@ -244,6 +284,11 @@ def register(app: FastAPI, auth: Authenticator, sender: EmailSender | None) -> N
             )
 
             if token is None:
+                return
+
+            if not within_the_daily_budget(email, request_id):
+                # The link was stored and will not be sent: nobody holds its
+                # token, and it expires like any other.
                 return
 
             sender.send_sign_in_link(email, settings.link(token))

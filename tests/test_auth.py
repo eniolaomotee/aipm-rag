@@ -140,6 +140,25 @@ def test_the_mode_is_open_unless_invite_is_asked_for(monkeypatch):
     assert by_invitation.mode == "invite" and by_invitation.enforced and not by_invitation.open_sign_up
 
 
+def test_the_daily_email_caps_have_defaults_and_are_read_from_the_environment(monkeypatch):
+    configure(monkeypatch)
+    defaults = AuthSettings.from_env()
+    assert (defaults.links_per_day, defaults.new_address_links_per_day) == (300, 100)
+
+    configure(monkeypatch, AIPM_AUTH_MAX_LINKS_PER_DAY="50", AIPM_AUTH_MAX_NEW_ADDRESS_LINKS_PER_DAY="0")
+    chosen = AuthSettings.from_env()
+    assert (chosen.links_per_day, chosen.new_address_links_per_day) == (50, 0)
+
+
+@pytest.mark.parametrize("name", ["AIPM_AUTH_MAX_LINKS_PER_DAY", "AIPM_AUTH_MAX_NEW_ADDRESS_LINKS_PER_DAY"])
+@pytest.mark.parametrize("value", ["-1", "lots", "1.5", "1000001"])
+def test_a_daily_email_cap_that_is_not_a_usable_number_is_refused(monkeypatch, name, value):
+    configure(monkeypatch, **{name: value})
+
+    with pytest.raises(AuthConfigurationError, match=name):
+        AuthSettings.from_env()
+
+
 def test_open_sign_in_makes_nobody_an_admin(monkeypatch):
     configure(monkeypatch, AIPM_AUTH_MODE="open")
 

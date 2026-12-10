@@ -894,3 +894,101 @@ def test_the_same_database_under_invite_mode_refuses_who_open_mode_let_in(pipeli
     assert closed.http.get("/me", headers=someone).status_code == 401
     sent = len(closed.outbox.sent)
     assert closed.request_link(NOBODY).status_code == 202 and len(closed.outbox.sent) == sent
+
+
+# --- How many sign-in emails go out in a day ----------------------------------------------
+
+
+def capped(pipeline, storage, mode="open", **caps):  # noqa: F811
+    settings = AuthSettings(mode=mode, admin_emails=frozenset({TEACHER}), link_base_url=PAGE, **caps)
+
+    return Service(pipeline, storage, settings=settings)
+
+
+def ask_for_links(service, addresses) -> list[str]:
+    """Ask for a link for each address, past the per-client limit, and
+    return who was emailed."""
+
+    before = len(service.outbox.sent)
+
+    for address in addresses:
+        for limiter in service.app.state.sign_in_limits[:3]:
+            limiter._attempts.clear()
+        assert service.request_link(address).status_code == 202
+
+    return [address for address, _ in service.outbox.sent[before:]]
+
+
+def test_new_addresses_share_a_daily_budget_of_emails(pipeline, app_sessions, caplog):  # noqa: F811
+    service = capped(pipeline, app_sessions, new_address_links_per_day=3)
+    strangers = [f"made-up-{n}@elsewhere.example" for n in range(6)]
+
+    with caplog.at_level(logging.WARNING, logger="aipm_rag.api_sign_in"):
+        emailed = ask_for_links(service, strangers)
+
+    assert emailed == strangers[:3]
+    assert caplog.text.count("not sent: the daily limit for new addresses is reached") == 3
+    for address in strangers:
+        assert address not in caplog.text
+
+
+def test_a_flood_of_new_addresses_does_not_stop_someone_who_has_signed_in_before(pipeline, app_sessions):  # noqa: F811
+    service = capped(pipeline, app_sessions, new_address_links_per_day=2)
+    returning = service.sign_in(ALICE)                      # one of the day's two
+    service.http.delete("/auth/sessions/current", headers=returning)
+
+    emailed = ask_for_links(service, [f"made-up-{n}@elsewhere.example" for n in range(5)] + [ALICE])
+
+    # One more new address fitted; after that only Alice, who is known, got mail.
+    assert emailed == ["made-up-0@elsewhere.example", ALICE]
+    assert service.http.get("/me", headers=service.sign_in(ALICE)).status_code == 200
+
+
+def test_every_address_shares_the_total_daily_budget_except_admins(pipeline, app_sessions, caplog):  # noqa: F811
+    service = capped(pipeline, app_sessions, links_per_day=2, new_address_links_per_day=0)
+
+    with caplog.at_level(logging.WARNING, logger="aipm_rag.api_sign_in"):
+        emailed = ask_for_links(service, [ALICE, BOB, NOBODY, TEACHER, TEACHER])
+
+    # Two for everyone else, and the admin is never capped: they must be
+    # able to get in to see what is going on.
+    assert emailed == [ALICE, BOB, TEACHER, TEACHER]
+    assert "not sent: the daily limit for all addresses is reached" in caplog.text
+
+
+def test_a_capped_request_gets_the_same_response_and_a_blocked_address_uses_no_budget(pipeline, app_sessions):  # noqa: F811
+    service = capped(pipeline, app_sessions, new_address_links_per_day=1)
+    teacher = service.admin()
+    blocked = service.invite(BOB, teacher)
+    service.http.delete(f"/admin/invites/{blocked['id']}", headers=teacher)
+
+    assert ask_for_links(service, [BOB, BOB]) == []          # blocked: nothing sent, nothing counted
+    for limiter in service.app.state.sign_in_limits[:3]:
+        limiter._attempts.clear()
+    within = service.request_link(ALICE)
+    for limiter in service.app.state.sign_in_limits[:3]:
+        limiter._attempts.clear()
+    over = service.request_link(NOBODY)
+
+    assert comparable(within) == comparable(over)
+    assert [address for address, _ in service.outbox.sent if address != TEACHER] == [ALICE]
+
+
+def test_zero_means_no_daily_cap(pipeline, app_sessions):  # noqa: F811
+    service = capped(pipeline, app_sessions, links_per_day=0, new_address_links_per_day=0)
+    strangers = [f"made-up-{n}@elsewhere.example" for n in range(8)]
+
+    assert ask_for_links(service, strangers) == strangers
+
+
+def test_by_invitation_the_new_address_budget_does_not_apply(pipeline, app_sessions):  # noqa: F811
+    """A class invited in one day is all new addresses, and none of them
+    made up: only the total applies."""
+
+    service = capped(pipeline, app_sessions, mode="invite", new_address_links_per_day=1)
+    teacher = service.admin()
+    pupils = [f"pupil{n}@school.example" for n in range(4)]
+    for pupil in pupils:
+        service.invite(pupil, teacher)
+
+    assert ask_for_links(service, pupils) == pupils

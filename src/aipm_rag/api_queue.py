@@ -25,6 +25,9 @@ from collections import deque
 from collections.abc import Callable, Hashable
 
 
+DAY_S = 24 * 60 * 60
+
+
 class Busy(Exception):
     """Every slot is taken and the queue is full."""
 
@@ -102,6 +105,7 @@ class QuestionQueue:
         rate_limit: int = 0,
         rate_period_s: float = 3600.0,
         clock: Callable[[], float] = time.monotonic,
+        daily_limit: int = 0,
     ):
         self.max_concurrent = max_concurrent
         self.max_queue = max_queue
@@ -113,6 +117,9 @@ class QuestionQueue:
         self._waiting: list[Ticket] = []
         # user -> when each of their counted questions was accepted
         self._asked: dict[Hashable, deque[float]] = {}
+        # The same, for the longer limit: questions per user in any 24 hours.
+        self.daily_limit = daily_limit
+        self._asked_today: dict[Hashable, deque[float]] = {}
 
     # --- Joining -----------------------------------------------------------
 
@@ -129,11 +136,18 @@ class QuestionQueue:
                 if any(ticket.user == user for ticket in self._running + self._waiting):
                     raise QuestionInProgress()
 
-                asked = self._recent(user)
+                # The longer wait is the one to report when both are used up.
+                waits = [
+                    asked[0] + period_s - self._clock()
+                    for limit, period_s, asked in (
+                        (self.rate_limit, self.rate_period_s, self._recent(user)),
+                        (self.daily_limit, DAY_S, self._recent(user, self._asked_today, DAY_S)),
+                    )
+                    if limit and len(asked) >= limit
+                ]
 
-                if self.rate_limit and len(asked) >= self.rate_limit:
-                    wait = asked[0] + self.rate_period_s - self._clock()
-                    raise RateLimited(max(1, math.ceil(wait)))
+                if waits:
+                    raise RateLimited(max(1, math.ceil(max(waits))))
 
             ticket = Ticket(self, user, conversation)
 
@@ -148,23 +162,27 @@ class QuestionQueue:
             if user is not None and self.rate_limit:
                 self._asked.setdefault(user, deque()).append(self._clock())
 
+            if user is not None and self.daily_limit:
+                self._asked_today.setdefault(user, deque()).append(self._clock())
+
             return ticket
 
-    def _recent(self, user: Hashable) -> deque:
+    def _recent(self, user: Hashable, counted: dict | None = None, period_s: float | None = None) -> deque:
         """This user's counted questions still inside the period. Lock held."""
 
-        asked = self._asked.get(user)
+        counted = self._asked if counted is None else counted
+        asked = counted.get(user)
 
         if asked is None:
             return deque()
 
-        cutoff = self._clock() - self.rate_period_s
+        cutoff = self._clock() - (self.rate_period_s if period_s is None else period_s)
 
         while asked and asked[0] <= cutoff:
             asked.popleft()
 
         if not asked:
-            del self._asked[user]
+            del counted[user]
 
         return asked
 
