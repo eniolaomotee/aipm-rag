@@ -158,6 +158,17 @@ def write_pdf(path, text: str) -> None:
 
 
 @pytest.fixture
+def sample_pdf(tmp_path) -> str:
+    """A small PDF written for the test, so that no test depends on a file
+    that is not in the repository."""
+
+    path = tmp_path / "example.pdf"
+    write_pdf(path, "A project charter names the sponsor, the goal and the limits of a project.")
+
+    return str(path)
+
+
+@pytest.fixture
 def SessionLocal():
     engine = create_database_engine(database_name="aipm_rag_test")
 

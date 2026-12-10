@@ -408,9 +408,9 @@ def test_save_document_version_and_chunks(session):
     assert saved_chunks[1].chunk_index == 2
 
 
-def test_ingest_pdf_is_idempotent(session):
+def test_ingest_pdf_is_idempotent(session, sample_pdf):
     
-    pdf_path = "data/samples/example.pdf"
+    pdf_path = sample_pdf
     document_id = f"test-document-{uuid4()}"
     
     first_result = ingest_pdf(session, pdf_path, document_id, GENERAL_METADATA)
@@ -514,7 +514,7 @@ def test_ingest_updated_pdf_creates_new_version(session,tmp_path):
     assert len(second_chunks) > 0
 
 
-def test_ingest_pdf_rolls_back_when_chunk_saving_fails(session, monkeypatch):
+def test_ingest_pdf_rolls_back_when_chunk_saving_fails(session, monkeypatch, sample_pdf):
     document_id = f"test-document-{uuid4()}"
     
     def fail_saving_chunks(session, version_id, chunks):
@@ -529,7 +529,7 @@ def test_ingest_pdf_rolls_back_when_chunk_saving_fails(session, monkeypatch):
         with session.begin_nested():
             ingest_pdf(
                 session,
-                "data/samples/example.pdf",
+                sample_pdf,
                 document_id,
                 GENERAL_METADATA,
             )
@@ -772,11 +772,11 @@ def test_save_document_version_stores_the_given_metadata(session):
         ) == metadata
 
 
-def test_ingest_pdf_requires_and_stores_metadata(session):
+def test_ingest_pdf_requires_and_stores_metadata(session, sample_pdf):
     document_id = f"test-document-{uuid4()}"
 
     with pytest.raises(TypeError, match="metadata"):
-        ingest_pdf(session, "data/samples/example.pdf", document_id)
+        ingest_pdf(session, sample_pdf, document_id)
 
     metadata = DocumentMetadata(
         title="example.pdf",
@@ -789,7 +789,7 @@ def test_ingest_pdf_requires_and_stores_metadata(session):
         usage_conditions="Source-stated terms: none identified.",
     )
 
-    ingest_pdf(session, "data/samples/example.pdf", document_id, metadata)
+    ingest_pdf(session, sample_pdf, document_id, metadata)
 
     saved = session.get(SourceDocumentDB, document_id)
 
