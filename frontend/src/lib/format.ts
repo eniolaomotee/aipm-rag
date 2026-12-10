@@ -109,6 +109,16 @@ const ERROR_COPY: Record<ApiErrorCode, ErrorCopy> = {
     advice: 'A link works once and for a short time. Ask for a new one.',
     retry: false,
   },
+  invalid_credentials: {
+    title: 'That address and password don’t match',
+    advice: 'Check both, or ask for a sign-in link by email instead.',
+    retry: false,
+  },
+  weak_password: {
+    title: 'That password can’t be used',
+    advice: 'Use at least 10 characters.',
+    retry: false,
+  },
   invite_exists: {
     title: 'That address is already invited',
     advice: 'Nothing was changed.',

@@ -1,6 +1,8 @@
 import {
   AssistantApiError,
   MAX_FEEDBACK_REASON_CHARS,
+  MAX_PASSWORD_CHARS,
+  MIN_PASSWORD_CHARS,
   MAX_QUESTION_CHARS,
   MAX_TITLE_CHARS,
   looksLikeEmail,
@@ -164,6 +166,8 @@ export function createMockClient(
     scenario?: MockScenario;
     role?: Role;
     signedIn?: boolean;
+    /** Passwords already set, by address. Nobody has one otherwise. */
+    passwords?: Record<string, string>;
     /**
      * Where to keep who is signed in and the links not yet used. A browser
      * loads the page afresh when a link is opened, and the mock would
@@ -184,6 +188,12 @@ export function createMockClient(
   /** Link tokens that have been issued and not yet used, and whom each is for. */
   const links = new Map<string, string>();
   let lastLink: string | null = null;
+  /** The password of each address that has one. Mock data: kept as typed. */
+  const passwords = new Map<string, string>(Object.entries(options.passwords ?? {}));
+  /** The password chosen at sign-up, waiting for its confirmation link to be opened. */
+  const pending = new Map<string, string>();
+  /** Whether the session in hand began from an emailed link. */
+  let viaLink = false;
 
   // Everything "stored" lives here and is lost on reload.
   const conversations = new Map<string, StoredConversation>();
@@ -215,6 +225,33 @@ export function createMockClient(
   invite(MOCK_ADMIN_EMAIL, 'admin');
 
   const standing = (email: string) => invites.find((entry) => entry.email === email && entry.revoked_at === null);
+
+  function checkPassword(password: string): void {
+    if (password.length < MIN_PASSWORD_CHARS || password.length > MAX_PASSWORD_CHARS) {
+      fail('weak_password', `A password has ${MIN_PASSWORD_CHARS} to ${MAX_PASSWORD_CHARS} characters.`, 422);
+    }
+  }
+
+  function sessionFor(holder: Invite, byLink: boolean): Session {
+    holder.last_sign_in_at = now();
+    signedInAs = holder.email;
+    role = holder.role;
+    viaLink = byLink;
+    remember();
+
+    return {
+      token: newId('session'),
+      // A week from the mock's clock.
+      expires_at: new Date(clock + 7 * 24 * 3600 * 1000).toISOString().replace('.000Z', 'Z'),
+      user: {
+        id: `mock-user-${holder.id}`,
+        email: holder.email,
+        name: null,
+        role: holder.role,
+        has_password: passwords.has(holder.email),
+      },
+    };
+  }
 
   function requireAdmin(): void {
     if (role !== 'admin') fail('forbidden', 'This account may not do that.', 403);
@@ -267,7 +304,10 @@ export function createMockClient(
 
   function remember() {
     try {
-      options.store?.setItem(STORE_KEY, JSON.stringify({ links: [...links], who: signedInAs }));
+      options.store?.setItem(
+        STORE_KEY,
+        JSON.stringify({ links: [...links], who: signedInAs, passwords: [...passwords], pending: [...pending], viaLink }),
+      );
     } catch {
       // Storage that is full or switched off: the mock then forgets on reload.
     }
@@ -277,6 +317,9 @@ export function createMockClient(
     const kept = JSON.parse(options.store?.getItem(STORE_KEY) ?? 'null') as {
       links?: unknown;
       who?: unknown;
+      passwords?: unknown;
+      pending?: unknown;
+      viaLink?: unknown;
     } | null;
     if (Array.isArray(kept?.links)) {
       for (const entry of kept.links) {
@@ -286,6 +329,21 @@ export function createMockClient(
       // Tokens must not repeat those made before the reload.
       nextId += 1000 * (1 + links.size);
     }
+    for (const [name, into] of [
+      ['passwords', passwords],
+      ['pending', pending],
+    ] as const) {
+      const entries = kept?.[name];
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'string') into.set(entry[0], entry[1]);
+      }
+    }
+    // An address invited after the reload's start-up list was made: sign-up made it.
+    for (const address of new Set([...links.values(), ...passwords.keys(), typeof kept?.who === 'string' ? kept.who : ''])) {
+      if (address && !invites.some((entry) => entry.email === address)) invite(address, 'student');
+    }
+    viaLink = kept?.viaLink === true;
     const holder = options.signedIn !== false && typeof kept?.who === 'string' ? standing(kept.who) : undefined;
     if (holder) {
       signedInAs = holder.email;
@@ -331,24 +389,62 @@ export function createMockClient(
       // Used, unknown, or its invite was withdrawn meanwhile: all the same to the caller.
       if (!holder) fail('invalid_link', 'This sign-in link cannot be used.', 401);
 
+      // A sign-up's link confirms the address, and only then does its password count.
+      // An account that has a password keeps it.
+      const chosen = pending.get(linkToken);
+      if (chosen !== undefined && !passwords.has(holder.email)) passwords.set(holder.email, chosen);
+      pending.delete(linkToken);
       links.delete(linkToken);
       lastLink = null;
-      holder.last_sign_in_at = now();
-      signedInAs = holder.email;
-      role = holder.role;
-      remember();
+      return sessionFor(holder, true);
+    },
 
-      return {
-        token: newId('session'),
-        // A week from the mock's clock.
-        expires_at: new Date(clock + 7 * 24 * 3600 * 1000).toISOString().replace('.000Z', 'Z'),
-        user: {
-          id: `mock-user-${holder.id}`,
-          email: holder.email,
-          name: null,
-          role: holder.role,
-        },
-      };
+    async register(email, password, signal) {
+      await wait(delayMs / 3, signal);
+      if (scenario === 'offline') fail('network_error', 'The backend could not be reached.');
+      if (scenario === 'rate_limited') fail('rate_limited', 'Too many accounts were asked for. Try again later.', 429);
+
+      const address = email.trim().toLowerCase();
+      if (!looksLikeEmail(address)) fail('invalid_request', 'That is not an email address.', 422);
+      checkPassword(password);
+
+      // The reply is the same in every case. A blocked address gets nothing.
+      lastLink = null;
+      const known = invites.some((entry) => entry.email === address);
+      if (known && !standing(address)) return;
+      if (!known) invite(address, 'student');
+
+      const token = newId('link');
+      links.set(token, address);
+      if (!passwords.has(address)) pending.set(token, password);
+      lastLink = `${SIGN_IN_PATH}#token=${token}`;
+      remember();
+    },
+
+    async startPasswordSession(email, password, signal): Promise<Session> {
+      await wait(delayMs / 3, signal);
+      if (scenario === 'offline') fail('network_error', 'The backend could not be reached.');
+      if (scenario === 'rate_limited') fail('rate_limited', 'Too many attempts. Try again later.', 429);
+
+      const holder = standing(email.trim().toLowerCase());
+      // Unknown, blocked, no password yet or the wrong one: all the same to the caller.
+      if (!holder || passwords.get(holder.email) !== password) {
+        fail('invalid_credentials', 'That address and password do not match.', 401);
+      }
+      return sessionFor(holder, false);
+    },
+
+    async setPassword(password, currentPassword, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      checkPassword(password);
+
+      const address = signedInAs!;
+      if (passwords.has(address) && !viaLink && passwords.get(address) !== currentPassword) {
+        fail('invalid_credentials', 'The current password is not right.', 401);
+      }
+      passwords.set(address, password);
+      remember();
     },
 
     async endSession(signal) {
@@ -487,6 +583,7 @@ export function createMockClient(
         email: signedInAs!,
         name: role === 'admin' ? 'An Admin (mock)' : 'A. Student (mock)',
         role,
+        has_password: passwords.has(signedInAs!),
       };
     },
 
