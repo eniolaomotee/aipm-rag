@@ -3,7 +3,8 @@
     uv run python -m scripts.serve
 
     POST /ask     {"question": "...", "k": 5}  ->  the answer and its sources
-    GET  /health  the process is up
+    GET  /health  the process is up; the only route that needs no token
+    GET  /me      who the caller is
     GET  /ready   the corpus can be searched and the model is loaded
 
 This module holds no retrieval logic and no prompt. `POST /ask` calls
@@ -28,6 +29,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import SQLAlchemyError
@@ -47,6 +49,15 @@ from aipm_rag.assistant import (
 )
 from aipm_rag.retrieval.pipeline import FROZEN_BASELINE
 from aipm_rag.app_database import open_app_engine, storage_problem
+from aipm_rag.app_store import StorageUnavailable, remember_user
+from aipm_rag.auth import (
+    Authenticator,
+    AuthSettings,
+    AuthUnavailable,
+    Forbidden,
+    Principal,
+    Unauthenticated,
+)
 from aipm_rag.database import create_session_factory
 from aipm_rag.serving import searchable_corpus
 
@@ -63,6 +74,8 @@ DEFAULT_MAX_CONCURRENT = 2
 BUSY_RETRY_AFTER_S = 10
 
 REQUEST_ID_HEADER = "X-Request-ID"
+# The one route that needs no token.
+PUBLIC_PATH = "/health"
 
 
 # --- What goes over the wire --------------------------------------------------
@@ -104,6 +117,13 @@ class AskResponse(BaseModel):
     rejected_citations: list[str]
 
 
+class MeResponse(BaseModel):
+    id: str
+    email: str
+    name: str | None
+    role: str
+
+
 class ErrorDetail(BaseModel):
     code: str
     message: str
@@ -129,6 +149,14 @@ class Busy(Exception):
 _FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
     # Most specific first: the first match wins.
     (Busy, 503, "busy", "The assistant is answering other questions. Try again shortly."),
+    # One message each, whatever the reason: which check a token failed, or
+    # why an account is not allowed, is not the caller's to know.
+    (Unauthenticated, 401, "unauthenticated", "Sign in to use the assistant."),
+    (Forbidden, 403, "forbidden", "This account may not do this."),
+    (AuthUnavailable, 503, "auth_unavailable",
+     "Sign-in cannot be checked right now. Try again shortly."),
+    (StorageUnavailable, 503, "storage_unavailable",
+     "Stored data cannot be reached right now. Nothing was stored."),
     (ModelUnavailableError, 503, "model_unavailable",
      "The language model cannot be reached. This says nothing about the documents."),
     (InvalidCitationError, 502, "invalid_citation",
@@ -174,6 +202,9 @@ def _error_response(request: Request, status: int, code: str, message: str) -> J
 
     if code == "busy":
         headers["Retry-After"] = str(BUSY_RETRY_AFTER_S)
+
+    if code == "unauthenticated":
+        headers["WWW-Authenticate"] = "Bearer"
 
     return JSONResponse(
         {"error": {"code": code, "message": message, "request_id": request_id}},
@@ -319,6 +350,7 @@ def create_app(
     config: GenerationConfig | None = None,
     model_probe: Callable[[GenerationConfig], str | None] | None = None,
     storage=None,
+    auth: Authenticator | None = None,
 ) -> FastAPI:
     """The API as an ASGI application.
 
@@ -340,9 +372,17 @@ def create_app(
                  `aipm_rag.app_database`. `/ready` then reports it as
                  `checks.storage`. It is never the knowledge database:
                  retrieval keeps its own read-only sessions.
+    auth:        who may call. By default sign-in is enforced as the
+                 `AIPM_AUTH_*` settings say, and the server does not start
+                 if they are incomplete.
     """
 
     settings = _generation_settings(config)
+
+    if auth is None:
+        # Raises AuthConfigurationError: no settings, no server.
+        auth = Authenticator(AuthSettings.from_env())
+
     slots = threading.BoundedSemaphore(max_concurrent_questions())
 
     if model_probe is None and client is None:
@@ -371,12 +411,42 @@ def create_app(
         "knowledge corpus, with cited sources.",
         version="0.1.0",
         lifespan=lifespan,
+        # The interactive documentation describes the whole API to anyone
+        # who asks, so it is served only while sign-in is switched off.
+        docs_url=None if auth.enforced else "/docs",
+        redoc_url=None,
+        openapi_url=None if auth.enforced else "/openapi.json",
     )
     app.state.pipeline = None
     app.state.storage = storage
 
     if pipeline is not None:
         install(app, pipeline)
+
+    # Middleware added later runs earlier. Sign-in is added first, so it is
+    # the innermost: the request ID exists when it refuses, CORS has already
+    # answered a preflight (which carries no token), and a refusal still
+    # gets the CORS headers a browser needs in order to read it.
+    @app.middleware("http")
+    async def sign_in(request: Request, call_next):
+        if request.url.path == PUBLIC_PATH:
+            return await call_next(request)
+
+        try:
+            # On a worker thread: fetching Microsoft's keys blocks.
+            request.state.principal = await run_in_threadpool(
+                auth.principal, request.headers.get("Authorization")
+            )
+        except (Unauthenticated, Forbidden, AuthUnavailable) as error:
+            status, code, message = describe_failure(error)
+            # Neither the token nor the address is logged.
+            logger.info(
+                "auth request_id=%s status=%s code=%s path=%s",
+                request.state.request_id, status, code, request.url.path,
+            )
+            return _error_response(request, status, code, message)
+
+        return await call_next(request)
 
     origins = cors_origins()
 
@@ -385,7 +455,7 @@ def create_app(
             CORSMiddleware,
             allow_origins=origins,
             allow_methods=["GET", "POST"],
-            allow_headers=["Content-Type"],
+            allow_headers=["Content-Type", "Authorization"],
             expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
         )
 
@@ -471,6 +541,24 @@ def create_app(
         )
 
         return result.to_dict()
+
+    @app.get("/me", response_model=MeResponse)
+    def me(request: Request):
+        """Who the token belongs to, as the API sees it."""
+
+        principal: Principal = request.state.principal
+
+        try:
+            user = remember_user(request.app.state.storage, principal.identity)
+        except StorageUnavailable as error:
+            status, code, message = describe_failure(error)
+            logger.warning(
+                "me request_id=%s status=%s code=%s cause=%s",
+                request.state.request_id, status, code, _cause_names(error),
+            )
+            return _error_response(request, status, code, message)
+
+        return {"id": str(user.id), "email": user.email, "name": user.name, "role": principal.role}
 
     @app.get("/health")
     def health():

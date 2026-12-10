@@ -18,13 +18,16 @@ Startup opens the [application database](app-database.md), then builds retrieval
 
 The model is `gemma4:e2b-it-qat` unless `AIPM_GEN_MODEL` names another; see [the assistant's settings](assistant.md#ollama).
 
-Interactive documentation is at `/docs`, and the OpenAPI schema at `/openapi.json`.
+Sign-in with Microsoft is enforced by default, and the server does not start until it is configured; see [sign-in.md](sign-in.md). For development on one machine, without Microsoft:
 
 ```
+AIPM_AUTH_MODE=disabled uv run python -m scripts.serve
 curl -s localhost:8000/ready
 curl -s -X POST localhost:8000/ask -H 'Content-Type: application/json' \
      -d '{"question": "What does a project charter contain?"}'
 ```
+
+With sign-in disabled, interactive documentation is at `/docs` and the OpenAPI schema at `/openapi.json`. With it enforced, neither is served, and every request except `GET /health` needs `-H "Authorization: Bearer <token>"`.
 
 Settings, in addition to those of [the assistant](assistant.md#ollama) and [the serving role](serving-role.md):
 
@@ -35,7 +38,57 @@ Settings, in addition to those of [the assistant](assistant.md#ollama) and [the 
 
 ## Contract
 
-All bodies are JSON. Every response carries an `X-Request-ID` header, which also appears in the server's log.
+All bodies are JSON. Every response carries an `X-Request-ID` header, which also appears in the server's log. Every route except `GET /health` needs a token; see [Sign-in](#sign-in).
+
+### Sign-in
+
+Users sign in with Microsoft. The page obtains a token from Microsoft Entra ID and sends it on every request:
+
+```
+Authorization: Bearer <token>
+```
+
+The API stores no password and has no route that takes one. It never sees the user's Microsoft credentials.
+
+Every route requires the token except `GET /health`. That includes `GET /ready`: a page must sign in before it can ask whether the backend is ready. While sign-in is enforced, `/docs` and `/openapi.json` are not served.
+
+On each request the API checks the token's signature against Microsoft's published keys, its issuer, its audience and its expiry. It then decides access from the token's claims:
+
+- the account's email address is on the allow-list, or
+- the account belongs to the configured tenant and its address is in an allowed domain.
+
+An allowed user is a `student`, or an `admin` if the address is on the admin list. The role is decided on every request from configuration; it is not stored in the token and a client cannot ask for one.
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 401 | `unauthenticated` | No token, or one that is malformed, expired, wrongly signed or issued for something else. Has a `WWW-Authenticate: Bearer` header. | After signing in again |
+| 403 | `forbidden` | The token is valid, and this account may not use the service or this route. | No |
+| 503 | `auth_unavailable` | Microsoft's signing keys could not be fetched, so no token can be checked. | Later |
+
+Each of the three has one fixed `message`. `unauthenticated` does not say which check failed. `forbidden` is the same for an account that is not allowed at all and for a student calling an admin route, and it does not name the address, the list or the tenant. No route takes an email address as input, so there is nothing to ask about someone else's address.
+
+The token is checked before anything else. A request without a valid token gets 401 whatever its route, method or body, including for routes that do not exist.
+
+The settings, development without Microsoft (`AIPM_AUTH_MODE=disabled`) and exactly what is checked are in [sign-in.md](sign-in.md).
+
+### `GET /me`
+
+Who the token belongs to, as the API sees it. Status 200:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | The API's identifier for this user. Stable across sign-ins. |
+| `email` | string | The address from the token, in lower case. |
+| `name` | string or null | Display name from the token. |
+| `role` | string | `"student"` or `"admin"`. |
+
+```json
+{"id": "0b9f6c1e-…", "email": "student@example.edu", "name": "A. Student", "role": "student"}
+```
+
+The first call stores the user in the [application database](app-database.md).
+
+Errors: `unauthenticated`, `forbidden`, `auth_unavailable`, and `storage_unavailable` (503) when the application database cannot be used.
 
 ### `POST /ask`
 
@@ -118,6 +171,10 @@ Branch on `code`. `message` is fixed text for display or logging, except for `in
 
 | Status | `code` | Meaning | Retry? |
 |---|---|---|---|
+| 401 | `unauthenticated` | No valid token. See [Sign-in](#sign-in). | After signing in again |
+| 403 | `forbidden` | This account may not do this. | No |
+| 503 | `auth_unavailable` | Tokens cannot be checked right now. | Later |
+| 503 | `storage_unavailable` | The application database could not be read or written. Nothing was stored. | Later |
 | 422 | `invalid_request` | Body is not JSON, a field is missing, of the wrong type or unknown, or `k` is out of range. | No |
 | 422 | `invalid_question` | The question is blank or too long. | No |
 | 503 | `busy` | The limit of concurrent questions is reached. Has a `Retry-After` header in seconds. | Yes |
@@ -134,7 +191,7 @@ None of the 5xx codes says anything about the documents. Do not show them as "no
 
 ### `GET /health`
 
-Always `200 {"status": "ok"}` while the process runs. It touches neither the database nor the model. Use it to tell whether the server is up.
+Always `200 {"status": "ok"}` while the process runs. It touches neither the database nor the model, and it is the only route that needs no token. Use it to tell whether the server is up.
 
 ### `GET /ready`
 
@@ -195,13 +252,14 @@ A running server needs no restart after ingestion. Vector search reads the datab
 `aipm_rag/api.py`, with FastAPI.
 
 - **Two databases, never one session.** Retrieval reads the knowledge database through its read-only sessions. What the API stores goes to the application database through separate sessions that are refused the knowledge database by name.
+- **Sign-in runs before routing**, as middleware inside CORS: a preflight needs no token, a refusal still carries the CORS headers a browser needs to read it, and an unknown path is refused like any other.
 - **One pipeline per process**, built at startup. A pipeline that is not restricted to approved documents is refused at startup, and again by `answer` on every question.
 - **Questions run on worker threads.** Searches take turns behind a lock, because the tokenizers of the embedding model and the reranker must not be used by two threads at once. Model calls run in parallel up to `AIPM_API_MAX_CONCURRENT`. A question over the limit is refused at once instead of queueing behind calls that can each take minutes.
 - **Logging.** One line per question: request ID, status, error code or evidence level, counts and duration. The question and the answer are not logged. For an expected failure only the types of the exceptions are logged, not their messages.
 
 ## Tests
 
-`tests/test_api.py` sends real HTTP requests through the application to real retrieval and the real generation code on `aipm_rag_test`, with a scripted model. It covers answers, declining, each error code, disclosure of hosts and users, the concurrency limit, readiness, startup refusals, CORS, ingestion reaching a running server, and that nothing is written.
+`tests/test_api.py` sends real HTTP requests through the application to real retrieval and the real generation code on `aipm_rag_test`, with a scripted model. It covers answers, declining, each error code, disclosure of hosts and users, the concurrency limit, readiness, startup refusals, CORS, ingestion reaching a running server, and that nothing is written. It runs with sign-in disabled; `tests/test_auth.py` covers sign-in, with tokens it signs itself.
 
 `tests/test_live_api.py` is opt-in and skipped in a normal run. It runs the application as `scripts.serve` does, against the knowledge corpus and a real model, and checks that `/ready` and `/ask` agree:
 
@@ -211,7 +269,7 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py 
 
 ## Known limits
 
-- **No authentication and no rate limit.** This is a development server for one machine, and it listens on `127.0.0.1` by default. Both are required before it is reachable from anywhere else: anyone who can reach it can ask questions, occupy every slot and keep the model busy. `scripts.serve` logs a warning when `--host` is not a local address. CORS is not a substitute; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
+- **Sign-in is not yet run against a real tenant**, and there is **no rate limit**: anyone who is allowed in can occupy every slot and keep the model busy. The server listens on `127.0.0.1` by default; `scripts.serve` logs a warning when `--host` is not a local address, and refuses one when sign-in is disabled. TLS must come from a proxy in front. CORS is not access control; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
 - **One process.** `scripts.serve` runs a single worker. Each further worker would load its own models and its own BM25 index.
 - **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
 - **Readiness loads the model.** See `GET /ready`.
@@ -226,7 +284,7 @@ This section does not change silently. After it is merged, any change to a shape
 | # | Item | Routes | Status |
 |---|---|---|---|
 | 1 | Application database | none; `GET /ready` gains `checks.storage` | Built; see [`GET /ready`](#get-ready) and [app-database.md](app-database.md) |
-| 2 | Microsoft sign-in | every route except `GET /health`; `GET /me` | Planned |
+| 2 | Microsoft sign-in | every route except `GET /health`; `GET /me` | Built; see [Sign-in](#sign-in) and [sign-in.md](sign-in.md). Not yet run against a real tenant |
 | 3 | Conversations | `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | Planned |
 | 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Planned |
 | 5 | Follow-up evaluation | none | Planned |
@@ -248,64 +306,7 @@ These hold for every planned route, and add to the rules under [Contract](#contr
 
 ### Sign-in (item 2)
 
-Users sign in with Microsoft. The page obtains a token from Microsoft Entra ID and sends it on every request:
-
-```
-Authorization: Bearer <token>
-```
-
-The API stores no password and has no route that takes one. It never sees the user's Microsoft credentials.
-
-Every route requires the token except `GET /health`. That includes `GET /ready`, which today needs none: a page must sign in before it can ask whether the backend is ready. While sign-in is enforced, `/docs` and `/openapi.json` are not served.
-
-On each request the API checks the token's signature against Microsoft's published keys, its issuer, its audience and its expiry. It then decides access from the token's claims:
-
-- the account's email address is on the allow-list, or
-- the account belongs to the configured tenant and its address is in an allowed domain.
-
-An allowed user is a `student`, or an `admin` if the address is on the admin list. The role is decided on every request from configuration; it is not stored in the token and a client cannot ask for one.
-
-| Status | `code` | Meaning | Retry? |
-|---|---|---|---|
-| 401 | `unauthenticated` | No token, or one that is malformed, expired, wrongly signed or issued for something else. Has a `WWW-Authenticate: Bearer` header. | After signing in again |
-| 403 | `forbidden` | The token is valid, and this account may not use the service or this route. | No |
-| 503 | `auth_unavailable` | Microsoft's signing keys could not be fetched, so no token can be checked. | Later |
-
-Each of the three has one fixed `message`. `unauthenticated` does not say which check failed. `forbidden` is the same for an account that is not allowed at all and for a student calling an admin route, and it does not name the address, the list or the tenant. No route takes an email address as input, so there is nothing to ask about someone else's address.
-
-The token is checked before anything else. A request without a valid token gets 401 whatever its route, method or body, including for routes that do not exist.
-
-Settings. None has a default that grants access, and no value for them is committed to this repository:
-
-| Variable | Meaning |
-|---|---|
-| `AIPM_AUTH_MODE` | `entra` (the default) or `disabled`. |
-| `AIPM_AUTH_TENANT_ID` | The Entra tenant whose tokens are accepted. |
-| `AIPM_AUTH_AUDIENCE` | The audience a token must carry: this application's registration. |
-| `AIPM_AUTH_ALLOWED_EMAILS` | Comma-separated addresses that may sign in. |
-| `AIPM_AUTH_ALLOWED_DOMAINS` | Comma-separated domains; an account of the configured tenant with an address in one of them may sign in. |
-| `AIPM_AUTH_ADMIN_EMAILS` | Comma-separated addresses that are admins. An admin must also be allowed by one of the two settings above. |
-
-With `entra` the server refuses to start unless the tenant, the audience and at least one of the two allow settings are set. `disabled` is for development on one machine: every request acts as one fixed local user with the role `admin`, and the server refuses to start if it would listen beyond this machine.
-
-Open, for the owner (see [auth-threat-model.md](auth-threat-model.md#open-decisions)): the app registration, the tenant, which kind of token the page sends (an access token for a scope this application exposes is proposed), and the contents of the lists. None of them changes a shape in this document.
-
-#### `GET /me`
-
-Who the token belongs to, as the API sees it. Status 200:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `id` | string | The API's identifier for this user. Stable across sign-ins. |
-| `email` | string | The address from the token, in lower case. |
-| `name` | string or null | Display name from the token. |
-| `role` | string | `"student"` or `"admin"`. |
-
-```json
-{"id": "0b9f6c1e-…", "email": "student@example.edu", "name": "A. Student", "role": "student"}
-```
-
-Errors: `unauthenticated`, `forbidden`, `auth_unavailable`.
+Built: see [Sign-in](#sign-in) and [`GET /me`](#get-me) under Contract, and [sign-in.md](sign-in.md). The shapes are the ones this section specified.
 
 ### Storage (item 1)
 
@@ -638,4 +639,5 @@ Added to the table under [Errors](#errors). The body shape is the same.
 
 | Date | Change | Pull request |
 |---|---|---|
-| 2026-12-09 | First version. | this one |
+| 2026-12-09 | First version. | #43 |
+| 2026-12-09 | `GET /me` documents `storage_unavailable` among its errors: it stores the user, so it needs the application database. No shape changed. | the sign-in pull request |

@@ -1,6 +1,6 @@
 # Threat model: sign-in, stored conversations and the public API
 
-Status: written before the code, with the planned contract in [api.md](api.md#planned). Nothing described here is built. Each pull request that builds a part updates this page if what it built differs.
+Status: written before the code, with the planned contract in [api.md](api.md#planned). Built so far: the application database and its role check (threats 10 and 11; [app-database.md](app-database.md)) and sign-in (threats 1 to 6, 8, 16, 18 and 20; [sign-in.md](sign-in.md)), neither yet exercised against a real role or a real tenant. The rest is planned. Each pull request that builds a part updates this page if what it built differs.
 
 ## What is being protected
 
@@ -44,7 +44,8 @@ Status: written before the code, with the planned contract in [api.md](api.md#pl
 | 17 | Partial answer text shown, then withdrawn by the citation check. | Progress events carry stages only. Answer text is sent once, after every check. |
 | 18 | A malicious page in the student's browser calls the API. | Authentication is a bearer token in a header, not a cookie, so a foreign page has nothing to send and there is no cross-site request forgery. CORS allows only listed origins. |
 | 19 | Secrets or tenant details committed to the repository. | All of it is environment configuration with no defaults. CI runs a secret scan. Examples in the docs use `example.edu`. |
-| 20 | Sign-in switched off in a deployment. | `AIPM_AUTH_MODE=disabled` refuses to start when listening beyond the local machine, and logs a warning at every start. |
+| 20 | Sign-in switched off in a deployment. | `AIPM_AUTH_MODE=disabled` refuses to start when listening beyond the local machine or when `AIPM_ENV=production`, and logs a warning at every start. A misspelt mode is refused, and so is a tenant alias such as `common`, which would accept every tenant. |
+| 21 | Tokens with invented key IDs make the server call Microsoft on every request. | Keys are cached, and an unknown key ID triggers at most one fetch a minute. |
 
 ## Residual risks, accepted for now
 

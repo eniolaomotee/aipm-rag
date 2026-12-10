@@ -9,9 +9,10 @@ read-only, approved documents only. If either fails the reason is printed
 and nothing listens. Ollama is not contacted until a question is asked; `GET
 /ready` reports whether it can be used.
 
-The API has no authentication and no rate limit. It listens on this machine
-only unless `--host` says otherwise; both are required before it is exposed
-any more widely. See docs/api.md.
+Sign-in with Microsoft is enforced unless AIPM_AUTH_MODE=disabled, and the
+server does not start until it is configured; see docs/sign-in.md. With
+sign-in disabled it listens on this machine only, and refuses any other
+`--host`. There is no rate limit yet. See docs/api.md.
 
 Needs the optional dependencies: uv sync --extra api --extra llm
 
@@ -24,13 +25,38 @@ import sys
 
 from aipm_rag.app_database import AppDatabaseConfigurationError, open_app_engine
 from aipm_rag.assistant import AssistantConfigurationError, build_pm_assistant
+from aipm_rag.auth import AuthConfigurationError, Authenticator, AuthSettings
 from aipm_rag.database import create_session_factory
-from aipm_rag.serving import ServingConfigurationError
+from aipm_rag.serving import PRODUCTION, ServingConfigurationError, serving_environment
 
 EXIT_OK = 0
 EXIT_CONFIGURATION = 5
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def sign_in_settings(host: str) -> AuthSettings:
+    """The sign-in settings, refused if they would leave the API open.
+
+    Sign-in may be switched off only for development on this machine: not in
+    production, and not when listening on any other address.
+    """
+
+    settings = AuthSettings.from_env()
+
+    if not settings.enforced:
+        if serving_environment() == PRODUCTION:
+            raise AuthConfigurationError(
+                "AIPM_AUTH_MODE is 'disabled', which is not allowed when AIPM_ENV is 'production'."
+            )
+
+        if host not in LOCAL_HOSTS:
+            raise AuthConfigurationError(
+                f"AIPM_AUTH_MODE is 'disabled', so the API listens on this machine only; "
+                f"refusing --host {host}. Configure sign-in to listen elsewhere; see docs/sign-in.md."
+            )
+
+    return settings
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -56,23 +82,33 @@ def main(argv: list[str] | None = None) -> int:
         )
         return EXIT_CONFIGURATION
 
+    log = logging.getLogger(__name__)
+
     try:
-        # The application database first: it is quick to refuse, and the
-        # retrieval models take seconds to load.
+        # Sign-in and the application database first: they are quick to
+        # refuse, and the retrieval models take seconds to load.
+        auth = Authenticator(sign_in_settings(arguments.host))
         storage = create_session_factory(open_app_engine())
-        app = create_app(pipeline=build_pm_assistant(), storage=storage)
+        app = create_app(pipeline=build_pm_assistant(), storage=storage, auth=auth)
     except (
         ServingConfigurationError,
         AssistantConfigurationError,
         AppDatabaseConfigurationError,
+        AuthConfigurationError,
     ) as error:
         print(f"Configuration error: {error}", file=sys.stderr)
         return EXIT_CONFIGURATION
 
+    if not auth.enforced:
+        log.warning(
+            "Sign-in is disabled (AIPM_AUTH_MODE=disabled): every request acts "
+            "as a local admin. For development on this machine only."
+        )
+
     if arguments.host not in LOCAL_HOSTS:
-        logging.getLogger(__name__).warning(
-            "Listening on %s, beyond this machine. The API has no "
-            "authentication and no rate limit; see docs/api.md.",
+        log.warning(
+            "Listening on %s, beyond this machine. There is no rate limit, and "
+            "TLS must be provided by a proxy in front; see docs/api.md.",
             arguments.host,
         )
 
