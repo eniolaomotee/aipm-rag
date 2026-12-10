@@ -101,7 +101,7 @@ GRANT CONNECT ON DATABASE aipm_rag_app TO aipm_app;
 GRANT USAGE ON SCHEMA public TO aipm_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON users, conversations, messages, feedback,
-       invites, sign_in_links, sessions, answer_cache,
+       invites, sign_in_links, sessions, passwords, answer_cache,
        queue_tickets, limit_events TO aipm_app;
 GRANT SELECT ON alembic_version TO aipm_app;
 ```

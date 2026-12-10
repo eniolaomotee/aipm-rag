@@ -30,11 +30,11 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # The migration a running server expects. A test fails if this is not the
 # head of alembic_app/versions.
-APP_SCHEMA_REVISION = "d5b8f0a2c3e6"
+APP_SCHEMA_REVISION = "e7c1a9b3d4f8"
 
 APP_TABLES = (
     "users", "conversations", "messages", "feedback",
-    "invites", "sign_in_links", "sessions",
+    "invites", "sign_in_links", "sessions", "passwords",
     "answer_cache",
     "queue_tickets", "limit_events",
 )
@@ -42,6 +42,10 @@ APP_TABLES = (
 # SHA-256, in hexadecimal.
 TOKEN_HASH_LENGTH = 64
 EMAIL_MAX_LENGTH = 320
+# The longest text aipm_rag.passwords.hash_password returns, with room.
+PASSWORD_HASH_MAX_LENGTH = 160
+SESSION_BY_LINK = "link"
+SESSION_BY_PASSWORD = "password"
 
 MESSAGE_ROLES = ("user", "assistant")
 FEEDBACK_RATINGS = ("up", "down")
@@ -232,6 +236,30 @@ class SessionDB(AppBase):
     token_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH), nullable=False)
     created_at: Mapped[datetime] = _created_at()
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # "link" or "password": how the person proved who they are. A session
+    # started by an emailed link may set a password without the old one.
+    started_by: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=SESSION_BY_LINK
+    )
+
+
+class PasswordDB(AppBase):
+    """The password of an address, as a salted hash (aipm_rag.passwords).
+
+    Keyed by the address, not the user: someone registers before their
+    first sign-in creates the user. It counts only once `confirmed_at` is
+    set. Until then it is pending, and only the link whose hash is in
+    `confirm_token_hash`, the one emailed for that registration, confirms
+    it; so registering someone else's address gains nothing.
+    """
+
+    __tablename__ = "passwords"
+
+    email: Mapped[str] = mapped_column(String(EMAIL_MAX_LENGTH), primary_key=True)
+    password_hash: Mapped[str] = mapped_column(String(PASSWORD_HASH_MAX_LENGTH), nullable=False)
+    confirm_token_hash: Mapped[str | None] = mapped_column(String(TOKEN_HASH_LENGTH), nullable=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = _created_at()
 
 
 # --- Answers kept for identical questions --------------------------------------------

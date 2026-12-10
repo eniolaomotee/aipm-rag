@@ -88,7 +88,7 @@ GRANT USAGE ON SCHEMA public TO aipm_app;
 
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON users, conversations, messages, feedback,
-       invites, sign_in_links, sessions, answer_cache,
+       invites, sign_in_links, sessions, passwords, answer_cache,
        queue_tickets, limit_events TO aipm_app;
 
 -- Read only: the API checks that the database has been migrated.
