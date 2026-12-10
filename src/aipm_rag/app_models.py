@@ -65,8 +65,8 @@ def _created_at() -> Mapped[datetime]:
 class UserDB(AppBase):
     """Someone who has signed in. `tenant_id` and `object_id` together are
     the identity a sign-in method gives; they are the unique key, and `id` is
-    what everything else refers to. No password and no role are stored: the
-    role is decided from configuration on every request.
+    what everything else refers to. No role is stored: it is decided from
+    configuration on every request. A password, if any, is in `passwords`.
     """
 
     __tablename__ = "users"

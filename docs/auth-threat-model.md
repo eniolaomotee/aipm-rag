@@ -2,7 +2,7 @@
 
 Status: rewritten on 2026-12-10 for invite-only email links, which replace Microsoft sign-in. The sign-in design below (threats 1 to 15) is built, with the contract in [api.md](api.md#sign-in) and the details in [sign-in.md](sign-in.md); it has sent a real sign-in link once, through Gmail, on 2026-12-10. The rest is built too: the application database and its role check, conversations, follow-up questions, feedback, progress events, the queue and limits, and the library. Each pull request that builds a part updates this page if what it built differs.
 
-Added on 2026-12-11: **passwords, beside the emailed link** (planned, not built; see [Passwords](#passwords-added-2026-12-11) below). This reverses the earlier statements here that the API stores no password and that there is one sign-in method; where a row below still says so, the Passwords section is what holds.
+Added on 2026-12-11: **passwords, beside the emailed link** (built on the same day, tested automatically only; see [Passwords](#passwords-added-2026-12-11) below). This reverses the earlier statements here that the API stores no password and that there is one sign-in method; where a row below still says so, the Passwords section is what holds.
 
 ## What is being protected
 

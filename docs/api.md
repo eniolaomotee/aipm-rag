@@ -53,7 +53,7 @@ Built. Sign-in was by Microsoft Entra ID tokens until 2026-12-10; that is remove
 
 Sign-in is by a link sent to an email address. A person asks for a sign-in link, receives it by email, and opening it gives them a session.
 
-**A person can also choose a password** (planned, added on 2026-12-11; until then there was no password and nothing to register). They register with an address and a password, confirm the address through one emailed link, and from then on sign in with the password. The emailed link stays, works for every account whether or not it has a password, and is the way back in when a password is forgotten. See [Passwords](#passwords-planned).
+**A person can also choose a password** (built, added on 2026-12-11; until then there was no password and nothing to register). They register with an address and a password, confirm the address through one emailed link, and from then on sign in with the password. The emailed link stays, works for every account whether or not it has a password, and is the way back in when a password is forgotten. See [Passwords](#passwords).
 
 **Anyone with an email address may sign in** (changed on 2026-12-10; until then an address had to be invited by an admin). The routes and shapes are the same either way. A server can still be set to invitation only (`AIPM_AUTH_MODE=invite`), and the rest of this section says "invited" for "allowed to sign in"; see **Who is invited** below for what that means in each mode.
 
@@ -137,9 +137,9 @@ Sign out: ends the session whose token is in the `Authorization` header. Status 
 
 Errors: 503 `storage_unavailable` when the application database cannot be used. The session is then **not** ended on the server: it lasts until it expires or the invite is revoked. A page may still forget its copy of the token, so that a shared computer is not left signed in; the frontend does.
 
-#### Passwords (planned)
+#### Passwords
 
-Planned, not built. Three routes and one new field. Everything above is unchanged: a session is the same session however it was started, and who may sign in is decided by the same rule.
+Built, and tested automatically only. Three routes and one new field. Everything above is unchanged: a session is the same session however it was started, and who may sign in is decided by the same rule.
 
 **The password.** 10 to 128 characters, counted as Unicode characters, with no rule about which. It is used exactly as typed: not trimmed, not changed in case. The server stores a salted scrypt hash, never the password, and never logs it.
 
@@ -230,10 +230,10 @@ Who the session belongs to, as the API sees it. Status 200:
 | `email` | string | The address the sign-in link was sent to, in lower case. |
 | `name` | string or null | Display name. Null with invite sign-in, which knows only the address; the field stays so that clients need not change. |
 | `role` | string | `"student"` or `"admin"`. |
-| `has_password` | boolean | Planned. Whether the account has a confirmed password, so a page can say "set" or "change". Absent on a server without passwords. Also in the `user` of a session. |
+| `has_password` | boolean | Whether the account has a confirmed password, so a page can say "set" or "change". Always false with sign-in disabled. Also in the `user` of a session. |
 
 ```json
-{"id": "0b9f6c1e-…", "email": "student@example.edu", "name": null, "role": "student"}
+{"id": "0b9f6c1e-…", "email": "student@example.edu", "name": null, "role": "student", "has_password": false}
 ```
 
 The user is stored in the [application database](app-database.md) at their first sign-in. One address is one user: the identifier stays the same across sign-ins, and across an invite being revoked and given again.
@@ -642,8 +642,8 @@ Branch on `code`. `message` is fixed text for display or logging, except for `in
 |---|---|---|---|
 | 401 | `unauthenticated` | No valid session. See [Sign-in](#sign-in). | After signing in again |
 | 401 | `invalid_link` | `POST /auth/sessions` only: the link is unknown, used, expired, or its address is no longer invited. | After asking for a new link |
-| 401 | `invalid_credentials` | Planned. The address and password sign nobody in, or the current password is missing or wrong. | With the right ones |
-| 422 | `weak_password` | Planned. A new password shorter than 10 or longer than 128 characters. | With another password |
+| 401 | `invalid_credentials` | The address and password sign nobody in, or the current password is missing or wrong. | With the right ones |
+| 422 | `weak_password` | A new password shorter than 10 or longer than 128 characters. | With another password |
 | 403 | `forbidden` | This user may not use this route (the admin routes). | No |
 | 409 | `invite_exists` | The address already has an invite in force. | No |
 | 404 | `invite_not_found` | No such invite. | No |
@@ -900,6 +900,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-11 | Passwords built as specified in #118. Made explicit, not changed: `has_password` is always present, and false with sign-in disabled; a pending password that is not confirmed within 15 minutes is deleted; the registration email has the same text as a sign-in email; the `message` of `weak_password` is `password: use 10 to 128 characters`. | the password pull request |
 | 2026-12-11 | **Sign-in changed after it was built: a password can be used beside the emailed link.** This reverses two earlier promises, that no password is stored and that there is one sign-in method. Planned, not built. Added: `POST /auth/register`, `POST /auth/password-sessions`, `PUT /me/password`; the codes `invalid_credentials` (401) and `weak_password` (422); `has_password` on `GET /me` and on a session's `user`. Changed wording only: "the three routes under `/auth`" is now "the routes under `/auth`". No existing route, shape, status or code changes; the emailed link works as before for every account. | this pull request |
 | 2026-12-10 | Several workers. No route, shape, status or code changes. Made explicit: with `AIPM_API_SHARED_STATE=database`, `POST /ask` and `POST /ask/events` can answer `storage_unavailable` before any work, when the queue cannot be reached. | #99 |
 | 2026-12-10 | Added `GET /admin/metrics` (admins only): counts, timings, queue, cache and rating totals. No existing route, shape, status or code changes. | #97 |

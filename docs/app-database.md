@@ -5,7 +5,7 @@ The API stores users, conversations, messages and feedback, and what sign-in kee
 | | Knowledge database | Application database |
 |---|---|---|
 | Name | `aipm_rag_knowledge` | `aipm_rag_app`, or `APP_DB_NAME` |
-| Holds | Documents, chunks, embeddings | Users, conversations, messages, feedback, invites, sign-in links, sessions |
+| Holds | Documents, chunks, embeddings | Users, conversations, messages, feedback, invites, sign-in links, sessions, password hashes |
 | Written by | `scripts/ingest_corpus.py` only | The API |
 | The API connects as | The serving role: `SELECT` only ([serving-role.md](serving-role.md)) | The application role: rows of its seven tables only |
 | Migrations | `alembic/`, `alembic.ini` | `alembic_app/`, `alembic_app.ini` |
@@ -27,13 +27,14 @@ The serving role, its grants and `aipm_rag.serving` are unchanged by any of this
 
 | Table | Holds |
 |---|---|
-| `users` | One row per person who has signed in: address, and the identity derived from it (`tenant_id` is `invite`, `object_id` the address's SHA-256). No password, no role; `name` is null. |
+| `users` | One row per person who has signed in: address, and the identity derived from it (`tenant_id` is `invite`, `object_id` the address's SHA-256). No role; `name` is null. A password, if the person chose one, is in `passwords`, not here. |
 | `conversations` | Belongs to a user. Title and times. |
 | `messages` | A question or an answer, ordered within a conversation. An answer keeps the response that was returned for it. |
 | `feedback` | At most one rating (`up` or `down`) per answer, with an optional reason. |
 | `invites` | An address that may sign in. Revoking sets a time and keeps the row; at most one invite per address is in force. |
 | `sign_in_links` | A link that was emailed and not yet used: the address, the SHA-256 hash of the link's token, and when it expires. Using a link deletes its row. |
-| `sessions` | A signed-in browser: the user, the SHA-256 hash of the session token, and when it expires. Signing out or revoking the invite deletes it. |
+| `passwords` | The password of an address, for someone who chose one: the address, a salted scrypt hash with its parameters, when it was confirmed, and, while it is pending, the SHA-256 hash of the one link that confirms it. Never the password. |
+| `sessions` | A signed-in browser: the user, the SHA-256 hash of the session token, when it expires, and whether it was started by a link or a password. Signing out or revoking the invite deletes it. |
 | `answer_cache` | An answer to a first question, kept to be given again: a SHA-256 key, the answer, when it expires and how often it was given. No question text and no user. See [answer-cache.md](answer-cache.md). |
 | `queue_tickets` | One row per question waiting or being answered, when workers share the queue. Users and conversations as SHA-256 hashes only. See [workers.md](workers.md). |
 | `limit_events` | One row per counted attempt behind a limit (a question, a sign-in link). The scope of the limit and a SHA-256 hash of who is counted; rows older than a day are removed. |
@@ -124,6 +125,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON answer_cache TO aipm_app;
 ```
 
 The server checks at startup that the role holds these rights and does not start in production without them.
+
+### Upgrading a database made before passwords
+
+The migration adds the table `passwords` and the column `sessions.started_by`. As the owner of the database:
+
+```
+uv run alembic -c alembic_app.ini upgrade head
+```
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON passwords TO aipm_app;
+```
+
+The server does not start in production until both are done.
 
 ### Upgrading a database made before shared queues and limits
 
