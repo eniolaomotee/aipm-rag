@@ -341,7 +341,7 @@ Admins only; a student gets 403 `forbidden`, and nothing is read. The role is ch
 }
 ```
 
-`answer` is the stored answer, complete. `question` and `reason` are the student's own text. The entry does not say who the student is: no user identifier, address or name, and no conversation identifier. Feedback on a conversation that has been deleted is not listed, because it has been deleted with it.
+`answer` is the stored answer without its `conversation_id` and `message_id`; the message is named once, by the entry's own `message_id`. `question` and `reason` are the student's own text. The entry does not say who the student is: no user identifier, address or name, and no conversation identifier. Feedback on a conversation that has been deleted is not listed, because it has been deleted with it.
 
 The list is ordered by when a rating was first given, so changing a rating does not move it. `next_cursor` works as for conversations.
 

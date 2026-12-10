@@ -15,6 +15,7 @@ from sqlalchemy import event
 from aipm_rag.app_models import ConversationDB, FeedbackDB, MessageDB
 from test_app_database import unreachable_sessions
 from test_assistant import corpus, pipeline, read_only  # noqa: F401  (fixtures)
+from test_auth import http as answering_http  # noqa: F401  (the API with a scripted model)
 from test_conversations import ALICE, ANSWER, BOB, TEACHER, TIMESTAMP, add_turn, create, http  # noqa: F401
 from test_knowledge_evaluation import table_checksums
 
@@ -279,6 +280,33 @@ def test_the_admin_list_does_not_say_who_gave_a_rating(http, app_sessions):
     assert all(secrets)
     for secret in secrets:
         assert secret not in text
+
+
+def test_the_answer_in_the_admin_list_does_not_name_its_conversation(answering_http):  # noqa: F811
+    """A real answer, stored by POST /ask, carries `conversation_id` and
+    `message_id` for the student who asked. The admin list drops both."""
+
+    from test_assistant import CHARTER_QUESTION
+
+    http = answering_http
+    conversation = create(http, ALICE)
+    asked = http.post(
+        "/ask", json={"question": CHARTER_QUESTION, "conversation_id": conversation["id"]}, headers=ALICE
+    ).json()
+    assert asked["conversation_id"] == conversation["id"] and asked["message_id"]
+    rate(http, ALICE, asked["message_id"], rating="up")
+
+    (entry,) = admin_list(http).json()["feedback"]
+
+    assert "conversation_id" not in entry["answer"] and "message_id" not in entry["answer"]
+    assert conversation["id"] not in json.dumps(entry)
+    # The message is named once, where the contract puts it, and the rest of
+    # the answer is complete.
+    assert entry["message_id"] == asked["message_id"]
+    assert entry["answer"] == {k: v for k, v in asked.items() if k not in ("conversation_id", "message_id")}
+    # The student still gets both when reading their own conversation.
+    mine = http.get(f"/conversations/{conversation['id']}", headers=ALICE).json()
+    assert mine["messages"][-1]["answer"]["conversation_id"] == conversation["id"]
 
 
 def test_the_admin_query_selects_no_identity(http, answer, app_sessions):
