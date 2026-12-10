@@ -27,9 +27,12 @@ export function App({ client, account, resume, onConversation }: AppProps) {
     resume,
   );
 
+  // Told again after each answer: by then the conversation has a title and a
+  // new place in the list of recent ones.
+  const answered = history.length;
   useEffect(() => {
     onConversation?.(conversationId);
-  }, [conversationId, onConversation]);
+  }, [conversationId, answered, onConversation]);
   const { health, problem, detail, checking, alive, check } = useBackendHealth(client);
   const [draft, setDraft] = useState('');
   const resultHeading = useRef<HTMLHeadingElement>(null);

@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import type { AssistantApiError, HealthProblem, Progress } from '../api/types';
 import { errorCopy, healthCopy, plural } from '../lib/format';
+import { Icon } from './Icon';
 import { ProgressSteps } from './ProgressSteps';
 
 export const EXAMPLE_QUESTIONS = [
@@ -20,12 +21,13 @@ export function EmptyState({ onPick }: { onPick: (question: string) => void }) {
         passages it relies on. When the documents don’t cover a question, it says so.
       </p>
 
-      <p className="eyebrow">Questions to try</p>
+      <p className="eyebrow">Suggested questions</p>
       <ul className="examples">
         {EXAMPLE_QUESTIONS.map((question) => (
           <li key={question}>
             <button type="button" className="example" onClick={() => onPick(question)}>
-              {question}
+              <span className="example__text">{question}</span>
+              <Icon name="arrow" />
             </button>
           </li>
         ))}

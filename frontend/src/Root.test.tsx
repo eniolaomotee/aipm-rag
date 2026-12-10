@@ -43,7 +43,7 @@ describe('signing in', () => {
 
     expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Your question')).not.toBeInTheDocument();
-    expect(window.location.pathname).toBe('/sign-in');
+    await waitFor(() => expect(window.location.pathname).toBe('/sign-in'));
     // Arriving signed out is ordinary: no talk of an ended session.
     expect(screen.queryByText(/Your sign-in has ended/)).not.toBeInTheDocument();
   });

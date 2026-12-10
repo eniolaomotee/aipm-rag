@@ -256,11 +256,13 @@ Settings, all optional, are listed in `.env.example`.
 
 ## Look and feel
 
-The design direction is in [`.impeccable.md`](../.impeccable.md): cream paper, forest green, marigold; Young Serif for headlines, Literata for answers, Atkinson Hyperlegible for the interface. All of it is in `src/styles.css`; the last section of that file ("The reading room") decides the look.
+The design direction is in [`.impeccable.md`](../.impeccable.md): a professional assistant workspace. All of it is in `src/styles.css`; the last section of that file ("The workspace") decides the look.
 
-- The sign-in page has its own layout: a green panel that says what the assistant is, with an example of an answer that is an illustration and marked as such, beside the form.
+- **Side panel** on every page: "New conversation", the pages, the eight most recently used conversations (click one to reopen it on the Ask page), and who is signed in. On a narrow screen it becomes a bar across the top and the recent list is left to the History page. If the recent list cannot be fetched the panel simply has none.
+- **Ask**: a greeting, the question box and suggested questions, centred. Once a conversation is on screen the question is shown as the asker's side of it, the sources as cards beside the answer, and the question box stays at the foot of the column.
+- **Sign-in** has its own two-panel layout: what the assistant is, beside the form.
 - Pressing `/` anywhere on a page moves to the question field.
-- Motion is entrances, hover and press feedback only. All of it is switched off for a browser set to reduce motion.
+- One typeface, Hanken Grotesk. Motion is entrances and hover or press feedback only, and is switched off for a browser set to reduce motion.
 - The pages were checked by screenshot in headless Chrome at 1440 and 390 pixels wide, with mock data.
 
 ## Smoke test

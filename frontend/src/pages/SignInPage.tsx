@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import type { MockClient } from '../api/mock/mockClient';
 import { AssistantApiError, looksLikeEmail, type WorkspaceClient } from '../api/types';
+import { Icon } from '../components/Icon';
 import { Mark } from '../components/Mark';
 import type { SignedOutReason } from '../hooks/useSession';
 import { errorCopy, plural } from '../lib/format';
@@ -103,31 +104,32 @@ export function SignInPage({ client, reason }: SignInPageProps) {
           <h1 className="gate__name">PM Assistant</h1>
         </div>
 
-        <p className="gate__headline">
-          Answers you can <em>check</em>.
-        </p>
+        <p className="gate__headline">Project-management answers you can check.</p>
         <p className="gate__lede">
           Ask a project-management question. The assistant answers from the approved course documents only, and shows
           the passages each answer rests on.
         </p>
 
-        {/* An illustration of what an answer looks like, not a real one. */}
-        <figure className="specimen" aria-hidden="true">
-          <figcaption className="specimen__label">What an answer looks like</figcaption>
-          <p className="specimen__question">What does a project charter contain?</p>
-          <p className="specimen__answer">
-            It names the sponsor, states the objectives, and gives the project manager the authority to begin.
-            <sup>1</sup>
-          </p>
-          <p className="specimen__source">
-            <span className="specimen__number">1</span>
+        <ul className="gate__points">
+          <li>
+            <Icon name="check" />
             <span>
-              <strong>Course handbook</strong>
-              <br />
-              Page 4 · School collection
+              <strong>Grounded in the course material.</strong> Answers come from the approved documents only.
             </span>
-          </p>
-        </figure>
+          </li>
+          <li>
+            <Icon name="check" />
+            <span>
+              <strong>Every answer cites its sources.</strong> See the document and page each one rests on.
+            </span>
+          </li>
+          <li>
+            <Icon name="check" />
+            <span>
+              <strong>Honest about gaps.</strong> When the documents don’t cover a question, it says so.
+            </span>
+          </li>
+        </ul>
       </aside>
 
       <main className="gate__main sign-in">

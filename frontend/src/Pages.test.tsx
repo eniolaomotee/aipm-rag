@@ -206,7 +206,8 @@ describe('history', () => {
     await user.click(screen.getByRole('button', { name: 'Try again' }));
 
     await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(list).toHaveBeenCalledTimes(2);
+    // Once failing, once again on request; the side panel's own list is asked for separately.
+    expect(list.mock.calls.filter(([options]) => options?.limit === undefined)).toHaveLength(2);
   });
 
   it('fetches more only when asked, and keeps what is already shown', async () => {
@@ -293,5 +294,59 @@ describe('library', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The library couldn’t be loaded');
     expect(screen.queryByText(/No approved document/)).not.toBeInTheDocument();
+  });
+});
+
+describe('the side panel', () => {
+  it('lists recent conversations and opens one on the Ask page', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    await withHistory(client);
+    const user = await open(client, '/library');
+
+    const recent = await screen.findByRole('navigation', { name: 'Recent conversations' });
+    const items = within(recent).getAllByRole('button');
+    expect(items.map((item) => item.textContent)).toEqual([
+      'What does a project charter contain?',
+      'How is a risk register structured?',
+    ]);
+
+    await user.click(items[1]);
+
+    await waitFor(() => expect(window.location.pathname).toBe('/'));
+    expect(screen.getByRole('heading', { name: 'How is a risk register structured?' })).toBeVisible();
+  });
+
+  it('shows a conversation there once its first question is answered', async () => {
+    const user = await open(createMockClient({ delayMs: 0 }));
+    expect(screen.queryByRole('navigation', { name: 'Recent conversations' })).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Your question'), 'A new question');
+    await user.click(screen.getByRole('button', { name: 'Ask' }));
+
+    const recent = await screen.findByRole('navigation', { name: 'Recent conversations' });
+    expect(within(recent).getByRole('button', { name: 'Recent: A new question' })).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('starts a new conversation from anywhere', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    await withHistory(client);
+    const user = await open(client, '/history');
+    await user.click(await screen.findByRole('button', { name: 'Open “How is a risk register structured?”' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/'));
+
+    await user.click(screen.getByRole('button', { name: 'New conversation' }));
+
+    expect(screen.getByLabelText('Your question')).toBeVisible();
+    expect(screen.queryByRole('navigation', { name: 'This conversation' })).not.toBeInTheDocument();
+  });
+
+  it('has no list, and breaks nothing, when the list cannot be fetched', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    vi.spyOn(client, 'listConversations').mockRejectedValue(new AssistantApiError('storage_unavailable', '', 503));
+
+    await open(client);
+
+    expect(screen.getByLabelText('Your question')).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Recent conversations' })).not.toBeInTheDocument();
   });
 });

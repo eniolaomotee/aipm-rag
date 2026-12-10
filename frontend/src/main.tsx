@@ -1,7 +1,4 @@
-import '@fontsource-variable/literata';
-import '@fontsource/young-serif/400.css';
-import '@fontsource/atkinson-hyperlegible/400.css';
-import '@fontsource/atkinson-hyperlegible/700.css';
+import '@fontsource-variable/hanken-grotesk';
 import './styles.css';
 
 import { StrictMode } from 'react';
