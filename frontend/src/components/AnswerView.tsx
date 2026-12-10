@@ -1,5 +1,8 @@
-import type { AssistantAnswer, EvidenceLevel } from '../api/types';
+import { useRef, useState } from 'react';
+import type { AssistantAnswer, EvidenceLevel, Feedback, Rating } from '../api/types';
+import type { RatingState } from '../hooks/useAssistant';
 import { EVIDENCE_LABELS, plural } from '../lib/format';
+import { AnswerActions } from './AnswerActions';
 import { Citation } from './Citation';
 
 function EvidenceBadge({ level }: { level: EvidenceLevel }) {
@@ -11,12 +14,27 @@ function EvidenceBadge({ level }: { level: EvidenceLevel }) {
   );
 }
 
-function RetrievalDetails({ answer }: { answer: AssistantAnswer }) {
+interface RetrievalDetailsProps {
+  question: string;
+  answer: AssistantAnswer;
+  onShowSource: (chunkId: number) => void;
+}
+
+function RetrievalDetails({ question, answer, onShowSource }: RetrievalDetailsProps) {
   const cited = new Set(answer.sources.map((source) => source.chunk_id));
+  // For a follow-up the backend searches for a question that stands on its own.
+  const rewritten = answer.retrieval_query !== undefined && answer.retrieval_query.trim() !== question.trim();
 
   return (
     <details className="details">
       <summary>How this answer was found</summary>
+
+      {rewritten && (
+        <p>
+          Your question was read together with the earlier ones in this conversation. The documents were searched
+          for: <q>{answer.retrieval_query}</q>
+        </p>
+      )}
 
       <p>
         {plural(answer.retrieved_chunk_ids.length, 'passage was', 'passages were')} retrieved from approved documents
@@ -26,9 +44,15 @@ function RetrievalDetails({ answer }: { answer: AssistantAnswer }) {
       {answer.retrieved_chunk_ids.length > 0 && (
         <ul className="chunk-ids" aria-label="Retrieved passages, best match first">
           {answer.retrieved_chunk_ids.map((id) => (
-            <li key={id} className={cited.has(id) ? 'chunk-id chunk-id--cited' : 'chunk-id'}>
-              {id}
-              {cited.has(id) && <span className="visually-hidden"> (cited)</span>}
+            <li key={id}>
+              {cited.has(id) ? (
+                <button type="button" className="chunk-id chunk-id--cited" onClick={() => onShowSource(id)}>
+                  {id}
+                  <span className="visually-hidden"> (cited; show this source)</span>
+                </button>
+              ) : (
+                <span className="chunk-id">{id}</span>
+              )}
             </li>
           ))}
         </ul>
@@ -46,10 +70,27 @@ interface AnswerViewProps {
   question: string;
   answer: AssistantAnswer;
   headingRef: React.Ref<HTMLHeadingElement>;
+  feedback?: Feedback | null;
+  rating?: RatingState;
+  /** Left out when the answer cannot be rated. */
+  onRate?: (rating: Rating | null, reason?: string) => void;
 }
 
-export function AnswerView({ question, answer, headingRef }: AnswerViewProps) {
+const NOT_RATING: RatingState = { status: 'idle' };
+
+export function AnswerView({ question, answer, headingRef, feedback = null, rating = NOT_RATING, onRate }: AnswerViewProps) {
   const declined = answer.insufficient_context;
+  const sourceList = useRef<HTMLOListElement>(null);
+  const [shown, setShown] = useState<number | null>(null);
+
+  /** Bring a cited passage's source into view and mark it. */
+  function showSource(chunkId: number) {
+    setShown(chunkId);
+    const card = sourceList.current?.querySelector<HTMLElement>(`[data-chunk-id="${chunkId}"]`);
+    card?.focus();
+    card?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }
+
   const paragraphs = answer.answer.split(/\n{2,}/).filter((paragraph) => paragraph.trim());
 
   return (
@@ -100,7 +141,16 @@ export function AnswerView({ question, answer, headingRef }: AnswerViewProps) {
           </div>
         )}
 
-        <RetrievalDetails answer={answer} />
+        <AnswerActions
+          question={question}
+          answer={answer}
+          feedback={feedback}
+          rating={rating}
+          // Only an answer stored in a conversation has a message to rate.
+          onRate={answer.message_id ? onRate : undefined}
+        />
+
+        <RetrievalDetails question={question} answer={answer} onShowSource={showSource} />
       </div>
 
       {!declined && (
@@ -108,9 +158,9 @@ export function AnswerView({ question, answer, headingRef }: AnswerViewProps) {
           <h3 id="sources-heading" className="eyebrow">
             {plural(answer.sources.length, 'source', 'sources')}
           </h3>
-          <ol className="sources">
+          <ol className="sources" ref={sourceList}>
             {answer.sources.map((source) => (
-              <Citation key={source.chunk_id} source={source} />
+              <Citation key={source.chunk_id} source={source} highlighted={shown === source.chunk_id} />
             ))}
           </ol>
         </aside>
