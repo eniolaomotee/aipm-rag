@@ -21,6 +21,7 @@ from aipm_rag import api
 from aipm_rag.api import create_app
 from aipm_rag.assistant import AssistantConfigurationError
 from aipm_rag.model_provider import (
+    FallbackClient,
     ModelProviderConfigurationError,
     OpenAICompatibleClient,
     ProviderSettings,
@@ -97,8 +98,7 @@ class Provider:
             return {"choices": [{"message": {"role": "assistant", "content": self.reply}}], "usage": self.usage}
 
 
-@pytest.fixture
-def provider():
+def running_provider():
     uvicorn = pytest.importorskip("uvicorn")
     played = Provider()
     server = uvicorn.Server(uvicorn.Config(played.app, host="127.0.0.1", port=0, log_level="error"))
@@ -115,6 +115,16 @@ def provider():
 
     server.should_exit = True
     thread.join(timeout=30)
+
+
+@pytest.fixture
+def provider():
+    yield from running_provider()
+
+
+@pytest.fixture
+def second_provider():
+    yield from running_provider()
 
 
 def client_for(provider, **settings) -> OpenAICompatibleClient:
@@ -501,3 +511,314 @@ def test_with_ollama_nothing_about_the_app_changes(pipeline, monkeypatch):  # no
     http.get("/ready")
 
     assert seen == [CONFIG.model]
+
+
+# --- A second provider to fall back on ---------------------------------------------------------
+
+
+class Scripted:
+    """A client that answers, or fails the way a provider does."""
+
+    reports_first_token = True
+
+    def __init__(self, name, error=None):
+        self.name, self.error, self.calls = name, error, 0
+
+    def complete_json(self, messages, schema, config, on_first_token=None):
+        self.calls += 1
+
+        if on_first_token is not None:
+            on_first_token()
+
+        if self.error is not None:
+            raise self.error
+
+        return f"reply from {self.name}"
+
+
+class Clock:
+    now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def test_the_first_provider_answers_when_it_can():
+    first, second = Scripted("first"), Scripted("second")
+
+    assert FallbackClient(first, second).complete_json([], {}, CONFIG) == "reply from first"
+    assert (first.calls, second.calls) == (1, 0)
+
+
+@pytest.mark.parametrize(
+    "error", [ProviderThrottled("limited"), GenerationUnavailable("down"), GenerationUnavailable("timeout")]
+)
+def test_when_the_first_cannot_answer_the_second_does(error, caplog):
+    first, second = Scripted("first", error), Scripted("second")
+
+    with caplog.at_level(logging.INFO, logger="aipm_rag.model_provider"):
+        reply = FallbackClient(first, second).complete_json([], {}, CONFIG)
+
+    assert reply == "reply from second"
+    assert f"the first provider could not answer ({type(error).__name__})" in caplog.text
+    assert "answered by the fallback provider" in caplog.text
+    assert "limited" not in caplog.text and "down" not in caplog.text
+
+
+def test_a_failed_provider_is_left_alone_for_the_cooldown_then_tried_again():
+    clock = Clock()
+    first, second = Scripted("first", GenerationUnavailable("down")), Scripted("second")
+    client = FallbackClient(first, second, cooldown_s=60, clock=clock)
+
+    client.complete_json([], {}, CONFIG)
+    for _ in range(5):
+        clock.now += 10
+        assert client.complete_json([], {}, CONFIG) == "reply from second"
+
+    # Five more questions did not each wait for the provider that is down.
+    assert first.calls == 1 and second.calls == 6 and client.resting()
+
+    clock.now += 11
+    first.error = None
+    assert client.complete_json([], {}, CONFIG) == "reply from first"
+    assert not client.resting()
+
+
+def test_a_throttled_provider_rests_for_as_long_as_it_asked():
+    clock = Clock()
+    first, second = Scripted("first", ProviderThrottled("limited", retry_after_s=300)), Scripted("second")
+    client = FallbackClient(first, second, cooldown_s=60, clock=clock)
+
+    client.complete_json([], {}, CONFIG)
+    clock.now += 299
+    assert client.resting()
+    clock.now += 2
+    assert not client.resting()
+
+
+def test_a_wait_the_provider_asks_for_is_capped():
+    clock = Clock()
+    first = Scripted("first", ProviderThrottled("limited", retry_after_s=10 ** 9))
+    client = FallbackClient(first, Scripted("second"), clock=clock)
+
+    client.complete_json([], {}, CONFIG)
+    clock.now += 3601
+
+    assert not client.resting()
+
+
+def test_when_both_fail_the_question_is_unavailable():
+    first, second = Scripted("first", GenerationUnavailable("a")), Scripted("second", GenerationUnavailable("b"))
+
+    with pytest.raises(GenerationUnavailable):
+        FallbackClient(first, second).complete_json([], {}, CONFIG)
+
+    assert (first.calls, second.calls) == (1, 1)
+
+
+def test_while_the_first_rests_a_failing_fallback_sends_the_question_back_to_the_first():
+    clock = Clock()
+    first, second = Scripted("first", GenerationUnavailable("down")), Scripted("second")
+    client = FallbackClient(first, second, cooldown_s=60, clock=clock)
+    client.complete_json([], {}, CONFIG)
+
+    first.error, second.error = None, GenerationUnavailable("now this one is down")
+
+    assert client.complete_json([], {}, CONFIG) == "reply from first"
+
+
+def test_a_reply_that_is_merely_wrong_is_not_a_reason_to_fall_back():
+    """Invalid output is the answer path's to retry and reject."""
+
+    class Wrong(Scripted):
+        def complete_json(self, messages, schema, config, on_first_token=None):
+            self.calls += 1
+            raise ValueError("not JSON")
+
+    first, second = Wrong("first"), Scripted("second")
+
+    with pytest.raises(ValueError):
+        FallbackClient(first, second).complete_json([], {}, CONFIG)
+
+    assert second.calls == 0
+
+
+def test_the_listener_hears_the_reply_start_once_even_when_both_providers_started():
+    heard = []
+    first, second = Scripted("first", GenerationUnavailable("died mid-reply")), Scripted("second")
+
+    FallbackClient(first, second).complete_json([], {}, CONFIG, on_first_token=lambda: heard.append(1))
+
+    assert heard == [1]
+
+
+def test_a_client_that_cannot_report_the_start_is_called_plainly():
+    class Plain:
+        def complete_json(self, messages, schema, config):
+            return "plain"
+
+    assert FallbackClient(Plain(), Plain()).complete_json([], {}, CONFIG, on_first_token=lambda: None) == "plain"
+
+
+# Through the API, with two stand-in providers.
+
+
+def fall_back_to(monkeypatch, second, **values):
+    defaults = {
+        "AIPM_MODEL_FALLBACK_PROVIDER": "openai",
+        "AIPM_MODEL_FALLBACK_BASE_URL": second.url,
+        "AIPM_MODEL_FALLBACK_API_KEY": second.key,
+        "AIPM_MODEL_FALLBACK_NAME": "second-model",
+    }
+    defaults.update(values)
+
+    for name, value in defaults.items():
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, str(value))
+
+
+@pytest.fixture
+def with_fallback(pipeline, provider, second_provider, monkeypatch):  # noqa: F811
+    charter = chunk_of(pipeline, "pm-general/charter", CHARTER_QUESTION)
+    provider.reply = json.dumps(model_reply("sufficient", "From the first.", [str(charter.chunk_id)]))
+    second_provider.reply = json.dumps(model_reply("sufficient", "From the second.", [str(charter.chunk_id)]))
+    second_provider.models = ["second-model"]
+    configure(monkeypatch, provider)
+    fall_back_to(monkeypatch, second_provider)
+
+    return TestClient(create_app(pipeline=pipeline, config=CONFIG))
+
+
+def test_a_throttled_provider_does_not_become_an_error_for_the_student(with_fallback, provider, second_provider, caplog):
+    assert with_fallback.post("/ask", json={"question": CHARTER_QUESTION}).json()["answer"] == "From the first."
+
+    provider.status, provider.headers = 429, {"Retry-After": "120"}
+
+    with caplog.at_level(logging.INFO):
+        response = with_fallback.post("/ask", json={"question": CHARTER_QUESTION})
+        again = with_fallback.post("/ask", json={"question": CHARTER_QUESTION})
+
+    assert response.status_code == again.status_code == 200
+    assert response.json()["answer"] == again.json()["answer"] == "From the second."
+    assert len(response.json()["sources"]) == 1
+    assert second_provider.requests[0]["model"] == "second-model"
+    # The second question did not go back to the provider that asked for two minutes.
+    assert len(provider.requests) == 2 and len(second_provider.requests) == 2
+    assert "the first provider could not answer (ProviderThrottled)" in caplog.text
+    for secret in (provider.key, second_provider.key, "acct-secret"):
+        assert secret not in caplog.text and secret not in response.text
+
+
+def test_progress_events_survive_a_fallback(with_fallback, provider):
+    provider.status = 503
+
+    events = parse(ask_events(with_fallback))
+
+    assert [stage for stage, _ in stages(events)] == ["searching", "reading", "writing", "checking_citations"]
+    assert events[-1][1]["answer"] == "From the second."
+
+
+def test_when_both_providers_fail_the_answer_is_model_unavailable(with_fallback, provider, second_provider):
+    provider.status = second_provider.status = 500
+
+    response = with_fallback.post("/ask", json={"question": CHARTER_QUESTION})
+
+    assert response.status_code == 503 and response.json()["error"]["code"] == "model_unavailable"
+
+
+def test_ready_is_ready_while_either_provider_can_answer(with_fallback, provider, second_provider, caplog):
+    assert with_fallback.get("/ready").status_code == 200
+
+    provider.models_status = 500
+    with caplog.at_level(logging.WARNING):
+        degraded = with_fallback.get("/ready")
+    assert degraded.status_code == 200 and degraded.json()["checks"]["model"] == {"ok": True}
+    assert "the first provider cannot answer" in caplog.text and "the fallback can" in caplog.text
+
+    second_provider.models_status = 401
+    down = with_fallback.get("/ready")
+    assert down.status_code == 503
+    assert down.json()["checks"]["model"] == {"ok": False, "reason": "the model provider answered with an error"}
+
+
+def test_no_fallback_is_configured_unless_one_is_named(pipeline, provider, monkeypatch):  # noqa: F811
+    configure(monkeypatch, provider)
+    # The other fallback settings alone do nothing.
+    monkeypatch.setenv("AIPM_MODEL_FALLBACK_NAME", "second-model")
+    provider.status = 429
+
+    http = TestClient(create_app(pipeline=pipeline, config=CONFIG))
+
+    assert http.post("/ask", json={"question": CHARTER_QUESTION}).status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("values", "says"),
+    [
+        ({"AIPM_MODEL_FALLBACK_NAME": None}, "AIPM_MODEL_FALLBACK_NAME is not set"),
+        ({"AIPM_MODEL_FALLBACK_PROVIDER": "backup"}, "AIPM_MODEL_FALLBACK_PROVIDER must be"),
+        ({"AIPM_MODEL_FALLBACK_COOLDOWN_S": "0"}, "AIPM_MODEL_FALLBACK_COOLDOWN_S"),
+        ({"AIPM_MODEL_FALLBACK_COOLDOWN_S": "soon"}, "AIPM_MODEL_FALLBACK_COOLDOWN_S"),
+        ({"AIPM_MODEL_FALLBACK_BASE_URL": "https://models.other.example/v1"}, "AIPM_MODEL_ALLOW_EXTERNAL"),
+    ],
+)
+def test_a_fallback_that_is_misconfigured_stops_the_app(pipeline, provider, second_provider, monkeypatch, values, says):  # noqa: F811
+    configure(monkeypatch, provider)
+    fall_back_to(monkeypatch, second_provider, **values)
+
+    with pytest.raises(AssistantConfigurationError, match=says):
+        create_app(pipeline=pipeline, config=CONFIG)
+
+
+def test_ollama_can_be_first_with_a_hosted_fallback(pipeline, second_provider, monkeypatch):  # noqa: F811
+    """The usual shape on a server that holds the model: Ollama answers,
+    and a hosted provider stands in when it cannot."""
+
+    charter = chunk_of(pipeline, "pm-general/charter", CHARTER_QUESTION)
+    second_provider.reply = json.dumps(model_reply("sufficient", "From the second.", [str(charter.chunk_id)]))
+    second_provider.models = ["second-model"]
+    fall_back_to(monkeypatch, second_provider)
+    asked = []
+
+    class DownOllama:
+        reports_first_token = True
+
+        def complete_json(self, messages, schema, config, on_first_token=None):
+            asked.append(config.model)
+            raise GenerationUnavailable("cannot reach Ollama at http://secret-host:11434")
+
+    monkeypatch.setattr(api, "first_token_client", lambda config: DownOllama())
+    monkeypatch.setattr(api, "ollama_model_problem", lambda config: "the model server cannot be reached")
+
+    http = TestClient(create_app(pipeline=pipeline, config=CONFIG))
+    response = http.post("/ask", json={"question": CHARTER_QUESTION})
+
+    assert response.status_code == 200 and response.json()["answer"] == "From the second."
+    assert asked == [CONFIG.model]
+    assert http.get("/ready").status_code == 200
+    assert http.get("/ready").json()["model"] == CONFIG.model
+
+
+def test_an_ollama_fallback_answers_with_its_own_model(pipeline, provider, monkeypatch):  # noqa: F811
+    charter = chunk_of(pipeline, "pm-general/charter", CHARTER_QUESTION)
+    configure(monkeypatch, provider)
+    provider.status = 429
+    monkeypatch.setenv("AIPM_MODEL_FALLBACK_PROVIDER", "ollama")
+    monkeypatch.setenv("AIPM_MODEL_FALLBACK_NAME", "gemma4:e2b-it-qat")
+    used = []
+
+    class LocalGemma:
+        reports_first_token = True
+
+        def complete_json(self, messages, schema, config, on_first_token=None):
+            used.append(config.model)
+            return json.dumps(model_reply("sufficient", "From Gemma.", [str(charter.chunk_id)]))
+
+    monkeypatch.setattr(api, "first_token_client", lambda config: LocalGemma())
+
+    http = TestClient(create_app(pipeline=pipeline, config=CONFIG))
+
+    assert http.post("/ask", json={"question": CHARTER_QUESTION}).json()["answer"] == "From Gemma."
+    assert used == ["gemma4:e2b-it-qat"]

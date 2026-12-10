@@ -24,6 +24,9 @@ contains it, or the provider's address or its reply.
 import json
 import logging
 import os
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
@@ -40,6 +43,13 @@ ALLOW_EXTERNAL_SETTING = "AIPM_MODEL_ALLOW_EXTERNAL"
 
 OLLAMA = "ollama"
 OPENAI_COMPATIBLE = "openai"
+
+# A second provider, asked when the first cannot answer. Same settings with
+# this prefix; no provider named means no fallback.
+FALLBACK_PREFIX = "AIPM_MODEL_FALLBACK_"
+COOLDOWN_SETTING = "AIPM_MODEL_FALLBACK_COOLDOWN_S"
+DEFAULT_COOLDOWN_S = 60
+MAX_COOLDOWN_S = 3600
 
 # How the provider is asked for JSON. `schema`: the answer schema is sent
 # and the provider constrains the reply to it. `object`: the provider is
@@ -106,7 +116,9 @@ class ProviderSettings:
             )
 
         if provider == OLLAMA:
-            return cls()
+            # For the first provider the Ollama model is `AIPM_GEN_MODEL`. A
+            # fallback may name another one.
+            return cls(model=read(NAME_SETTING) if prefix != "AIPM_MODEL_" else "")
 
         settings = cls(
             provider=provider,
@@ -367,3 +379,200 @@ def describe_hosted_model(settings: ProviderSettings) -> dict:
         "digest": None,
         "note": "No digest: the provider can change the weights behind this name.",
     }
+
+
+# --- A second provider ------------------------------------------------------------------
+
+
+class _OllamaModel:
+    """An Ollama client that answers with a model of its own, whatever the
+    generation settings name. For an Ollama fallback."""
+
+    reports_first_token = True
+
+    def __init__(self, client, model: str):
+        self._client = client
+        self._model = model
+
+    def complete_json(self, messages, schema, config, on_first_token=None):
+        return self._client.complete_json(
+            messages, schema, replace(config, model=self._model), on_first_token=on_first_token
+        )
+
+
+class FallbackClient:
+    """Asks the first provider, and the second when the first cannot answer.
+
+    "Cannot answer" is `GenerationUnavailable`: throttled, refused,
+    unreachable or timed out. A reply that is merely wrong is not: the
+    answer path retries and rejects those itself, whoever wrote them.
+
+    After a failure the first provider is left alone for a while (as long as
+    it asked for, when it said, else `cooldown_s`), so that a provider that
+    is down does not cost every question a timeout. While it rests, the
+    second answers directly; if the second fails then, the first is tried
+    after all rather than giving up.
+    """
+
+    reports_first_token = True
+
+    def __init__(self, primary, secondary, cooldown_s: float = DEFAULT_COOLDOWN_S,
+                 clock: Callable[[], float] = time.monotonic):
+        self._primary = primary
+        self._secondary = secondary
+        self._cooldown_s = cooldown_s
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._resting_until = 0.0
+
+    def resting(self) -> bool:
+        with self._lock:
+            return self._clock() < self._resting_until
+
+    def _rest(self, error: GenerationUnavailable) -> None:
+        asked = getattr(error, "retry_after_s", None)
+        rest = min(max(asked or self._cooldown_s, 1.0), MAX_COOLDOWN_S)
+
+        with self._lock:
+            self._resting_until = self._clock() + rest
+
+    @staticmethod
+    def _ask(client, messages, schema, config, on_first_token):
+        if on_first_token is not None and getattr(client, "reports_first_token", False):
+            return client.complete_json(messages, schema, config, on_first_token=on_first_token)
+
+        return client.complete_json(messages, schema, config)
+
+    def complete_json(self, messages, schema, config, on_first_token=None):
+        if on_first_token is not None:
+            # Two providers may each start a reply; the listener hears one.
+            heard, listener = [], on_first_token
+
+            def on_first_token():
+                if not heard:
+                    heard.append(True)
+                    listener()
+
+        was_resting = self.resting()
+
+        if not was_resting:
+            try:
+                return self._ask(self._primary, messages, schema, config, on_first_token)
+            except GenerationUnavailable as error:
+                self._rest(error)
+                logger.warning(
+                    "model: the first provider could not answer (%s); asking the fallback",
+                    type(error).__name__,
+                )
+
+        try:
+            reply = self._ask(self._secondary, messages, schema, config, on_first_token)
+        except GenerationUnavailable as error:
+            if not was_resting:
+                raise
+
+            logger.warning(
+                "model: the fallback could not answer (%s); trying the first provider again",
+                type(error).__name__,
+            )
+            return self._ask(self._primary, messages, schema, config, on_first_token)
+
+        logger.info("model: answered by the fallback provider")
+
+        return reply
+
+
+def cooldown_from_env() -> float:
+    raw = os.environ.get(COOLDOWN_SETTING, "").strip()
+
+    try:
+        value = float(raw) if raw else float(DEFAULT_COOLDOWN_S)
+    except ValueError:
+        value = -1.0
+
+    if not 1 <= value <= MAX_COOLDOWN_S:
+        raise ModelProviderConfigurationError(
+            f"{COOLDOWN_SETTING} must be a number of seconds from 1 to {MAX_COOLDOWN_S}."
+        )
+
+    return value
+
+
+def fallback_from_env() -> ProviderSettings | None:
+    """The second provider's settings, or None when none is named."""
+
+    if not os.environ.get(FALLBACK_PREFIX + "PROVIDER", "").strip():
+        return None
+
+    return ProviderSettings.from_env(prefix=FALLBACK_PREFIX)
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """What the API needs to know about the model: the client to use (None
+    means the answer path's own Ollama client), the settings naming the
+    model, how `/ready` checks it, and whether anything leaves this machine."""
+
+    client: object | None
+    config: GenerationConfig
+    probe: Callable[[GenerationConfig], str | None] | None
+    external: bool
+
+
+def resolve(
+    config: GenerationConfig,
+    ollama_client: Callable[[GenerationConfig], object],
+    ollama_problem: Callable[[GenerationConfig], str | None],
+) -> Resolved:
+    """Read the provider settings and build what they describe. Raises
+    ModelProviderConfigurationError.
+
+    `ollama_client` and `ollama_problem` are the API's own: the client that
+    reports when a reply starts, and the check that loads the model.
+    """
+
+    first = ProviderSettings.from_env()
+    second = fallback_from_env()
+    config = named_for(first, config)
+
+    def build(settings: ProviderSettings, is_fallback: bool):
+        """-> (client, probe) for one provider."""
+
+        if settings.hosted:
+            client = OpenAICompatibleClient(settings, timeout=config.request_timeout_s)
+            return client, (lambda _config: client.problem())
+
+        if is_fallback and settings.model:
+            own = replace(config, model=settings.model)
+            return _OllamaModel(ollama_client(own), settings.model), (lambda _config: ollama_problem(own))
+
+        return ollama_client(config), ollama_problem
+
+    if second is None:
+        if not first.hosted:
+            # Ollama alone: nothing changes, the answer path builds its client.
+            return Resolved(None, config, None, False)
+
+        client, probe = build(first, False)
+
+        return Resolved(client, config, probe, first.external)
+
+    cooldown = cooldown_from_env()
+    primary, primary_probe = build(first, False)
+    secondary, secondary_probe = build(second, True)
+
+    def probe(settings: GenerationConfig) -> str | None:
+        reason = primary_probe(settings)
+
+        if reason is None:
+            return None
+
+        if secondary_probe(settings) is None:
+            logger.warning("ready: the first provider cannot answer (%s); the fallback can", reason)
+            return None
+
+        return reason
+
+    return Resolved(
+        FallbackClient(primary, secondary, cooldown), config, probe, first.external or second.external
+    )

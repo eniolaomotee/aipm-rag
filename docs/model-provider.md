@@ -25,6 +25,26 @@ Of the generation settings, `temperature`, `top_p`, `seed`, `max_output_tokens` 
 
 A setting that is missing or malformed stops the server at startup with a message that names the setting and not its value.
 
+## A second provider to fall back on
+
+Optional. When the first provider cannot answer, the same request goes to the second, so a rate limit or an outage at one provider does not become an error for the student.
+
+| Variable | Meaning |
+|---|---|
+| `AIPM_MODEL_FALLBACK_PROVIDER` | `openai` or `ollama`. Unset (the default) means no fallback, whatever else is set. |
+| `AIPM_MODEL_FALLBACK_BASE_URL`, `AIPM_MODEL_FALLBACK_NAME`, `AIPM_MODEL_FALLBACK_API_KEY`, `AIPM_MODEL_FALLBACK_JSON_MODE` | As for the first provider. For an `ollama` fallback only the name is used, and it is optional: without it the fallback is `AIPM_GEN_MODEL`. |
+| `AIPM_MODEL_FALLBACK_COOLDOWN_S` | Default `60`. How long the first provider is left alone after it failed. |
+
+Either provider can be first. Typical shapes: a hosted free tier first and another hosted provider second; or Ollama on the server first and a hosted provider second.
+
+- **What counts as "cannot answer":** throttled (429), refused, unreachable or timed out. A reply that is merely invalid does not: the answer path retries and rejects those itself, whichever model wrote them.
+- **The first provider rests after a failure**, for as long as it asked (`Retry-After`), otherwise the cooldown, and never more than an hour. Meanwhile questions go straight to the second, so a provider that is down does not cost every question a timeout. If the second fails during that time, the first is tried after all.
+- **Both failing** is 503 `model_unavailable`, as before.
+- **`GET /ready`** is ready while either can answer; when only the fallback can, the log says so.
+- **The log** records each time the fallback answered (`model: answered by the fallback provider`) and why the first could not, by the type of failure only.
+- **The two models are different models.** An answer from the fallback has passed the same citation check, but its quality is the fallback's. Evaluate both ([below](#evaluating-a-hosted-model)); the evaluation scripts use the first provider only, so point `AIPM_MODEL_*` at each in turn.
+- `AIPM_MODEL_ALLOW_EXTERNAL=yes` is needed if either provider is not on this machine.
+
 ## Sending questions to someone else's server
 
 With a provider that is not on this machine, every question a student asks, and the passages retrieved from the documents to answer it, are sent to that provider. For a follow-up, the earlier turns of the conversation are sent too, to the step that rewrites the question. Nothing else is: no user identifier, no address, no session.
@@ -52,5 +72,6 @@ The run file records the model's name and the provider's host. Unlike an Ollama 
 
 - **No hosted provider has been called.** Providers differ in how strictly they follow the API: whether `json_schema` is supported, whether `seed` is honoured, whether usage is reported in a stream. `AIPM_MODEL_JSON_MODE=object` is the first thing to try if a provider rejects the request.
 - **Token counts are the provider's**, when it reports them, and the prompt budget is still estimated from characters.
-- **One provider at a time.** A second one to fall back on when the first is throttled is a separate piece of work.
+- **Which provider answered a given question is in the log, not in the answer** or the stored conversation.
+- **The rest period is in one process's memory.** With several workers each learns separately that a provider is down.
 - **Costs and quotas are not tracked.** The per-user limits bound requests, not tokens.
