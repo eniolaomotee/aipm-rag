@@ -1,5 +1,7 @@
 # Sign-in with Microsoft
 
+> **Being replaced.** The owner decided on 2026-12-10 to drop Microsoft sign-in for invite-only email links. The new contract is in [api.md](api.md#sign-in) and the new threat model in [auth-threat-model.md](auth-threat-model.md). This page describes the code on `main` until the implementing pull request rewrites it.
+
 Every route of the API except `GET /health` requires a token from Microsoft Entra ID. The page signs the user in with Microsoft and sends the token on each request; the API verifies it and decides access from its claims. The API stores no password and never sees one.
 
 The contract (header, status codes, `GET /me`) is in [api.md](api.md#sign-in). The reasoning is in [auth-threat-model.md](auth-threat-model.md).
