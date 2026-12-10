@@ -9,9 +9,12 @@ hold for everything here:
   and a copy of the database signs nobody in.
 - **A link works once.** It is consumed by one DELETE that also checks the
   expiry, so two exchanges at the same moment cannot both succeed.
-- **Being invited is asked every time**: when a link is made, when it is
-  exchanged, and whenever a session is used. An address is invited while it
-  has an invite in force, or while it is one of the configured admins.
+- **Being allowed in is asked every time**: when a link is made, when it
+  is exchanged, and whenever a session is used. Who is allowed depends on
+  the sign-in mode (`_allowed`). By invitation: an address with an invite
+  in force. Open: every address except one that was shut out, which is one
+  whose invite was revoked and not given again. The configured admins are
+  always allowed.
 
 One address is one user. The user's identity is derived from the address,
 so it stays the same across sign-ins and across an invite being revoked and
@@ -136,13 +139,27 @@ def _sessions(SessionLocal: sessionmaker | None) -> sessionmaker:
     return SessionLocal
 
 
-def _invited(session, email: str, admin_emails: Collection[str]) -> bool:
+def _allowed(session, email: str, admin_emails: Collection[str], open_sign_up: bool = False) -> bool:
+    """Whether this address may sign in, and stay signed in."""
+
     if email in admin_emails:
         return True
 
-    return session.execute(
-        select(exists().where(InviteDB.email == email, InviteDB.revoked_at.is_(None)))
-    ).scalar_one()
+    in_force, revoked = session.execute(
+        select(
+            exists().where(InviteDB.email == email, InviteDB.revoked_at.is_(None)),
+            exists().where(InviteDB.email == email, InviteDB.revoked_at.is_not(None)),
+        )
+    ).one()
+
+    return _lets_in(in_force, revoked, open_sign_up)
+
+
+def _lets_in(in_force: bool, revoked: bool, open_sign_up: bool) -> bool:
+    """The rule, for an address that is not an admin. With open sign-up a
+    revoked invite shuts the address out until it is invited again."""
+
+    return in_force or (open_sign_up and not revoked)
 
 
 def _stored(invite: InviteDB) -> StoredInvite:
@@ -276,9 +293,10 @@ def create_link(
     email: str,
     admin_emails: Collection[str] = (),
     now: datetime | None = None,
+    open_sign_up: bool = False,
 ) -> str | None:
-    """A new link token for an invited address, or None if the address is
-    not invited, in which case nothing is stored.
+    """A new link token for an address that may sign in, or None if it may
+    not, in which case nothing is stored.
 
     The token is returned here and nowhere else. Expired links, of anyone,
     are removed on the way.
@@ -290,7 +308,7 @@ def create_link(
         with _sessions(SessionLocal).begin() as session:
             session.execute(delete(SignInLinkDB).where(SignInLinkDB.expires_at <= now))
 
-            if not _invited(session, email, admin_emails):
+            if not _allowed(session, email, admin_emails, open_sign_up):
                 return None
 
             token = new_token()
@@ -314,6 +332,7 @@ def exchange_link(
     session_lifetime: timedelta,
     admin_emails: Collection[str] = (),
     now: datetime | None = None,
+    open_sign_up: bool = False,
 ) -> NewSession:
     """Use a link: consume it and start a session. Raises InvalidLink.
 
@@ -333,7 +352,7 @@ def exchange_link(
                 .returning(SignInLinkDB.email)
             ).scalar_one_or_none()
 
-            if email is None or not _invited(session, email, admin_emails):
+            if email is None or not _allowed(session, email, admin_emails, open_sign_up):
                 # Leave the block normally, so that consuming the link is
                 # committed, and refuse afterwards.
                 refused = True
@@ -395,18 +414,23 @@ def session_user(
     token: str,
     admin_emails: Collection[str] = (),
     now: datetime | None = None,
+    open_sign_up: bool = False,
 ) -> StoredUser | None:
     """Whose session this token is, or None.
 
     None for a token that is unknown or expired, and for one whose address
-    is no longer invited: the session's row may still exist, and it is
+    is no longer allowed in: the session's row may still exist, and it is
     refused all the same. One read.
     """
 
     now = _now(now)
     in_force = exists().where(InviteDB.email == UserDB.email, InviteDB.revoked_at.is_(None))
+    revoked = exists().where(InviteDB.email == UserDB.email, InviteDB.revoked_at.is_not(None))
     statement = (
-        select(UserDB.id, UserDB.email, UserDB.name, in_force.label("has_invite"))
+        select(
+            UserDB.id, UserDB.email, UserDB.name,
+            in_force.label("has_invite"), revoked.label("was_revoked"),
+        )
         .join(SessionDB, SessionDB.user_id == UserDB.id)
         .where(SessionDB.token_hash == token_hash(token), SessionDB.expires_at > now)
     )
@@ -417,7 +441,10 @@ def session_user(
     except SQLAlchemyError as error:
         raise StorageUnavailable() from error
 
-    if row is None or not (row.has_invite or row.email in admin_emails):
+    if row is None:
+        return None
+
+    if row.email not in admin_emails and not _lets_in(row.has_invite, row.was_revoked, open_sign_up):
         return None
 
     return StoredUser(id=row.id, email=row.email, name=row.name)

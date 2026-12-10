@@ -234,11 +234,14 @@ def register(app: FastAPI, auth: Authenticator, sender: EmailSender | None) -> N
     app.state.sign_in_limits = (*link_limits, exchange_limit)
 
     def deliver(email: str, request_id: str) -> None:
-        """After the response: make a link if the address is invited, and
+        """After the response: make a link if the address may sign in, and
         send it. Whatever happens here, the caller is not told."""
 
         try:
-            token = create_link(app.state.storage, email, settings.admin_emails)
+            token = create_link(
+                app.state.storage, email, settings.admin_emails,
+                open_sign_up=settings.open_sign_up,
+            )
 
             if token is None:
                 return
@@ -271,7 +274,8 @@ def register(app: FastAPI, auth: Authenticator, sender: EmailSender | None) -> N
 
         admit((exchange_limit, client_of(request)))
         new = exchange_link(
-            request.app.state.storage, body.token, settings.session_lifetime, settings.admin_emails
+            request.app.state.storage, body.token, settings.session_lifetime, settings.admin_emails,
+            open_sign_up=settings.open_sign_up,
         )
         # The user's own identifier, never the address.
         logger.info("sign-in request_id=%s user=%s", request.state.request_id, new.user.id)

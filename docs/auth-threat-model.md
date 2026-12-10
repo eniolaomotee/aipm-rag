@@ -72,6 +72,28 @@ The session is a random token the page sends in the `Authorization` header. The 
 | 26 | Secrets committed to the repository. | Admin addresses, the link address and SMTP settings are environment configuration with no defaults. Examples in the docs use `example.edu`. |
 | 27 | The library route is used to read documents, or to learn where files are stored or what a user uploaded. | `GET /documents` returns titles, types, attribution and terms only: no chunk text, no path, no version identifier, no download. The file type is derived inside the database and anything unrecognised is `other`. Files belonging to a user's project are never listed. It reads through the read-only serving connection. |
 
+## Open sign-in
+
+On 2026-12-10 the owner decided that anyone with an email address may use the assistant, without an invite (`AIPM_AUTH_MODE=open`, now the default; `invite` restores the design above). The mechanism is unchanged: links, sessions, hashes, limits, roles and the per-user isolation of data all work as described. What changes is who gets through, and so some answers above no longer hold in that mode:
+
+| # | With open sign-in |
+|---|---|
+| 1 | "Someone who is not invited uses the service" is no longer a threat but the intent. A session still requires control of a mailbox, so every user is an address that can be shut out, limited and counted. |
+| 2 | There is no invite list to find out about. The response is still the same for every address, so whether an address has been shut out cannot be learned from it. |
+| 9 | **Weaker.** The server now emails any well-formed address. The limits (3 per address, 10 per client, per 15 minutes, in one process's memory) bound what one client can send, not what many clients can. See the residual risks. |
+| 11 | A person is shut out by a revoked invite, which ends their sessions and links at once and is checked at every request. It shuts out an address, not a person: they can return with another address. |
+| 12 | Unchanged, and it matters more: signing in never makes anyone an admin. The role comes from the server's admin list only. |
+| 23 | **Weaker.** "The invite list bounds who can enter the queue" no longer holds. One person with many addresses is many users to the per-user limits; only the bounded queue and `AIPM_API_MAX_CONCURRENT` protect the model. |
+
+Additional residual risks in this mode, accepted by the owner's decision:
+
+- **Anyone who can reach the server can use the model's time**, and the corpus's answers, at no cost to them but a mailbox.
+- **The link route can be used to send unwanted email and to exhaust the mail provider's allowance**, which stops sign-in for everyone until it resets. There is no CAPTCHA and no global cap on links.
+- **The `users` table grows with every address that signs in**, and nothing removes users.
+- **No restriction to a school's addresses exists.** If that is wanted later it is a new setting, not a use of this one.
+
+If the assistant is exposed to the internet in this mode, a rate limit at the proxy in front of it and a mail provider with its own sending limits and reputation handling are the first things to add.
+
 ## Residual risks, accepted for now
 
 - **Email is the weakest link.** Whoever controls an invited mailbox, or can read its mail in transit or at the provider, can sign in as that address. There is no second factor.

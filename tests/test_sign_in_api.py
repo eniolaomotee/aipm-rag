@@ -34,7 +34,10 @@ ALICE = "alice@school.example"
 BOB = "bob@school.example"
 TEACHER = "teacher@school.example"
 NOBODY = "nobody@elsewhere.example"
-SETTINGS = AuthSettings(admin_emails=frozenset({TEACHER}), link_base_url=PAGE)
+# Most of this file is about sign-in by invitation; open sign-in has its own
+# section at the end.
+SETTINGS = AuthSettings(mode="invite", admin_emails=frozenset({TEACHER}), link_base_url=PAGE)
+OPEN = AuthSettings(mode="open", admin_emails=frozenset({TEACHER}), link_base_url=PAGE)
 
 
 class Service:
@@ -463,7 +466,7 @@ def test_a_session_expires(service):
 
 
 def test_the_session_length_comes_from_the_settings(pipeline, app_sessions):  # noqa: F811
-    short = AuthSettings(admin_emails=frozenset({TEACHER}), link_base_url=PAGE,
+    short = AuthSettings(mode="invite", admin_emails=frozenset({TEACHER}), link_base_url=PAGE,
                          session_lifetime=timedelta(hours=2))
     service = Service(pipeline, app_sessions, settings=short)
 
@@ -771,3 +774,123 @@ def test_when_the_database_is_down_exchange_and_sign_out_say_so_without_details(
     ):
         assert response.status_code == 503 and error_of(response)["code"] == "storage_unavailable"
         assert "127.0.0.1" not in response.text and "psycopg" not in response.text
+
+
+# --- Open sign-in: anyone with an email address ------------------------------------------
+
+
+@pytest.fixture
+def open_service(pipeline, app_sessions):  # noqa: F811
+    return Service(pipeline, app_sessions, settings=OPEN)
+
+
+def test_with_open_sign_in_anyone_signs_in_without_an_invite(open_service):
+    assert open_service.count(InviteDB) == 0
+
+    someone = open_service.sign_in(NOBODY)
+
+    me = open_service.http.get("/me", headers=someone).json()
+    assert me["email"] == NOBODY and me["role"] == "student" and me["name"] is None
+    asked = open_service.http.post("/ask", json={"question": CHARTER_QUESTION}, headers=someone)
+    assert asked.status_code == 200 and asked.json()["sources"]
+    # Signing in made a user, and no invite.
+    assert open_service.count(InviteDB) == 0 and open_service.count(UserDB) == 1
+
+
+def test_with_open_sign_in_a_new_user_is_a_student_and_is_refused_on_admin_routes(open_service):
+    someone = open_service.sign_in(NOBODY)
+
+    for response in (
+        open_service.http.get("/admin/invites", headers=someone),
+        open_service.http.post("/admin/invites", json={"email": BOB}, headers=someone),
+        open_service.http.get("/admin/feedback", headers=someone),
+    ):
+        assert response.status_code == 403 and error_of(response)["code"] == "forbidden"
+
+    assert open_service.http.get("/me", headers=open_service.admin()).json()["role"] == "admin"
+
+
+def test_with_open_sign_in_the_link_rules_are_the_same(open_service):
+    token = open_service.link_token(NOBODY)
+
+    assert open_service.exchange(token).status_code == 200
+    assert error_of(open_service.exchange(token))["code"] == "invalid_link"
+
+    expired = open_service.link_token(NOBODY)
+    with open_service.storage.begin() as session:
+        session.execute(text("UPDATE sign_in_links SET expires_at = now() - interval '1 second'"))
+    assert open_service.exchange(expired).status_code == 401
+
+
+def test_with_open_sign_in_one_users_session_cannot_read_anothers_data(open_service):
+    one, other = open_service.sign_in(NOBODY), open_service.sign_in("other@elsewhere.example")
+    conversation = open_service.http.post("/conversations", json={"title": "Mine"}, headers=one).json()["id"]
+
+    assert open_service.http.get(f"/conversations/{conversation}", headers=other).status_code == 404
+    assert open_service.http.get("/conversations", headers=other).json()["conversations"] == []
+    assert open_service.http.get(f"/conversations/{conversation}", headers=one).status_code == 200
+
+
+def test_with_open_sign_in_a_revoked_invite_keeps_the_address_out(open_service):
+    """How an admin shuts someone out when nobody needs an invite: invite
+    the address and revoke it. Its sessions end, and it gets no new link."""
+
+    teacher = open_service.admin()
+    someone = open_service.sign_in(NOBODY)
+    bystander = open_service.sign_in(BOB)
+    pending = open_service.link_token(NOBODY)
+
+    invite = open_service.invite(NOBODY, teacher)
+    assert open_service.http.get("/me", headers=someone).status_code == 200
+    revoked = open_service.http.delete(f"/admin/invites/{invite['id']}", headers=teacher)
+
+    assert revoked.status_code == 204
+    assert open_service.http.get("/me", headers=someone).status_code == 401
+    assert open_service.exchange(pending).status_code == 401
+    sent = len(open_service.outbox.sent)
+    open_service.reset_limits()
+    refused = open_service.request_link(NOBODY)
+    # Same answer as for anyone, and nothing is sent.
+    assert refused.status_code == 202 and refused.json() == {}
+    assert len(open_service.outbox.sent) == sent
+    # Nobody else is touched.
+    assert open_service.http.get("/me", headers=bystander).status_code == 200
+
+    # Inviting the address again lets it back in, as the same user.
+    open_service.invite(NOBODY, teacher)
+    assert open_service.http.get("/me", headers=open_service.sign_in(NOBODY)).json()["email"] == NOBODY
+
+
+def test_with_open_sign_in_a_blocked_address_gets_the_same_response_as_any_other(open_service):
+    teacher = open_service.admin()
+    invite = open_service.invite(BOB, teacher)
+    open_service.http.delete(f"/admin/invites/{invite['id']}", headers=teacher)
+    open_service.reset_limits()
+
+    assert comparable(open_service.request_link(BOB)) == comparable(open_service.request_link(NOBODY))
+
+
+def test_with_open_sign_in_the_limits_on_asking_still_hold(open_service):
+    per_address = [open_service.request_link(NOBODY).status_code for _ in range(5)]
+    assert per_address == [202] * 3 + [429] * 2
+    # At most three emails went to the address.
+    assert len([sent for sent in open_service.outbox.sent if sent[0] == NOBODY]) == 3
+
+    open_service.reset_limits()
+    per_client = [open_service.request_link(f"person{n}@elsewhere.example").status_code for n in range(12)]
+    assert per_client == [202] * 10 + [429] * 2
+
+
+def test_the_same_database_under_invite_mode_refuses_who_open_mode_let_in(pipeline, app_sessions):  # noqa: F811
+    """Switching the setting back to `invite` ends open sign-ups at the
+    next request: being allowed in is asked every time."""
+
+    opened = Service(pipeline, app_sessions, settings=OPEN)
+    someone = opened.sign_in(NOBODY)
+    assert opened.http.get("/me", headers=someone).status_code == 200
+
+    closed = Service(pipeline, app_sessions, settings=SETTINGS)
+
+    assert closed.http.get("/me", headers=someone).status_code == 401
+    sent = len(closed.outbox.sent)
+    assert closed.request_link(NOBODY).status_code == 202 and len(closed.outbox.sent) == sent

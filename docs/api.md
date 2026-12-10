@@ -47,7 +47,9 @@ All bodies are JSON. Every response carries an `X-Request-ID` header, which also
 
 Built. Sign-in was by Microsoft Entra ID tokens until 2026-12-10; that is removed, not kept as an option.
 
-Sign-in is by invitation. An admin invites an email address. The invited person asks for a sign-in link, receives it by email, and opening it gives them a session. There is no password, and nothing for a user to register.
+Sign-in is by a link sent to an email address. A person asks for a sign-in link, receives it by email, and opening it gives them a session. There is no password, and nothing for a user to register.
+
+**Anyone with an email address may sign in** (changed on 2026-12-10; until then an address had to be invited by an admin). The routes and shapes are the same either way. A server can still be set to invitation only (`AIPM_AUTH_MODE=invite`), and the rest of this section says "invited" for "allowed to sign in"; see **Who is invited** below for what that means in each mode.
 
 1. The page sends the address to [`POST /auth/links`](#post-authlinks).
 2. If the address is invited, an email arrives with a link to the page: `<page address>#token=<link token>`. The token is in the fragment, so a browser does not send it to any server and it does not appear in a `Referer`.
@@ -60,7 +62,7 @@ Authorization: Bearer <session token>
 
 **Who needs a session.** Every route except `GET /health` and the three routes under `/auth`, which are how a session is obtained and ended. That includes `GET /ready`. While sign-in is enforced, `/docs` and `/openapi.json` are not served. A request without a valid session gets 401 whatever its route, method or body, including for routes that do not exist.
 
-**Who is invited.** An address with an invite that has not been revoked, and every address in the server's admin list (`AIPM_AUTH_ADMIN_EMAILS`), which is how the first admin signs in on a fresh install. Addresses are compared in lower case, exactly: no domain rule and no wildcard.
+**Who is invited**, that is, who may sign in. Always: every address in the server's admin list (`AIPM_AUTH_ADMIN_EMAILS`), which is how the first admin signs in on a fresh install. With open sign-in (`AIPM_AUTH_MODE=open`, the default): every other address too, **except one whose invite was revoked and not given again**. Revoking an invite is therefore how an admin shuts an address out: for someone who was never invited, create the invite and revoke it. Inviting the address again lets it back in. With sign-in by invitation (`AIPM_AUTH_MODE=invite`): only an address with an invite that has not been revoked. A client cannot tell the modes apart, and need not. Addresses are compared in lower case, exactly: no domain rule and no wildcard.
 
 **Roles.** A user is an `admin` if their address is on the admin list, otherwise a `student`. The role is decided from the server's configuration on every request. It is not stored in the session and a client cannot ask for one.
 
@@ -826,6 +828,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-10 | **Who may sign in changed after it was built: anyone with an email address, not only invited addresses.** No route, shape, status or code changes. `POST /auth/links` now sends a link to any well-formed address that has not been shut out; a revoked invite shuts its address out; an invite is no longer needed to sign in. Invitation only remains a server setting. | #85 |
 | 2026-12-10 | Invite sign-in built as specified. Made explicit, not changed: `DELETE /auth/sessions/current` answers 503 `storage_unavailable` when the session could not be ended; `rate_limited` from the sign-in routes has its own message; `POST /auth/sessions` and a refused link carry `Cache-Control: no-store`. | the invite sign-in pull request |
 | 2026-12-10 | **Sign-in changed after it was built: Microsoft Entra ID tokens are replaced by invite-only email links.** Added: `POST /auth/links`, `POST /auth/sessions`, `DELETE /auth/sessions/current`, `POST`, `GET /admin/invites`, `DELETE /admin/invites/{id}`; codes `invalid_link`, `invite_exists`, `invite_not_found`; `rate_limited` also for the sign-in routes. Withdrawn: `auth_unavailable`; access by tenant and domain; the rule that no route takes an email address, replaced by the rule that `POST /auth/links` answers identically for every address. Changed in meaning, not in shape: the bearer token is a session token issued by this API; `forbidden` now only means a student on an admin route; `GET /me` returns `name` as null; routes that need a session can answer `storage_unavailable`. Unchanged: `GET /me`'s shape, the user's stable identifier, the two roles, `unauthenticated` and `forbidden` and their messages, and every other route. | the invite sign-in contract pull request |
 | 2026-12-10 | Library built. **One addition:** `file_type` may also be `"other"`, for a stored file whose extension is not one of the three; no such document exists today. Made explicit, not changed: the order, that project files are never listed, and the bounds of `limit`. | the library pull request |
