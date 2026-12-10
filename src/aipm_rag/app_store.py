@@ -17,9 +17,9 @@ from datetime import datetime
 from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import selectinload, sessionmaker
+from sqlalchemy.orm import aliased, selectinload, sessionmaker
 
-from aipm_rag.app_models import ConversationDB, MessageDB, UserDB
+from aipm_rag.app_models import ConversationDB, FeedbackDB, MessageDB, UserDB
 from aipm_rag.auth import Identity
 
 
@@ -371,3 +371,160 @@ def append_turn(
         raise StorageUnavailable() from error
 
     return message_id
+
+
+# --- Feedback --------------------------------------------------------------------
+
+
+class MessageNotFound(Exception):
+    """No such answer, it is not this user's, or it is a question. Not told apart."""
+
+
+@dataclass(frozen=True)
+class FeedbackEntry:
+    """A rating as an admin sees it: with the question and the answer it is
+    about, and with nothing that says whose it is."""
+
+    id: uuid.UUID
+    message_id: uuid.UUID
+    rating: str
+    reason: str | None
+    created_at: datetime
+    updated_at: datetime
+    question: str | None
+    retrieval_query: str | None
+    answer: dict | None
+
+
+def _own_answer(session, user_id: uuid.UUID, message_id: uuid.UUID) -> None:
+    """Raises MessageNotFound unless `message_id` is an answer in one of this
+    user's conversations. The conversation row is locked until the
+    transaction ends, so the answer cannot be deleted under the rating."""
+
+    found = session.execute(
+        select(MessageDB.id)
+        .join(ConversationDB, ConversationDB.id == MessageDB.conversation_id)
+        .where(
+            MessageDB.id == message_id,
+            MessageDB.role == "assistant",
+            ConversationDB.user_id == user_id,
+        )
+        .with_for_update(of=ConversationDB)
+    ).scalar_one_or_none()
+
+    if found is None:
+        raise MessageNotFound()
+
+
+def set_feedback(
+    SessionLocal: sessionmaker | None,
+    user_id: uuid.UUID,
+    message_id: uuid.UUID,
+    rating: str,
+    reason: str | None,
+) -> StoredFeedback:
+    """Rate one of this user's answers. A second rating replaces the first,
+    reason included."""
+
+    statement = (
+        insert(FeedbackDB)
+        .values(message_id=message_id, user_id=user_id, rating=rating, reason=reason)
+        .on_conflict_do_update(
+            constraint="uq_feedback_message",
+            set_={"rating": rating, "reason": reason, "updated_at": func.now()},
+        )
+        .returning(FeedbackDB.rating, FeedbackDB.reason, FeedbackDB.created_at, FeedbackDB.updated_at)
+    )
+
+    try:
+        with _sessions(SessionLocal).begin() as session:
+            _own_answer(session, user_id, message_id)
+            row = session.execute(statement).one()
+    except SQLAlchemyError as error:
+        raise StorageUnavailable() from error
+
+    return StoredFeedback(
+        message_id=message_id,
+        rating=row.rating,
+        reason=row.reason,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def delete_feedback(SessionLocal: sessionmaker | None, user_id: uuid.UUID, message_id: uuid.UUID) -> None:
+    """Remove this user's rating of one of their answers, if there is one."""
+
+    try:
+        with _sessions(SessionLocal).begin() as session:
+            _own_answer(session, user_id, message_id)
+            session.execute(
+                delete(FeedbackDB).where(FeedbackDB.message_id == message_id, FeedbackDB.user_id == user_id)
+            )
+    except SQLAlchemyError as error:
+        raise StorageUnavailable() from error
+
+
+def list_feedback(
+    SessionLocal: sessionmaker | None, limit: int, cursor: str | None, rating: str | None = None
+) -> tuple[list[FeedbackEntry], str | None]:
+    """Every rating, newest first, for an admin. The caller checks the role.
+
+    No column of `users` or `conversations` is selected, and the user's and
+    the conversation's identifiers are not either: the result cannot say
+    whose a rating is.
+    """
+
+    answer = aliased(MessageDB)
+    question = aliased(MessageDB)
+    statement = (
+        select(
+            FeedbackDB.id,
+            FeedbackDB.message_id,
+            FeedbackDB.rating,
+            FeedbackDB.reason,
+            FeedbackDB.created_at,
+            FeedbackDB.updated_at,
+            question.content.label("question"),
+            answer.retrieval_query,
+            answer.answer,
+        )
+        .join(answer, answer.id == FeedbackDB.message_id)
+        .outerjoin(
+            question,
+            (question.conversation_id == answer.conversation_id)
+            & (question.position == answer.position - 1)
+            & (question.role == "user"),
+        )
+        .order_by(FeedbackDB.created_at.desc(), FeedbackDB.id.desc())
+        .limit(limit + 1)
+    )
+
+    if rating is not None:
+        statement = statement.where(FeedbackDB.rating == rating)
+    if cursor is not None:
+        statement = statement.where(tuple_(FeedbackDB.created_at, FeedbackDB.id) < decode_cursor(cursor))
+
+    try:
+        with _sessions(SessionLocal)() as session:
+            rows = session.execute(statement).all()
+    except SQLAlchemyError as error:
+        raise StorageUnavailable() from error
+
+    page = [
+        FeedbackEntry(
+            id=row.id,
+            message_id=row.message_id,
+            rating=row.rating,
+            reason=row.reason,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+            question=row.question,
+            retrieval_query=row.retrieval_query,
+            answer=row.answer,
+        )
+        for row in rows[:limit]
+    ]
+    more = len(rows) > limit
+
+    return page, encode_cursor(page[-1].created_at, page[-1].id) if more else None

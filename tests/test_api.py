@@ -805,6 +805,11 @@ def test_the_api_has_no_route_that_changes_the_documents(pipeline):
         ("GET", "/conversations"),
         ("GET", "/conversations/{conversation_id}"),
         ("DELETE", "/conversations/{conversation_id}"),
+        # The caller's rating of one of their own answers, and, for an admin,
+        # every rating. In the application database.
+        ("PUT", "/messages/{message_id}/feedback"),
+        ("DELETE", "/messages/{message_id}/feedback"),
+        ("GET", "/admin/feedback"),
         # Served here because sign-in is disabled in these tests.
         ("GET", "/openapi.json"),
         ("GET", "/docs"),

@@ -1,0 +1,117 @@
+"""The feedback routes: rate one of your own answers, and, for an admin,
+read every rating.
+
+A student's routes take the owner from the verified token, as the
+conversation routes do, and the store puts that owner in every query: an
+answer in someone else's conversation is simply not found.
+
+The admin route is the only one in the API that returns what other people
+wrote. It checks the role on every call, and what it returns says nothing
+about who wrote it: see `app_store.list_feedback`.
+"""
+
+from typing import Literal
+
+from fastapi import FastAPI, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from aipm_rag.api_conversations import DEFAULT_PAGE, MAX_PAGE, current_user, feedback_body, timestamp
+from aipm_rag.app_models import REASON_MAX_LENGTH
+from aipm_rag.app_store import (
+    FeedbackEntry,
+    MessageNotFound,
+    as_uuid,
+    delete_feedback,
+    list_feedback,
+    set_feedback,
+)
+from aipm_rag.auth import Forbidden
+
+
+class SetFeedback(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    rating: Literal["up", "down"]
+    reason: str | None = Field(default=None, max_length=REASON_MAX_LENGTH)
+
+    @field_validator("reason")
+    @classmethod
+    def not_blank(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("must not be blank")
+
+        return value.strip() if value is not None else None
+
+
+def message_id_of(value: str):
+    """An identifier that is not a UUID names nothing: the route's 404."""
+
+    identifier = as_uuid(value)
+
+    if identifier is None:
+        raise MessageNotFound()
+
+    return identifier
+
+
+def require_admin(request: Request) -> None:
+    """Raises Forbidden unless the verified account has the admin role."""
+
+    if not request.state.principal.is_admin:
+        raise Forbidden()
+
+
+def entry_body(entry: FeedbackEntry) -> dict:
+    return {
+        "id": str(entry.id),
+        "message_id": str(entry.message_id),
+        "rating": entry.rating,
+        "reason": entry.reason,
+        "created_at": timestamp(entry.created_at),
+        "updated_at": timestamp(entry.updated_at),
+        "question": entry.question,
+        "retrieval_query": entry.retrieval_query,
+        "answer": entry.answer,
+    }
+
+
+def register(app: FastAPI) -> None:
+    """Add the feedback routes to `app`, directly, as the conversation routes are."""
+
+    @app.put("/messages/{message_id}/feedback")
+    def rate(message_id: str, body: SetFeedback, request: Request):
+        """Rate one of the caller's answers. Replaces an earlier rating."""
+
+        identifier = message_id_of(message_id)
+        user = current_user(request)
+
+        return feedback_body(
+            set_feedback(request.app.state.storage, user.id, identifier, body.rating, body.reason)
+        )
+
+
+    @app.delete("/messages/{message_id}/feedback", status_code=204)
+    def unrate(message_id: str, request: Request):
+        """Remove the caller's rating of one of their answers."""
+
+        identifier = message_id_of(message_id)
+        user = current_user(request)
+        delete_feedback(request.app.state.storage, user.id, identifier)
+
+        return Response(status_code=204)
+
+
+    @app.get("/admin/feedback")
+    def list_all(
+        request: Request,
+        limit: int = Query(default=DEFAULT_PAGE, ge=1, le=MAX_PAGE),
+        cursor: str | None = Query(default=None, max_length=512),
+        rating: Literal["up", "down"] | None = Query(default=None),
+    ):
+        """Every rating, newest first, without who gave it. Admins only."""
+
+        # Before anything is read.
+        require_admin(request)
+        page, next_cursor = list_feedback(request.app.state.storage, limit, cursor, rating)
+
+        return {"feedback": [entry_body(entry) for entry in page], "next_cursor": next_cursor}

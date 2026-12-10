@@ -126,7 +126,7 @@ Message:
 | `content` | string | The question, or the answer's text. |
 | `created_at` | string | |
 | `answer` | Answer or null | For an assistant message, the body `POST /ask` returned for it, complete. Null for a user message. |
-| `feedback` | Feedback or null | For an assistant message, this user's feedback if any. Null otherwise. Feedback itself is [planned](#feedback-item-6); until it is built this is always null. |
+| `feedback` | Feedback or null | For an assistant message, this user's [feedback](#feedback) if any. Null otherwise. |
 
 Messages are stored in pairs, when an answer is returned: the question, then the answer. A declined question is an answer and is stored. A question that ends in an error stores nothing.
 
@@ -196,6 +196,72 @@ Errors: 404 `conversation_not_found`; `storage_unavailable`; and those of sign-i
 | Status | `code` | Meaning | Retry? |
 |---|---|---|---|
 | 404 | `conversation_not_found` | No such conversation, or it is not this user's. | No |
+
+### Feedback
+
+A user can rate an answer stored in one of their conversations. One rating per answer; sending another replaces it.
+
+Feedback:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `message_id` | string | The assistant message it is about. |
+| `rating` | string | `"up"` or `"down"`. |
+| `reason` | string or null | The user's own words. |
+| `created_at` | string | |
+| `updated_at` | string | |
+
+#### `PUT /messages/{message_id}/feedback`
+
+Request:
+
+| Field | Type | |
+|---|---|---|
+| `rating` | string | Required. `"up"` or `"down"`. |
+| `reason` | string | Optional. Not blank, at most 1,000 characters. Leaving it out clears an earlier reason. |
+
+Response, status 200: the Feedback.
+
+A `reason` is stored without its surrounding spaces. Rating again replaces the rating and the reason together: `created_at` stays, `updated_at` moves.
+
+Errors: `invalid_request`; 404 `message_not_found`; `storage_unavailable`; and those of sign-in.
+
+#### `DELETE /messages/{message_id}/feedback`
+
+Removes the rating. Status 204, also when there was none.
+
+Errors: 404 `message_not_found`; `storage_unavailable`; and those of sign-in.
+
+`message_not_found` is the same response for an answer that does not exist, one in someone else's conversation, and a question: they are not told apart. An admin has no more right to rate a student's answer than another student has.
+
+#### `GET /admin/feedback`
+
+Admins only; a student gets 403 `forbidden`, and nothing is read. The role is checked on every call, from configuration (`AIPM_AUTH_ADMIN_EMAILS`). Newest first. Takes `limit`, `cursor` and an optional `rating` (`up` or `down`). Status 200:
+
+```json
+{
+  "feedback": [
+    {
+      "id": "f3…",
+      "message_id": "a2…",
+      "rating": "down",
+      "reason": "It left out the stakeholders.",
+      "created_at": "2026-12-09T21:15:02Z",
+      "updated_at": "2026-12-09T21:15:02Z",
+      "question": "What does a project charter contain?",
+      "retrieval_query": "What does a project charter contain?",
+      "answer": {"answer": "A project charter contains …", "sources": [], "…": "…"}
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+`answer` is the stored answer, complete. `question` and `reason` are the student's own text. The entry does not say who the student is: no user identifier, address or name, and no conversation identifier. Feedback on a conversation that has been deleted is not listed, because it has been deleted with it.
+
+The list is ordered by when a rating was first given, so changing a rating does not move it. `next_cursor` works as for conversations.
+
+Errors: `invalid_request`, `forbidden`, `storage_unavailable`, and those of sign-in.
 
 ### `POST /ask`
 
@@ -298,10 +364,11 @@ Branch on `code`. `message` is fixed text for display or logging, except for `in
 | Status | `code` | Meaning | Retry? |
 |---|---|---|---|
 | 401 | `unauthenticated` | No valid token. See [Sign-in](#sign-in). | After signing in again |
-| 403 | `forbidden` | This account may not do this. | No |
+| 403 | `forbidden` | This account may not sign in, or may not use this route (the admin list). | No |
 | 503 | `auth_unavailable` | Tokens cannot be checked right now. | Later |
 | 503 | `storage_unavailable` | The application database could not be read or written. Nothing was stored. | Later |
 | 404 | `conversation_not_found` | No such conversation, or it is not this user's. | No |
+| 404 | `message_not_found` | No such answer, it is not this user's, or it is a question. | No |
 | 422 | `invalid_request` | Body is not JSON, a field is missing, of the wrong type or unknown, or `k` is out of range. | No |
 | 422 | `invalid_question` | The question is blank or too long. | No |
 | 503 | `busy` | The limit of concurrent questions is reached. Has a `Retry-After` header in seconds. | Yes |
@@ -386,7 +453,7 @@ A running server needs no restart after ingestion. Vector search reads the datab
 
 ## Tests
 
-`tests/test_api.py` sends real HTTP requests through the application to real retrieval and the real generation code on `aipm_rag_test`, with a scripted model. It covers answers, declining, each error code, disclosure of hosts and users, the concurrency limit, readiness, startup refusals, CORS, ingestion reaching a running server, and that nothing is written. It runs with sign-in disabled; `tests/test_auth.py` covers sign-in, with tokens it signs itself. `tests/test_conversations.py` covers conversations with two signed-in students and an admin: one student cannot read, list or delete another's, a missing conversation and someone else's are answered identically, and every SQL statement that touches conversations names the owner.
+`tests/test_api.py` sends real HTTP requests through the application to real retrieval and the real generation code on `aipm_rag_test`, with a scripted model. It covers answers, declining, each error code, disclosure of hosts and users, the concurrency limit, readiness, startup refusals, CORS, ingestion reaching a running server, and that nothing is written. It runs with sign-in disabled; `tests/test_auth.py` covers sign-in, with tokens it signs itself. `tests/test_conversations.py` covers conversations with two signed-in students and an admin: one student cannot read, list or delete another's, a missing conversation and someone else's are answered identically, and every SQL statement that touches conversations names the owner. `tests/test_feedback.py` does the same for ratings, and checks that a student is refused the admin list before anything is read and that the list selects no identity.
 
 `tests/test_live_api.py` is opt-in and skipped in a normal run. It runs the application as `scripts.serve` does, against the knowledge corpus and a real model, and checks that `/ready` and `/ask` agree:
 
@@ -417,7 +484,7 @@ This section does not change silently. After it is merged, any change to a shape
 | 3 | Conversations | `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | Built; see [Conversations](#conversations) |
 | 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Built; see [`POST /ask`](#post-ask). Evaluated once, unvalidated: [followup-evaluation.md](followup-evaluation.md) |
 | 5 | Follow-up evaluation | none | Planned |
-| 6 | Feedback | `PUT`, `DELETE /messages/{id}/feedback`; `GET /admin/feedback` | Planned |
+| 6 | Feedback | `PUT`, `DELETE /messages/{id}/feedback`; `GET /admin/feedback` | Built; see [Feedback](#feedback) |
 | 7 | Progress events | `POST /ask/events` | Planned |
 | 8 | Queue and rate limit | changes `busy`; adds `rate_limited`, `question_in_progress` | Planned |
 | 9 | Library | `GET /documents` | Planned |
@@ -459,67 +526,7 @@ Built: see [`POST /ask`](#post-ask) under Contract and [Follow-up questions](ass
 
 ### Feedback (item 6)
 
-A user can rate an answer stored in one of their conversations. One rating per answer; sending another replaces it.
-
-Feedback:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `message_id` | string | The assistant message it is about. |
-| `rating` | string | `"up"` or `"down"`. |
-| `reason` | string or null | The user's own words. |
-| `created_at` | string | |
-| `updated_at` | string | |
-
-#### `PUT /messages/{message_id}/feedback`
-
-Request:
-
-| Field | Type | |
-|---|---|---|
-| `rating` | string | Required. `"up"` or `"down"`. |
-| `reason` | string | Optional. Not blank, at most 1,000 characters. Leaving it out clears an earlier reason. |
-
-Response, status 200: the Feedback.
-
-Errors: `invalid_request`; 404 `message_not_found`; `storage_unavailable`; and those of sign-in.
-
-#### `DELETE /messages/{message_id}/feedback`
-
-Removes the rating. Status 204, also when there was none.
-
-Errors: 404 `message_not_found`; `storage_unavailable`; and those of sign-in.
-
-| Status | `code` | Meaning | Retry? |
-|---|---|---|---|
-| 404 | `message_not_found` | No such message, it is not this user's, or it is a question and not an answer. | No |
-
-#### `GET /admin/feedback`
-
-Admins only; a student gets 403 `forbidden`. Newest first. Takes `limit`, `cursor` and an optional `rating` (`up` or `down`). Status 200:
-
-```json
-{
-  "feedback": [
-    {
-      "id": "f3…",
-      "message_id": "a2…",
-      "rating": "down",
-      "reason": "It left out the stakeholders.",
-      "created_at": "2026-12-09T21:15:02Z",
-      "updated_at": "2026-12-09T21:15:02Z",
-      "question": "What does a project charter contain?",
-      "retrieval_query": "What does a project charter contain?",
-      "answer": {"answer": "A project charter contains …", "sources": [], "…": "…"}
-    }
-  ],
-  "next_cursor": null
-}
-```
-
-`answer` is the stored answer, complete. `question` and `reason` are the student's own text. The entry does not say who the student is: no user identifier, address or name, and no conversation identifier. Feedback on a conversation that has been deleted is not listed, because it has been deleted with it.
-
-Errors: `invalid_request`, `forbidden`, `storage_unavailable`, and those of sign-in.
+Built: see [Feedback](#feedback) under Contract. The shapes are the ones this section specified.
 
 ### Progress events (item 7)
 
@@ -661,6 +668,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-10 | Feedback built as specified. Made explicit, not changed: a reason is stored trimmed; rating again keeps `created_at`; the admin list is ordered by `created_at`; an admin cannot rate a student's answer. | the feedback pull request |
 | 2026-12-10 | Follow-ups built as specified. Added, not changed: the stored `answer` of a message is the full response body, so it includes `conversation_id`, `message_id` and `retrieval_query`; and `conversation_not_found` is also returned when a conversation is deleted while its question is being answered. | the follow-up pull request |
 | 2026-12-09 | Conversations built as specified. Made explicit, not changed: identifiers are lower-case UUIDs with hyphens, and times are to the second. `DELETE /conversations/{id}` does not yet return `question_in_progress`; that arrives with item 8. | the conversations pull request |
 | 2026-12-09 | `GET /me` documents `storage_unavailable` among its errors: it stores the user, so it needs the application database. No shape changed. | the sign-in pull request |
