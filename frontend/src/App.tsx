@@ -1,15 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { MockClient } from './api/mock/mockClient';
 import type { AssistantClient } from './api/types';
 import { AnswerView } from './components/AnswerView';
 import { Composer } from './components/Composer';
 import { History } from './components/History';
 import { MockNotice } from './components/MockNotice';
+import { PageFrame } from './components/PageFrame';
 import { BackendBanner, EmptyState, ErrorState, LoadingState, PreparingBanner } from './components/States';
 import { useAssistant } from './hooks/useAssistant';
 import { useBackendHealth } from './hooks/useBackendHealth';
 
-export function App({ client }: { client: AssistantClient }) {
+interface AppProps {
+  client: AssistantClient;
+  /** Shown in the masthead: who is signed in, and the way between pages. */
+  account?: ReactNode;
+}
+
+/** The page that asks questions and shows answers. */
+export function App({ client, account }: AppProps) {
   const { view, history, ask, cancel, show, startOver, rate, rating, followUps } = useAssistant(client);
   const { health, problem, detail, checking, alive, check } = useBackendHealth(client);
   const [draft, setDraft] = useState('');
@@ -38,12 +46,7 @@ export function App({ client }: { client: AssistantClient }) {
   }
 
   return (
-    <div className="page">
-      <header className="masthead">
-        <h1 className="masthead__title">PM Assistant</h1>
-        <p className="masthead__sub">Project-management answers from approved documents, with sources</p>
-      </header>
-
+    <PageFrame account={account}>
       {client.kind === 'mock' && <MockNotice client={client as MockClient} onChange={() => void check()} />}
       {/* Up, and loading its model: a wait, said neutrally. Not a failure.
           On the first check or a later one; while the failure banner is up,
@@ -109,13 +112,6 @@ export function App({ client }: { client: AssistantClient }) {
           }}
         />
       </main>
-
-      <footer className="colophon">
-        <p>
-          Answers are written by a language model from approved documents only. Read the sources before relying on an
-          answer.
-        </p>
-      </footer>
-    </div>
+    </PageFrame>
   );
 }

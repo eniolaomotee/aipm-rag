@@ -27,6 +27,8 @@ Other commands:
 
 | Command | Does |
 |---|---|
+| `npm run check` | Type-checks, runs the tests and builds: everything a change must pass |
+| `npm run smoke` | Calls a running backend and checks the replies the page depends on; see [Smoke test](#smoke-test) |
 | `npm test` | Runs the tests once |
 | `npm run typecheck` | Type-checks without building |
 | `npm run build` | Type-checks and builds to `dist/` |
@@ -141,7 +143,7 @@ Only paths under `/api/` are forwarded. The proxy sets no time limit of its own.
 
 ## The planned routes
 
-The backend's `docs/api.md` has a "Planned" section: sign-in, conversations, follow-up questions, feedback, progress events, the queue and the library. The backend has not built them. The API layer here already speaks them, so the interface can be built against the mock while the backend is written. The page uses conversations, follow-ups, progress and feedback; sign-in, the list of stored conversations, the library and the admin view have no screen yet.
+The backend's `docs/api.md` has a "Planned" section: sign-in, conversations, follow-up questions, feedback, progress events, the queue and the library. The backend has not built them. The API layer here already speaks them, so the interface can be built against the mock while the backend is written. The page uses sign-in, conversations, follow-ups, progress and feedback; the list of stored conversations, the library and the admin view have no screen yet.
 
 | Planned | In this frontend |
 |---|---|
@@ -164,7 +166,45 @@ Behaviour worth knowing:
 - **`rate_limited` waits are believed up to a day,** `busy` waits up to 120 seconds.
 - **A 401 or 403 with no structured body** is read as "sign in again" or "not allowed", since something in front of the backend may enforce sign-in.
 
-One point in the planned contract is unclear and has been raised with the backend: an entry of `GET /admin/feedback` must carry no conversation identifier, yet its `answer` is "the stored answer, complete", and a stored answer includes `conversation_id`. The mock sends `conversation_id: null` there.
+An entry of `GET /admin/feedback` carries no conversation or message identifier, also inside its `answer`. The backend currently sends them there (its issue #71); the mock leaves them out, and nothing in the page reads them.
+
+## Signing in
+
+Sign-in is by invitation, with a link sent by email. There is no password and no Microsoft sign-in. The contract is the "Sign-in" section of `docs/api.md` (backend PR #72).
+
+1. The sign-in page takes an email address and calls `POST /auth/links`. The reply, and what the page then says, is the same for every address: whether one is invited is learned from the inbox, not from this page.
+2. The emailed link opens `/sign-in/verify#token=…`. The token is in the fragment, so it is not sent to any server by the browser. The page exchanges it with `POST /auth/sessions`, stores the session, and replaces the address so the token is in neither the address bar nor the history. The same fragment on `/sign-in` works too.
+3. The session token is sent as `Authorization: Bearer` on every route except `GET /health` and the two sign-in routes.
+4. "Sign out" calls `DELETE /auth/sessions/current` and forgets the session, also when the backend cannot be reached.
+
+What decides whether someone is signed in is the backend's answer to `GET /me` when the page opens, not what the browser has stored:
+
+| `GET /me` | The page shows |
+|---|---|
+| 200 | The assistant, with the address and "Sign out" in the masthead |
+| 401 `unauthenticated` | The sign-in page; "your sign-in has ended" if this browser held a session |
+| 403 `forbidden` | The sign-in page, saying the account is no longer allowed |
+| 404 or 405 | The assistant, naming nobody: a backend with no sign-in |
+| Anything else | "Can't be reached", with "Try again". Never the sign-in page: a failure is not a sign-out |
+
+An `unauthenticated` reply from any later request returns the user to the sign-in page. The session also ends in the page when its `expires_at` passes, which the backend does not extend.
+
+**Where the token is kept.** In the browser's local storage (`src/session.ts`), so that closing the tab does not sign the user out; a link works once, so a new email on every visit would be the alternative. A script running on this page could read it. The page loads no third-party script.
+
+**With the mock,** no email is sent. Two addresses are invited, `student@example.edu` and `admin@example.edu`, and after asking for a link the page offers the link itself. The mock is signed in after a reload if the browser holds a session.
+
+**In development against the real backend,** run it with `AIPM_AUTH_MODE=disabled` to skip sign-in (the sign-in routes then answer 404 and everyone is a local admin), or with `AIPM_EMAIL_MODE=log` and take the link from the server log.
+
+### Pages and addresses
+
+| Path | Page |
+|---|---|
+| `/` | Ask |
+| `/sign-in`, `/sign-in/verify` | Sign in; where an emailed link lands |
+
+Paths are handled in the browser (`src/router.tsx`, no library). `vite` and `vite preview` answer any path with the page. **Whatever serves the built page must do the same:** answer every path that is not a file with `index.html`, or a reload on `/sign-in/verify` is a 404 and emailed links do not work. The backend's `AIPM_AUTH_LINK_BASE_URL` must be this page's address followed by `/sign-in/verify`.
+
+The Ask page stays in memory while another page is shown, so a conversation and a question in flight survive a look elsewhere.
 
 ## Open points with the backend
 
@@ -191,6 +231,19 @@ For a deployed build, whatever serves the page must forward `/api/*` to the back
 
 Settings, all optional, are listed in `.env.example`.
 
+## Smoke test
+
+`npm run smoke` calls a running backend the way the page would and checks the parts of each reply the page reads. It needs Node only, not a browser.
+
+```
+npm run smoke                                   # http://127.0.0.1:8000
+npm run smoke -- --base http://127.0.0.1:8080
+AIPM_TOKEN=<session token> npm run smoke        # as a signed-in user
+npm run smoke -- --ask                          # also ask, rate and delete one question (calls the model)
+```
+
+Without a token it checks liveness, that `GET /me` is refused, and the two sign-in routes (with an address nothing can be sent to and a made-up link). With a token, or against a backend with sign-in disabled, it also checks the library and the conversation list. It exits with status 1 if anything failed. It has been run against a stand-in server that follows the contract, not yet against the real backend.
+
 ## Tests
 
 `npm test` runs 136 tests with Vitest and Testing Library. No backend or network is needed.
@@ -210,7 +263,7 @@ Settings, all optional, are listed in `.env.example`.
 - **"Stop waiting" does not stop the backend.** See the open points.
 - **Follow-ups, progress and rating have only run against the mock.** The backend has not built those routes. Against today's backend the page finds no conversation route, answers each question on its own, shows the plain waiting text and offers no rating.
 - **The new parts have not been looked at in a browser.** Progress steps, the rating control and the source marking are covered by tests of behaviour, not of appearance.
-- No sign-in screen: a backend that requires a sign-in answers every request with "sign in again".
+- **Sign-in has only run against the mock.** The backend's invite-link routes are specified (PR #72) and not built yet.
 - No answer text is streamed: the answer appears whole, by design.
 - Answers are shown as plain text. Markdown in an answer is not rendered.
 - History is kept in memory only.
