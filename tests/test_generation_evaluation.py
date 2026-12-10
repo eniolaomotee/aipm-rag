@@ -49,6 +49,7 @@ from test_knowledge_evaluation import (
     table_checksums,
     write_files,
 )
+from test_model_provider import provider  # noqa: E402,F401  (a stand-in model provider)
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 REAL_DATASET = REPOSITORY / "data" / "evaluation" / "generation_questions_v1.json"
@@ -1762,6 +1763,37 @@ def test_a_live_run_is_refused_when_the_model_cannot_be_identified(cli, capsys, 
     assert cli("run", "--condition", "end_to_end", "--allow-draft", "--output-dir", cli.runs) == 2
     assert "does not report a digest" in capsys.readouterr().err
     assert not cli.runs.exists()
+
+
+def test_a_run_uses_the_configured_model_provider_and_records_which_model_answered(cli, provider, monkeypatch):  # noqa: F811
+    """With `AIPM_MODEL_PROVIDER=openai` the evaluation is run against the
+    model that would answer students, and the run file says so."""
+
+    monkeypatch.setenv("AIPM_MODEL_PROVIDER", "openai")
+    monkeypatch.setenv("AIPM_MODEL_BASE_URL", provider.url)
+    monkeypatch.setenv("AIPM_MODEL_NAME", "provider-model-1")
+
+    assert cli("run", "--condition", "end_to_end", "--allow-draft", "--output-dir", cli.runs) == 0
+
+    (path,) = cli.runs.glob("*.json")
+    run = json.loads(path.read_text())
+    assert run["model"] == {
+        "kind": "openai-compatible",
+        "name": "provider-model-1",
+        "provider": "127.0.0.1",
+        "digest": None,
+        "note": "No digest: the provider can change the weights behind this name.",
+    }
+    assert run["generation"]["config"]["model"] == "provider-model-1"
+    assert provider.requests and all(sent["model"] == "provider-model-1" for sent in provider.requests)
+    assert provider.key not in path.read_text()
+
+
+def test_a_run_is_refused_when_the_provider_is_half_configured(cli, capsys, monkeypatch):
+    monkeypatch.setenv("AIPM_MODEL_PROVIDER", "openai")
+
+    assert cli("run", "--condition", "end_to_end", "--allow-draft", "--output-dir", cli.runs) == 2
+    assert "AIPM_MODEL_BASE_URL and AIPM_MODEL_NAME are not set" in capsys.readouterr().err
 
 
 def test_the_whole_evaluation_runs_from_the_command_line(cli, capsys):

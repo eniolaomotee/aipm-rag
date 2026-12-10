@@ -1,0 +1,56 @@
+# Which model answers
+
+The model is a setting. The answer path is the same whichever model is behind it: the same prompt, the same answer schema, the same citation check and the same rule for declining, all of which run in this backend and not at the provider.
+
+Status: built and tested against a stand-in provider on the test machine that speaks the same HTTP API. **No hosted provider has been called**, and the generation evaluation has only been run on Gemma through Ollama. Before a hosted model answers students, run the evaluation against it (below) and compare.
+
+## The two providers
+
+| `AIPM_MODEL_PROVIDER` | What answers |
+|---|---|
+| `ollama` (default) | A model served by Ollama, on this machine or one beside it. Unchanged: `AIPM_GEN_MODEL`, `AIPM_GEN_HOST` and the rest of `AIPM_GEN_*`. |
+| `openai` | Any service with an OpenAI-compatible chat API (`POST <base>/chat/completions`). Most hosted model services offer one, and so do self-hosted servers such as vLLM and llama.cpp, so changing provider is a change of the settings below. |
+
+## Settings for `openai`
+
+| Variable | Meaning |
+|---|---|
+| `AIPM_MODEL_BASE_URL` | The API's base address, up to and including `/v1` or whatever comes before `/chat/completions`. Must be `https`; `http` is accepted only for this machine. Required. |
+| `AIPM_MODEL_NAME` | The provider's name for the model. Required. It replaces `AIPM_GEN_MODEL` in logs, in `/ready` and in evaluation results. |
+| `AIPM_MODEL_API_KEY` | The key. Required unless the provider is on this machine. Never logged, never in an error. |
+| `AIPM_MODEL_JSON_MODE` | `schema` (default): the answer schema is sent and the provider constrains the reply to it. `object`: the provider is only asked for a JSON object, for services without schema support; the reply is validated here either way. |
+| `AIPM_MODEL_ALLOW_EXTERNAL` | Must be `yes` when the provider is not on this machine. See below. |
+
+Of the generation settings, `temperature`, `top_p`, `seed`, `max_output_tokens` and `request_timeout_s` are used. `top_k`, `num_ctx` and `think` have no counterpart in this API and are not sent; `num_ctx` still bounds how many passages fit the prompt.
+
+A setting that is missing or malformed stops the server at startup with a message that names the setting and not its value.
+
+## Sending questions to someone else's server
+
+With a provider that is not on this machine, every question a student asks, and the passages retrieved from the documents to answer it, are sent to that provider. For a follow-up, the earlier turns of the conversation are sent too, to the step that rewrites the question. Nothing else is: no user identifier, no address, no session.
+
+Whether that is acceptable is not a technical question. It depends on the terms the documents were shared under ([library route](api.md), `usage conditions`), on what students are told, and on the provider's own terms about retention and training. So the server refuses to start with such a provider unless `AIPM_MODEL_ALLOW_EXTERNAL=yes` is set, and it logs a warning at every start when it is. **Get the institution's agreement before setting it.**
+
+## Readiness and failures
+
+- `GET /ready` asks the provider for its list of models. Nothing is generated. It reports `the model provider cannot be reached`, `refused the credentials`, `is limiting requests for now` or `does not have this model`, never the address or the provider's own message.
+- A question that the provider throttles (HTTP 429), refuses or fails gets 503 `model_unavailable`, as when Ollama is down. The provider's message is not passed on: it can name accounts and limits.
+- Progress events are the same, including `writing`: the reply is read as a stream only to notice when it starts.
+
+## Evaluating a hosted model
+
+The evaluation scripts read the same settings, so they test the model that would answer students:
+
+```
+AIPM_MODEL_PROVIDER=openai AIPM_MODEL_BASE_URL=... AIPM_MODEL_NAME=... AIPM_MODEL_API_KEY=... \
+AIPM_MODEL_ALLOW_EXTERNAL=yes uv run python -m scripts.evaluate_generation run --condition end_to_end
+```
+
+The run file records the model's name and the provider's host. Unlike an Ollama model it has no digest: a provider can change the weights behind a name, so a result can only be traced to the name, the provider and the date. Labels and the report work as for any run ([generation-evaluation.md](generation-evaluation.md)). Results from Gemma do not carry over to another model.
+
+## Known limits
+
+- **No hosted provider has been called.** Providers differ in how strictly they follow the API: whether `json_schema` is supported, whether `seed` is honoured, whether usage is reported in a stream. `AIPM_MODEL_JSON_MODE=object` is the first thing to try if a provider rejects the request.
+- **Token counts are the provider's**, when it reports them, and the prompt budget is still estimated from characters.
+- **One provider at a time.** A second one to fall back on when the first is throttled is a separate piece of work.
+- **Costs and quotas are not tracked.** The per-user limits bound requests, not tokens.
