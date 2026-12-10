@@ -1,0 +1,36 @@
+name: Images
+
+# Builds the two deployment images, without publishing them, whenever
+# something that goes into them changes.
+on:
+  pull_request:
+    paths:
+      - "deploy/**"
+      - ".dockerignore"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - ".github/workflows/images.yml"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [api, web]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -f deploy/Dockerfile.${{ matrix.image }} -t aipm-${{ matrix.image }}:ci .
