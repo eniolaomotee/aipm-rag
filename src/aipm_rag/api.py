@@ -78,6 +78,8 @@ from aipm_rag.app_store import (
     remember_user,
 )
 from aipm_rag.answer_cache import AnswerCache, CacheConfigurationError, cache_key, ttl_from_env
+from aipm_rag.api_metrics import Metrics, StepTimes
+from aipm_rag.api_metrics import register as register_metrics
 from aipm_rag.api_sign_in import PUBLIC_PATHS, InvalidEmail, TooManyAttempts
 from aipm_rag.api_sign_in import register as register_sign_in
 from aipm_rag.model_provider import ALLOW_EXTERNAL_SETTING, ModelProviderConfigurationError
@@ -429,14 +431,29 @@ class _OneSearchAtATime:
     def __init__(self, pipeline):
         self._pipeline = pipeline
         self._lock = threading.Lock()
+        # How long the current thread's question has spent searching, its
+        # wait for a turn included. Set to zero by `searched_ms`.
+        self._spent = threading.local()
 
     @property
     def approved_only(self):
         return self._pipeline.approved_only
 
     def retrieve(self, question: str, k: int):
-        with self._lock:
-            return self._pipeline.retrieve(question, k)
+        started = time.monotonic()
+
+        try:
+            with self._lock:
+                return self._pipeline.retrieve(question, k)
+        finally:
+            self._spent.ms = getattr(self._spent, "ms", 0.0) + (time.monotonic() - started) * 1000
+
+    def searched_ms(self) -> float:
+        """What this thread has spent searching since the last call."""
+
+        spent, self._spent.ms = getattr(self._spent, "ms", 0.0), 0.0
+
+        return spent
 
 
 def _require_approved_only(pipeline) -> None:
@@ -524,6 +541,20 @@ def create_app(
         email = sender_from_env()
 
     questions = question_queue()
+    metrics = Metrics()
+
+    def answered_timed(steps: StepTimes, searches, *arguments, **keywords):
+        """`answer_in_conversation`, with the time it and its search took."""
+
+        spent = getattr(searches, "searched_ms", lambda: 0.0)
+        spent()
+        began = time.monotonic()
+
+        try:
+            return answer_in_conversation(*arguments, **keywords)
+        finally:
+            steps.answering_ms = (time.monotonic() - began) * 1000
+            steps.search_ms = spent()
 
     try:
         cache_ttl_s = ttl_from_env()
@@ -763,25 +794,48 @@ def create_app(
         log = logger.exception if code == "internal_error" else logger.warning
         # Types only for an expected failure: a driver's message can name
         # the host and the user.
+        causes = _cause_names(error)
         log(
             "%s request_id=%s status=%s code=%s k=%s duration_ms=%.0f cause=%s",
             route, request_id, status, code, body.k,
-            (time.monotonic() - started) * 1000, _cause_names(error),
+            (time.monotonic() - started) * 1000, causes,
         )
+        metrics.count(f"errors.{code}")
+
+        if code == "model_unavailable":
+            # The innermost type says what the provider did: throttled, refused, unreachable.
+            metrics.count(f"model_failures.{causes.rsplit(' <- ', 1)[-1]}")
 
         return status, code, message
 
     def log_answer(route: str, request_id: str, body: AskRequest, started: float, result, turns,
-                   in_conversation, cache: str = "off"):
+                   in_conversation, cache: str = "off", steps: StepTimes | None = None):
+        steps = steps or StepTimes()
+        total_ms = (time.monotonic() - started) * 1000
         # The question and the answer are not logged.
         logger.info(
             "%s request_id=%s status=200 evidence=%s k=%s retrieved=%s sources=%s "
-            "turn=%s rewritten=%s duration_ms=%.0f cache=%s",
+            "turn=%s rewritten=%s duration_ms=%.0f cache=%s queue_ms=%.0f search_ms=%.0f generate_ms=%.0f",
             route, request_id, result.evidence_level, body.k,
             len(result.retrieved_chunk_ids), len(result.sources),
             len(turns) + 1 if in_conversation else "-", bool(turns),
-            (time.monotonic() - started) * 1000, cache,
+            total_ms, cache, steps.queue_ms, steps.search_ms, steps.generate_ms,
         )
+        metrics.count("answers")
+        metrics.count(f"cache.{cache}")
+
+        if result.insufficient_context:
+            metrics.count("declined")
+        if turns:
+            metrics.count("follow_ups")
+
+        if cache != "hit":
+            metrics.observe("total", total_ms)
+            metrics.observe("queue", steps.queue_ms)
+            metrics.observe("search", steps.search_ms)
+            metrics.observe("generate", steps.generate_ms)
+        else:
+            metrics.observe("from_cache", total_ms)
 
     # A plain function, so FastAPI runs it on a worker thread: retrieval and
     # the model call block, and must not block the event loop.
@@ -797,6 +851,7 @@ def create_app(
         started = time.monotonic()
         turns: list[Turn] = []
         conversation_id = None
+        steps = StepTimes()
 
         try:
             conversation_id, user, turns = prepare(body, request)
@@ -816,11 +871,15 @@ def create_app(
                 ticket = questions.join(asker(request), conversation_id)
 
                 try:
+                    waiting = time.monotonic()
                     ticket.wait()
+                    steps.queue_ms = (time.monotonic() - waiting) * 1000
                     # With no earlier turns this is `answer(question, ...)` and
                     # nothing more. With some, the question is first rewritten
                     # to stand on its own; the answer never sees the history.
-                    result, retrieval_query = answer_in_conversation(
+                    result, retrieval_query = answered_timed(
+                        steps,
+                        request.app.state.searches,
                         body.question,
                         turns,
                         request.app.state.searches,
@@ -846,7 +905,7 @@ def create_app(
 
         log_answer(
             "ask", request_id, body, started, result, turns, conversation_id is not None,
-            cache="off" if kept_as is None else "hit" if from_cache else "miss",
+            cache="off" if kept_as is None else "hit" if from_cache else "miss", steps=steps,
         )
 
         return payload
@@ -918,12 +977,16 @@ def create_app(
         # is still waiting: it is then dropped.
         gone = threading.Event()
 
+        steps = StepTimes()
+
         def work() -> None:
             """Answers the question whether or not anyone is still listening:
             once started it runs to the end and, in a conversation, is stored."""
 
             try:
                 try:
+                    waiting = time.monotonic()
+
                     if not ticket.wait(
                         on_position=lambda position: events.put(sse("queued", {"position": position})),
                         gone=gone,
@@ -932,10 +995,14 @@ def create_app(
                             "ask_events request_id=%s left the queue duration_ms=%.0f",
                             request_id, (time.monotonic() - started) * 1000,
                         )
+                        metrics.count("left_the_queue")
                         return
 
+                    steps.queue_ms = (time.monotonic() - waiting) * 1000
                     events.put(sse("stage", {"stage": SEARCHING, "attempt": 1}))
-                    result, retrieval_query = answer_in_conversation(
+                    result, retrieval_query = answered_timed(
+                        steps,
+                        searches,
                         body.question,
                         turns,
                         searches,
@@ -971,7 +1038,7 @@ def create_app(
             else:
                 log_answer(
                     "ask_events", request_id, body, started, result, turns, conversation_id is not None,
-                    cache="off" if kept_as is None else "miss",
+                    cache="off" if kept_as is None else "miss", steps=steps,
                 )
                 # The only event that carries answer text, and the last.
                 events.put(sse("answer", payload))
@@ -1020,6 +1087,8 @@ def create_app(
         )
 
     app.state.answer_cache = answer_cache
+    app.state.metrics = metrics
+    register_metrics(app, metrics, questions, answer_cache)
     register_conversations(app)
     register_feedback(app)
     register_library(app)
