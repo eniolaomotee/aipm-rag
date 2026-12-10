@@ -71,8 +71,21 @@ def entry_body(entry: FeedbackEntry) -> dict:
         "updated_at": timestamp(entry.updated_at),
         "question": entry.question,
         "retrieval_query": entry.retrieval_query,
-        "answer": entry.answer,
+        "answer": answer_without_identifiers(entry.answer),
     }
+
+
+# What a stored answer says about where it belongs. The student who asked
+# needs both; the admin list must not carry the conversation, and names the
+# message once, at the top of the entry.
+ANSWER_IDENTIFIERS = ("conversation_id", "message_id")
+
+
+def answer_without_identifiers(answer):
+    if not isinstance(answer, dict):
+        return answer
+
+    return {key: value for key, value in answer.items() if key not in ANSWER_IDENTIFIERS}
 
 
 def register(app: FastAPI) -> None:

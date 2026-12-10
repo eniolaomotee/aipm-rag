@@ -260,7 +260,7 @@ Admins only; a student gets 403 `forbidden`, and nothing is read. The role is ch
 }
 ```
 
-`answer` is the stored answer, complete. `question` and `reason` are the student's own text. The entry does not say who the student is: no user identifier, address or name, and no conversation identifier. Feedback on a conversation that has been deleted is not listed, because it has been deleted with it.
+`answer` is the stored answer without its `conversation_id` and `message_id`; the message is named once, by the entry's own `message_id`. `question` and `reason` are the student's own text. The entry does not say who the student is: no user identifier, address or name, and no conversation identifier. Feedback on a conversation that has been deleted is not listed, because it has been deleted with it.
 
 The list is ordered by when a rating was first given, so changing a rating does not move it. `next_cursor` works as for conversations.
 
@@ -740,6 +740,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-10 | Fix, to match what was already promised (no conversation identifier in the admin feedback list): the `answer` inside an entry of `GET /admin/feedback` no longer carries `conversation_id` or `message_id`. The entry's own `message_id` is unchanged. | #71 |
 | 2026-12-10 | Library built. **One addition:** `file_type` may also be `"other"`, for a stored file whose extension is not one of the three; no such document exists today. Made explicit, not changed: the order, that project files are never listed, and the bounds of `limit`. | the library pull request |
 | 2026-12-10 | Queue and limits built as specified; `queued` is now sent. Made explicit, not changed: the order of the checks; a question that leaves the queue does not count; with sign-in disabled the per-user rules are off; `DELETE /conversations/{id}` returns `question_in_progress` only for the caller's own question. The defaults (8, 20, 3600) are unchanged and still proposals: the deployment hardware is not chosen. | the queue pull request |
 | 2026-12-10 | Progress events built as specified, without `queued`, which needs the queue of item 8. Made explicit, not changed: `searching` is sent when work starts and covers the rewrite of a follow-up; `writing` is the model's first piece of output; a client that leaves does not stop a question that has started. | the progress events pull request |
