@@ -78,6 +78,13 @@ def development_environment(monkeypatch, request):
 
     monkeypatch.setenv("AIPM_EMAIL_MODE", "log")
 
+    # The model is Ollama, or whatever client a test passes in, unless a test
+    # sets a provider itself. Whatever this machine's `.env` says about a
+    # hosted provider is ignored: no test calls one.
+    for name in list(os.environ):
+        if name.startswith("AIPM_MODEL_"):
+            monkeypatch.delenv(name, raising=False)
+
     # The application database is always the test one, as the project's user.
     if request.module.__name__ != "test_app_role":
         monkeypatch.delenv("APP_DB_NAME", raising=False)

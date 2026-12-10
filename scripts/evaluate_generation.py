@@ -32,6 +32,13 @@ from pathlib import Path
 
 from aipm_generation import GenerationConfig
 from aipm_generation.clients import default_client
+from aipm_rag.model_provider import (
+    ModelProviderConfigurationError,
+    ProviderSettings,
+    client_from_settings,
+    describe_hosted_model,
+    named_for,
+)
 from aipm_rag.assistant import AssistantConfigurationError, build_pm_assistant
 from aipm_rag.database import create_session_factory
 from aipm_rag.generation_evaluation import annotation_review, checks
@@ -210,8 +217,20 @@ def run(arguments) -> int:
                 "The dataset's annotations are still a draft. Have them reviewed and set "
                 "annotation_status to 'approved', or pass --allow-draft."
             )
-        model = describe_ollama_model(config)
-        client = default_client(config)
+        try:
+            provider = ProviderSettings.from_env()
+        except ModelProviderConfigurationError as error:
+            raise RunRefused(str(error)) from error
+
+        if provider.hosted:
+            # The same setting the API reads: the evaluation is run against
+            # the model that would answer students.
+            config = named_for(provider, config)
+            model = describe_hosted_model(provider)
+            client = client_from_settings(provider, config)
+        else:
+            model = describe_ollama_model(config)
+            client = default_client(config)
 
     pipeline = build_pm_assistant()
 

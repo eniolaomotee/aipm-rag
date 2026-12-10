@@ -38,6 +38,7 @@ Settings, in addition to those of [the assistant](assistant.md#ollama) and [the 
 | `AIPM_API_RATE_LIMIT` | `20` | Questions one user may ask per period. `0` turns the limit off. |
 | `AIPM_API_RATE_PERIOD_S` | `3600` | The period, in seconds. |
 | `AIPM_API_DAILY_LIMIT` | `100` | Questions one user may ask in any 24 hours, beside the limit above. `0` turns it off. |
+| `AIPM_MODEL_PROVIDER` | `ollama` | Which model answers: `ollama`, or `openai` for any provider with an OpenAI-compatible API. See [model-provider.md](model-provider.md). |
 | `AIPM_API_CORS_ORIGINS` | none | Comma-separated origins a browser may call from, for example `http://localhost:5173`. |
 
 ## Contract
