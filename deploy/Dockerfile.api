@@ -1,0 +1,38 @@
+# The PM Assistant's HTTP API.
+# Build from the repository root:  docker build -f deploy/Dockerfile.api -t aipm-api .
+FROM python:3.12-slim
+
+RUN pip install --no-cache-dir uv==0.13.0
+
+WORKDIR /app
+
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    PYTHONUNBUFFERED=1 \
+    # The embedding model and the reranker are downloaded on first start and
+    # kept here; mount a volume so that happens once.
+    HF_HOME=/models
+
+# Dependencies first, so that a change to the code does not reinstall them.
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --frozen --no-dev --extra api --extra llm --no-install-project
+
+COPY src ./src
+COPY scripts ./scripts
+COPY alembic ./alembic
+COPY alembic_app ./alembic_app
+COPY alembic.ini alembic_app.ini ./
+RUN uv sync --frozen --no-dev --extra api --extra llm
+
+# Not root: the process only reads its code and writes the model cache.
+RUN useradd --create-home --uid 10001 aipm && mkdir -p /models && chown aipm /models
+USER aipm
+
+EXPOSE 8000
+
+# /health answers without touching the database or the model.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 \
+    CMD ["/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+
+# 0.0.0.0 inside the container; only the proxy can reach it (see compose.yaml).
+CMD ["/app/.venv/bin/python", "-m", "scripts.serve", "--host", "0.0.0.0", "--port", "8000"]

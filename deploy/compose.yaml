@@ -1,0 +1,146 @@
+# One server: the database, the API and the page behind HTTPS.
+# Run from the repository root:
+#
+#     docker compose -f deploy/compose.yaml --env-file deploy/.env up -d
+#
+# See docs/deployment.md for the whole procedure. Nothing here creates the
+# database roles or loads documents: those steps are done by hand, once.
+
+name: aipm
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_OWNER_USER:?set DB_OWNER_USER}
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?set DB_OWNER_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - inside
+    # No ports: the database is reachable only from the other services.
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      AIPM_ENV: production
+      DB_HOST: db
+      DB_PORT: "5432"
+      # The two least-privileged roles. The owner's credentials are NOT given
+      # to this service.
+      SERVING_DB_USER: ${SERVING_DB_USER:?}
+      SERVING_DB_PASSWORD: ${SERVING_DB_PASSWORD:?}
+      APP_DB_USER: ${APP_DB_USER:?}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+      # Sign-in
+      AIPM_AUTH_MODE: ${AIPM_AUTH_MODE:-open}
+      AIPM_AUTH_ADMIN_EMAILS: ${AIPM_AUTH_ADMIN_EMAILS:?}
+      AIPM_AUTH_LINK_BASE_URL: https://${SITE_ADDRESS:?}/sign-in/verify
+      AIPM_EMAIL_MODE: smtp
+      AIPM_EMAIL_FROM: ${AIPM_EMAIL_FROM:?}
+      AIPM_SMTP_HOST: ${AIPM_SMTP_HOST:?}
+      AIPM_SMTP_PORT: ${AIPM_SMTP_PORT:-587}
+      AIPM_SMTP_USER: ${AIPM_SMTP_USER:?}
+      AIPM_SMTP_PASSWORD: ${AIPM_SMTP_PASSWORD:?}
+      # The model
+      AIPM_MODEL_PROVIDER: ${AIPM_MODEL_PROVIDER:-ollama}
+      AIPM_MODEL_BASE_URL: ${AIPM_MODEL_BASE_URL:-}
+      AIPM_MODEL_API_KEY: ${AIPM_MODEL_API_KEY:-}
+      AIPM_MODEL_NAME: ${AIPM_MODEL_NAME:-}
+      AIPM_MODEL_ALLOW_EXTERNAL: ${AIPM_MODEL_ALLOW_EXTERNAL:-}
+      AIPM_GEN_HOST: ${AIPM_GEN_HOST:-http://ollama:11434}
+      # Capacity
+      AIPM_API_MAX_CONCURRENT: ${AIPM_API_MAX_CONCURRENT:-2}
+      AIPM_API_SHARED_STATE: ${AIPM_API_SHARED_STATE:-database}
+      # The per-client sign-in limits need the caller's address, which only
+      # the proxy knows. Trust that header from the proxy alone.
+      FORWARDED_ALLOW_IPS: 172.28.0.10
+    volumes:
+      - models:/models
+    networks:
+      - inside
+    # No ports: only the proxy reaches the API.
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      inside:
+        ipv4_address: 172.28.0.10
+
+  # Only with a local model:  --profile ollama
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama
+    restart: unless-stopped
+    environment:
+      # How many questions the model answers at once; keep
+      # AIPM_API_MAX_CONCURRENT equal to it.
+      OLLAMA_NUM_PARALLEL: ${AIPM_API_MAX_CONCURRENT:-2}
+    volumes:
+      - ollama:/root/.ollama
+    networks:
+      - inside
+
+  # Migrations and other owner work, run by hand:
+  #   docker compose ... run --rm admin alembic upgrade head
+  # It is the only service that holds the owner's credentials, and it is
+  # never started by `up`.
+  admin:
+    profiles: ["admin"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: ${DB_OWNER_USER:?}
+      DB_PASSWORD: ${DB_OWNER_PASSWORD:?}
+      DB_NAME: ${DB_NAME:-aipm_rag_knowledge}
+      APP_DB_NAME: aipm_rag_app
+    entrypoint: ["/app/.venv/bin/python", "-m"]
+    command: ["alembic", "--help"]
+    volumes:
+      - models:/models
+    networks:
+      - inside
+
+networks:
+  inside:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  db-data:
+  models:
+  ollama:
+  caddy-data:
+  caddy-config:
