@@ -1,4 +1,4 @@
-import { type FormEvent, type KeyboardEvent, useId } from 'react';
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef } from 'react';
 import { MAX_QUESTION_CHARS } from '../api/types';
 
 interface ComposerProps {
@@ -18,6 +18,7 @@ const SHOW_COUNT_FROM = MAX_QUESTION_CHARS - 500;
 export function Composer({ value, onChange, onAsk, busy, followUp = false, followUps = false }: ComposerProps) {
   const fieldId = useId();
   const helpId = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
 
   const tooLong = value.length > MAX_QUESTION_CHARS;
   const canAsk = !busy && !tooLong && value.trim().length > 0;
@@ -26,6 +27,24 @@ export function Composer({ value, onChange, onAsk, busy, followUp = false, follo
     event?.preventDefault();
     if (canAsk) onAsk(value);
   }
+
+  // "/" from anywhere on the page goes to the question field, as it does in
+  // a search box. Not while something is being typed elsewhere.
+  useEffect(() => {
+    function onSlash(event: globalThis.KeyboardEvent) {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      // A hidden page keeps its field; only the one on screen answers.
+      if (!field.current || field.current.closest('[hidden]')) return;
+
+      event.preventDefault();
+      field.current.focus();
+    }
+
+    window.addEventListener('keydown', onSlash);
+    return () => window.removeEventListener('keydown', onSlash);
+  }, []);
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     // Enter asks; Shift+Enter starts a new line. Leave Enter alone while an
@@ -42,19 +61,28 @@ export function Composer({ value, onChange, onAsk, busy, followUp = false, follo
         {followUp ? 'Your follow-up question' : 'Your question'}
       </label>
 
-      <textarea
-        id={fieldId}
-        className="composer__field"
-        value={value}
-        rows={3}
-        placeholder={
-          followUp ? 'For example: Explain that more simply' : 'For example: What does a project charter contain?'
-        }
-        aria-describedby={helpId}
-        aria-invalid={tooLong || undefined}
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={onKeyDown}
-      />
+      <div className="composer__desk">
+        <textarea
+          id={fieldId}
+          ref={field}
+          aria-keyshortcuts="/"
+          className="composer__field"
+          value={value}
+          rows={3}
+          placeholder={
+            followUp ? 'For example: Explain that more simply' : 'For example: What does a project charter contain?'
+          }
+          aria-describedby={helpId}
+          aria-invalid={tooLong || undefined}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        {value === '' && (
+          <kbd className="composer__key" aria-hidden="true" title="Press / to write a question">
+            /
+          </kbd>
+        )}
+      </div>
 
       <div className="composer__foot">
         <p id={helpId} className={tooLong ? 'composer__help composer__help--error' : 'composer__help'}>

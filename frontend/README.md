@@ -55,7 +55,7 @@ Other commands:
 - **Copy with sources.** Copies the question, the answer and its sources as plain text, with each source's attribution and terms of use.
 - **From a retrieved passage to its source.** In "How this answer was found", a cited passage's number opens and marks its source.
 - **Limits per person.** When the backend says an asker has reached their limit, "Ask again" stays disabled for the wait it gives, shown in minutes.
-- **Earlier questions.** The turns of the current conversation can be reopened. After a reload the Ask page starts empty; the conversation is on the History page.
+- **Earlier questions.** Every turn of the current conversation stays on the page as a thread. After a reload the Ask page starts empty; the conversation is in the side panel and on the History page.
 
 ## Structure
 
@@ -171,7 +171,7 @@ An entry of `GET /admin/feedback` carries no conversation or message identifier,
 
 ## Signing in
 
-Sign-in is by invitation, with a link sent by email. There is no password and no Microsoft sign-in. The contract is the "Sign-in" section of `docs/api.md` (backend PR #72).
+Sign-in is by a link sent by email. There is no password and no Microsoft sign-in. Whether any address may sign in or only invited ones is a server setting (backend PR #86); the page reads the same either way. The contract is the "Sign-in" section of `docs/api.md` (backend PR #72).
 
 1. The sign-in page takes an email address and calls `POST /auth/links`. The reply, and what the page then says, is the same for every address: whether one is invited is learned from the inbox, not from this page.
 2. The emailed link opens `/sign-in/verify#token=…`. The token is in the fragment, so it is not sent to any server by the browser. The page exchanges it with `POST /auth/sessions`, stores the session, and replaces the address so the token is in neither the address bar nor the history. The same fragment on `/sign-in` works too.
@@ -192,7 +192,7 @@ An `unauthenticated` reply from any later request returns the user to the sign-i
 
 **Where the token is kept.** In the browser's local storage (`src/session.ts`), so that closing the tab does not sign the user out; a link works once, so a new email on every visit would be the alternative. A script running on this page could read it. The page loads no third-party script.
 
-**With the mock,** no email is sent. Two addresses are invited, `student@example.edu` and `admin@example.edu`, and after asking for a link the page offers the link itself. The mock is signed in after a reload if the browser holds a session.
+**With the mock,** no email is sent. Two addresses are invited, `student@example.edu` and `admin@example.edu`, and after asking for a link the page offers the link itself. The mock keeps its unused links and who is signed in in the tab's session storage, so opening the link (which reloads the page) and later reloads work; conversations are still lost on reload.
 
 **In development against the real backend,** run it with `AIPM_AUTH_MODE=disabled` to skip sign-in (the sign-in routes then answer 404 and everyone is a local admin), or with `AIPM_EMAIL_MODE=log` and take the link from the server log.
 
@@ -253,6 +253,17 @@ Not started. Do this once the backend has stopped changing.
 For a deployed build, whatever serves the page must forward `/api/*` to the backend with the prefix removed, as `proxy.config.ts` does, and must not cut off a request that takes minutes. Otherwise set `VITE_API_BASE_URL` to the backend's address and list the page's origin in the backend's `AIPM_API_CORS_ORIGINS`.
 
 Settings, all optional, are listed in `.env.example`.
+
+## Look and feel
+
+The design direction is in [`.impeccable.md`](../.impeccable.md): a professional assistant workspace. All of it is in `src/styles.css`; the last section of that file ("The workspace") decides the look.
+
+- **Side panel** on every page: "New conversation", the pages, the eight most recently used conversations (click one to reopen it on the Ask page), and who is signed in. On a narrow screen it becomes a bar across the top and the recent list is left to the History page. If the recent list cannot be fetched the panel simply has none.
+- **Ask**: a greeting, the question box and suggested questions, centred. Once something has been asked the page is a thread: every turn of the conversation in the order asked, each question as the asker's side, each answer with its evidence level and its sources as cards beside it. The question box stays at the foot of the window, and a new question scrolls into view. The latest turn carries the tools for rating, copying and seeing how the answer was found; an earlier turn has a quiet "Rate, copy or inspect this answer" that moves the tools to it.
+- **Sign-in** has its own two-panel layout: what the assistant is, beside the form.
+- Pressing `/` anywhere on a page moves to the question field.
+- One typeface, Hanken Grotesk. Motion is entrances and hover or press feedback only, and is switched off for a browser set to reduce motion.
+- The pages were checked by screenshot in headless Chrome at 1440 and 390 pixels wide, with mock data.
 
 ## Smoke test
 

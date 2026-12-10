@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AssistantClient, ConversationDetail, WorkspaceClient } from './api/types';
+import type { AssistantClient, Conversation, ConversationDetail, WorkspaceClient } from './api/types';
 import { App } from './App';
 import { AccountBar, type NavItem } from './components/AccountBar';
 import { PageFrame } from './components/PageFrame';
@@ -12,12 +12,14 @@ import { LibraryPage } from './pages/LibraryPage';
 import { SignInPage } from './pages/SignInPage';
 import { Link, navigate, PATHS, usePath } from './router';
 
-const ADMIN: NavItem = { to: PATHS.admin, label: 'Admin' };
-const ASK: NavItem = { to: PATHS.ask, label: 'Ask' };
+const ADMIN: NavItem = { to: PATHS.admin, label: 'Admin', icon: 'admin' };
+/** How many recent conversations the side panel lists. */
+const RECENT_SHOWN = 8;
+const ASK: NavItem = { to: PATHS.ask, label: 'Ask', icon: 'ask' };
 /** The pages that need what only a backend with stored data offers. */
 const STORED: NavItem[] = [
-  { to: PATHS.history, label: 'History' },
-  { to: PATHS.library, label: 'Library' },
+  { to: PATHS.history, label: 'History', icon: 'history' },
+  { to: PATHS.library, label: 'Library', icon: 'library' },
 ];
 
 const SIGN_IN_PATHS: string[] = [PATHS.signIn, PATHS.verify];
@@ -37,7 +39,45 @@ export function Root({ client }: { client: AssistantClient }) {
   // each time one is opened from the history.
   const [ask, setAsk] = useState<{ key: number; resume?: ConversationDetail }>({ key: 0 });
   const [activeId, setActiveId] = useState<string | null>(null);
-  const onConversation = useCallback((id: string | null) => setActiveId(id), []);
+  const [recentStamp, setRecentStamp] = useState(0);
+  const onConversation = useCallback((id: string | null) => {
+    setActiveId(id);
+    setRecentStamp((stamp) => stamp + 1);
+  }, []);
+
+  // The side panel lists the conversations used most recently. It is a
+  // convenience: if the list cannot be fetched the panel simply has none.
+  const [recent, setRecent] = useState<Conversation[]>([]);
+  const named = state.status === 'signed_in' && state.user !== null;
+  // The client as given, not the one that signs out on a refused request:
+  // a list that is only a convenience must not end a session.
+  const listClient = named && isWorkspace(client) ? client : null;
+
+  useEffect(() => {
+    if (!listClient) {
+      setRecent([]);
+      return;
+    }
+    const controller = new AbortController();
+    listClient
+      .listConversations({ limit: RECENT_SHOWN, signal: controller.signal })
+      .then((page) => setRecent(page.items))
+      .catch(() => undefined);
+    return () => controller.abort();
+    // Again whenever the Ask page moves to another conversation, a page is
+    // changed to, or something was deleted.
+  }, [listClient, activeId, path, recentStamp]);
+
+  async function openRecent(from: WorkspaceClient, conversation: Conversation) {
+    try {
+      const detail = await from.getConversation(conversation.id);
+      setAsk((current) => ({ key: current.key + 1, resume: detail }));
+      navigate(PATHS.ask);
+    } catch {
+      // Gone, or out of reach: fetch the list again so the panel shows what is there.
+      setRecentStamp((stamp) => stamp + 1);
+    }
+  }
 
   // The address follows the state: nobody stays on the sign-in page once
   // signed in, and a spent link's token does not stay in the address bar
@@ -92,7 +132,19 @@ export function Root({ client }: { client: AssistantClient }) {
   const pages = workspace ? [ASK, ...STORED, ...(admin ? [ADMIN] : [])] : [ASK];
 
   const account = (
-    <AccountBar user={state.user} items={pages} current={path} onSignOut={() => void session.signOut()} />
+    <AccountBar
+      user={state.user}
+      items={pages}
+      current={path}
+      onSignOut={() => void session.signOut()}
+      onNew={() => {
+        setAsk((current) => ({ key: current.key + 1 }));
+        navigate(PATHS.ask);
+      }}
+      recent={recent}
+      openId={activeId}
+      onOpenRecent={workspace ? (conversation) => void openRecent(workspace, conversation) : undefined}
+    />
   );
   const onAsk = path === PATHS.ask || SIGN_IN_PATHS.includes(path);
   const page =
@@ -130,6 +182,7 @@ export function Root({ client }: { client: AssistantClient }) {
             onDeleted={(id) => {
               // The Ask page must not go on asking in a conversation that is gone.
               if (id === activeId) setAsk((current) => ({ key: current.key + 1 }));
+              setRecentStamp((stamp) => stamp + 1);
             }}
           />
         </PageFrame>

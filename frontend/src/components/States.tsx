@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import type { AssistantApiError, HealthProblem, Progress } from '../api/types';
 import { errorCopy, healthCopy, plural } from '../lib/format';
+import { Icon } from './Icon';
 import { ProgressSteps } from './ProgressSteps';
 
 export const EXAMPLE_QUESTIONS = [
@@ -9,23 +10,32 @@ export const EXAMPLE_QUESTIONS = [
   'How is a risk register structured?',
 ];
 
+const TITLE_WORDS = ['Answers', 'come', 'with', 'their', 'sources'];
+
 export function EmptyState({ onPick }: { onPick: (question: string) => void }) {
   return (
     <section className="empty" aria-labelledby="empty-heading">
       <h2 id="empty-heading" className="empty__title">
-        Answers come with their sources
+        {/* Word by word, so each can arrive in turn. The spaces keep it one sentence to a reader. */}
+        {TITLE_WORDS.map((word, index) => (
+          <span key={word} className={index === TITLE_WORDS.length - 1 ? 'empty__word empty__word--marked' : 'empty__word'}>
+            {word}
+            {index < TITLE_WORDS.length - 1 ? ' ' : ''}
+          </span>
+        ))}
       </h2>
       <p className="empty__text">
         The assistant reads the approved project-management documents and answers from them only. Each answer lists the
         passages it relies on. When the documents don’t cover a question, it says so.
       </p>
 
-      <p className="eyebrow">Questions to try</p>
+      <p className="eyebrow">Suggested questions</p>
       <ul className="examples">
         {EXAMPLE_QUESTIONS.map((question) => (
           <li key={question}>
             <button type="button" className="example" onClick={() => onPick(question)}>
-              {question}
+              <span className="example__text">{question}</span>
+              <Icon name="arrow" />
             </button>
           </li>
         ))}

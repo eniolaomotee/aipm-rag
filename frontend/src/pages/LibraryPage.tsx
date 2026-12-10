@@ -24,6 +24,9 @@ function DocumentCard({ document }: { document: LibraryDocument }) {
 
   return (
     <li className="row row--document">
+      <span className={`stamp stamp--${document.file_type}`} aria-hidden="true">
+        {document.file_type}
+      </span>
       <div className="row__main">
         <h3 className="row__title">{document.title}</h3>
         <p className="muted">{facts.join(' · ')}</p>

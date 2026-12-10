@@ -77,7 +77,7 @@ function InviteForm({ client, onInvited }: { client: WorkspaceClient; onInvited:
       <p id={helpId} className={touched && !valid ? 'composer__help composer__help--error' : 'composer__help'}>
         {touched && !valid
           ? 'Enter an email address, such as name@example.edu.'
-          : 'No email is sent by inviting. Tell the person to open this site and ask for a sign-in link with that address.'}
+          : 'No email is sent by inviting. Inviting a blocked address lets it sign in again.'}
       </p>
 
       <p role="status" className="muted">
@@ -96,11 +96,17 @@ function InviteForm({ client, onInvited }: { client: WorkspaceClient; onInvited:
 }
 
 function Invites({ client }: { client: WorkspaceClient }) {
-  const fetchPage = useCallback((options: Parameters<WorkspaceClient['listInvites']>[0]) => client.listInvites(options), [client]);
+  const fetchPage = useCallback(
+    (options: Parameters<WorkspaceClient['listInvites']>[0]) => client.listInvites(options),
+    [client],
+  );
   const list = usePaged(fetchPage);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [problem, setProblem] = useState<{ id: string; error: AssistantApiError } | null>(null);
+  const [problem, setProblem] = useState<{
+    id: string;
+    error: AssistantApiError;
+  } | null>(null);
 
   async function revoke(invite: Invite) {
     setBusy(invite.id);
@@ -110,7 +116,9 @@ function Invites({ client }: { client: WorkspaceClient }) {
       await client.revokeInvite(invite.id);
       // The backend sets the time; until the list is fetched again, now is close enough to show.
       const at = new Date().toISOString();
-      list.setItems((items) => items.map((item) => (item.id === invite.id ? { ...item, revoked_at: item.revoked_at ?? at } : item)));
+      list.setItems((items) =>
+        items.map((item) => (item.id === invite.id ? { ...item, revoked_at: item.revoked_at ?? at } : item)),
+      );
     } catch (error) {
       setProblem({ id: invite.id, error: toApiError(error) });
     }
@@ -125,13 +133,16 @@ function Invites({ client }: { client: WorkspaceClient }) {
         Who can sign in
       </h2>
       <p className="listing__intro">
-        Only invited addresses can sign in. Revoking an invite signs its holder out at once and stops new links for
-        that address. Their conversations are kept. Admins set in the server’s configuration are not listed here.
+        Revoking an invite blocks that address: it is signed out at once and gets no more links until it is invited
+        again. Its conversations are kept. Whether an address needs an invite to sign in at all is set on the server;
+        this list shows only addresses that have one, not everyone who has signed in.
       </p>
 
       <InviteForm client={client} onInvited={(invite) => list.setItems((items) => [invite, ...items])} />
 
-      {list.status === 'ready' && list.items.length === 0 && <p className="listing__empty">Nobody has been invited yet.</p>}
+      {list.status === 'ready' && list.items.length === 0 && (
+        <p className="listing__empty">Nobody has been invited yet.</p>
+      )}
 
       {list.items.length > 0 && (
         <ul className="listing__items" aria-label="Invites">
@@ -149,7 +160,8 @@ function Invites({ client }: { client: WorkspaceClient }) {
                     Invited <time dateTime={invite.created_at}>{formatWhen(invite.created_at)}</time> ·{' '}
                     {invite.last_sign_in_at ? (
                       <>
-                        last signed in <time dateTime={invite.last_sign_in_at}>{formatWhen(invite.last_sign_in_at)}</time>
+                        last signed in{' '}
+                        <time dateTime={invite.last_sign_in_at}>{formatWhen(invite.last_sign_in_at)}</time>
                       </>
                     ) : (
                       'has not signed in yet'
@@ -157,8 +169,8 @@ function Invites({ client }: { client: WorkspaceClient }) {
                   </p>
                   {revoked && (
                     <p className="row__status">
-                      Revoked <time dateTime={invite.revoked_at!}>{formatWhen(invite.revoked_at!)}</time>. This address
-                      can no longer sign in.
+                      Blocked since <time dateTime={invite.revoked_at!}>{formatWhen(invite.revoked_at!)}</time>. This
+                      address cannot sign in until it is invited again.
                     </p>
                   )}
                   {problem?.id === invite.id && (
@@ -173,7 +185,7 @@ function Invites({ client }: { client: WorkspaceClient }) {
                     {confirming === invite.id ? (
                       <>
                         <span className="row__confirm" role="status">
-                          Sign them out and revoke?
+                          Sign them out and block?
                         </span>
                         <button
                           type="button"
@@ -184,7 +196,12 @@ function Invites({ client }: { client: WorkspaceClient }) {
                         >
                           {busy === invite.id ? 'Revoking…' : 'Yes, revoke'}
                         </button>
-                        <button type="button" className="button button--quiet button--small" disabled={busy !== null} onClick={() => setConfirming(null)}>
+                        <button
+                          type="button"
+                          className="button button--quiet button--small"
+                          disabled={busy !== null}
+                          onClick={() => setConfirming(null)}
+                        >
                           Keep it
                         </button>
                       </>
@@ -282,7 +299,8 @@ function FeedbackEntry({ entry }: { entry: AdminFeedback }) {
 function FeedbackList({ client }: { client: WorkspaceClient }) {
   const [rating, setRating] = useState<Rating | null>(null);
   const fetchPage = useCallback(
-    (options: Parameters<WorkspaceClient['listAdminFeedback']>[0]) => client.listAdminFeedback({ ...options, rating: rating ?? undefined }),
+    (options: Parameters<WorkspaceClient['listAdminFeedback']>[0]) =>
+      client.listAdminFeedback({ ...options, rating: rating ?? undefined }),
     [client, rating],
   );
   const list = usePaged(fetchPage);
@@ -293,8 +311,8 @@ function FeedbackList({ client }: { client: WorkspaceClient }) {
         What people said about answers
       </h2>
       <p className="listing__intro">
-        Each rating is shown with the question and the answer it is about, newest first. It does not say who gave it.
-        A rating disappears from here when its conversation is deleted.
+        Each rating is shown with the question and the answer it is about, newest first. It does not say who gave it. A
+        rating disappears from here when its conversation is deleted.
       </p>
 
       <div className="filters" role="group" aria-label="Show">
@@ -312,7 +330,9 @@ function FeedbackList({ client }: { client: WorkspaceClient }) {
       </div>
 
       {list.status === 'ready' && list.items.length === 0 && (
-        <p className="listing__empty">{rating ? 'No answer has been given this rating.' : 'No answer has been rated yet.'}</p>
+        <p className="listing__empty">
+          {rating ? 'No answer has been given this rating.' : 'No answer has been rated yet.'}
+        </p>
       )}
 
       {list.items.length > 0 && (

@@ -3,11 +3,10 @@ import type { MockClient } from './api/mock/mockClient';
 import type { AssistantClient, ConversationDetail } from './api/types';
 import { AnswerView } from './components/AnswerView';
 import { Composer } from './components/Composer';
-import { History } from './components/History';
 import { MockNotice } from './components/MockNotice';
 import { PageFrame } from './components/PageFrame';
 import { BackendBanner, EmptyState, ErrorState, LoadingState, PreparingBanner } from './components/States';
-import { useAssistant } from './hooks/useAssistant';
+import { useAssistant, type Entry } from './hooks/useAssistant';
 import { useBackendHealth } from './hooks/useBackendHealth';
 
 interface AppProps {
@@ -27,9 +26,12 @@ export function App({ client, account, resume, onConversation }: AppProps) {
     resume,
   );
 
+  // Told again after each answer: by then the conversation has a title and a
+  // new place in the list of recent ones.
+  const answered = history.length;
   useEffect(() => {
     onConversation?.(conversationId);
-  }, [conversationId, onConversation]);
+  }, [conversationId, answered, onConversation]);
   const { health, problem, detail, checking, alive, check } = useBackendHealth(client);
   const [draft, setDraft] = useState('');
   const resultHeading = useRef<HTMLHeadingElement>(null);
@@ -49,6 +51,23 @@ export function App({ client, account, resume, onConversation }: AppProps) {
     // up means it is back. Otherwise there is nothing new to learn.
     if (failed || healthRef.current === 'unavailable') void check();
   }, [settled, failed, check]);
+
+  // Oldest first, as a conversation is read.
+  const thread = [...history].reverse();
+  const inHandId = view.status === 'answered' ? view.entry.id : null;
+
+  function reopen(entry: Entry) {
+    // Reopening an earlier turn must not turn it into the next follow-up.
+    if (!followUps) setDraft(entry.question);
+    show(entry);
+  }
+
+  // A question just asked is at the foot of the thread: bring it into view.
+  const waiting = useRef<HTMLDivElement>(null);
+  const asking = view.status === 'loading' ? view.question : null;
+  useEffect(() => {
+    if (asking !== null) waiting.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' });
+  }, [asking]);
 
   function pickExample(question: string) {
     // With follow-ups the field is for the next question, so it stays empty.
@@ -81,22 +100,36 @@ export function App({ client, account, resume, onConversation }: AppProps) {
           followUps={followUps}
         />
 
-        {view.status === 'idle' && <EmptyState onPick={pickExample} />}
+        {view.status === 'idle' && history.length === 0 && <EmptyState onPick={pickExample} />}
 
-        {view.status === 'loading' && (
-          <LoadingState question={view.question} onCancel={cancel} progress={view.progress} />
+        {/* The whole conversation, oldest first. The turn in hand carries the
+            tools for rating, copying and inspecting; the others offer to become it. */}
+        {thread.length > 0 && (
+          <div className="thread" role="log" aria-label="Conversation">
+            {thread.map((entry) => {
+              const inHand = entry.id === inHandId;
+
+              return (
+                <AnswerView
+                  key={entry.id}
+                  question={entry.question}
+                  answer={entry.answer}
+                  headingRef={inHand ? resultHeading : undefined}
+                  earlier={!inHand}
+                  onOpen={() => reopen(entry)}
+                  feedback={entry.feedback}
+                  rating={inHand ? rating : undefined}
+                  onRate={inHand ? (next, reason) => void rate(entry, next, reason) : undefined}
+                />
+              );
+            })}
+          </div>
         )}
 
-        {view.status === 'answered' && (
-          <AnswerView
-            key={view.entry.id}
-            question={view.entry.question}
-            answer={view.entry.answer}
-            headingRef={resultHeading}
-            feedback={view.entry.feedback}
-            rating={rating}
-            onRate={(next, reason) => void rate(view.entry, next, reason)}
-          />
+        {view.status === 'loading' && (
+          <div ref={waiting}>
+            <LoadingState question={view.question} onCancel={cancel} progress={view.progress} />
+          </div>
         )}
 
         {view.status === 'failed' && (
@@ -108,20 +141,31 @@ export function App({ client, account, resume, onConversation }: AppProps) {
           />
         )}
 
-        <History
-          entries={history}
-          currentId={view.status === 'answered' ? view.entry.id : null}
-          onShow={(entry) => {
-            // Reopening an earlier turn must not turn it into the next follow-up.
-            if (!followUps) setDraft(entry.question);
-            show(entry);
-          }}
-          conversation={followUps}
-          onStartOver={() => {
-            setDraft('');
-            startOver();
-          }}
-        />
+        {history.length > 0 && (
+          <div
+            className="thread__foot"
+            role="group"
+            aria-label={followUps ? 'This conversation' : 'Asked in this visit'}
+          >
+            <p className="muted">
+              {followUps
+                ? 'A new question here is read together with the ones above.'
+                : 'Kept until you close or reload this page.'}
+            </p>
+            {followUps && (
+              <button
+                type="button"
+                className="button button--quiet button--small"
+                onClick={() => {
+                  setDraft('');
+                  startOver();
+                }}
+              >
+                Start a new conversation
+              </button>
+            )}
+          </div>
+        )}
       </main>
     </PageFrame>
   );

@@ -80,12 +80,15 @@ describe('follow-up questions', () => {
     await ask(user, 'Second question', 'Your follow-up question');
     await answerTo('Second question');
 
-    const turns = screen.getByRole('navigation', { name: 'This conversation' });
-    expect(within(turns).getAllByRole('button', { name: /question/ })).toHaveLength(2);
+    const thread = screen.getByRole('log', { name: 'Conversation' });
+    expect(within(thread).getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual([
+      'First question',
+      'Second question',
+    ]);
 
-    await user.click(within(turns).getByRole('button', { name: 'New conversation' }));
+    await user.click(within(screen.getByRole('group', { name: 'This conversation' })).getByRole('button', { name: 'Start a new conversation' }));
 
-    expect(screen.queryByRole('navigation', { name: 'This conversation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('log', { name: 'Conversation' })).not.toBeInTheDocument();
     expect(screen.getByLabelText('Your question')).toHaveValue('');
 
     await ask(user, 'Third question');
@@ -102,7 +105,7 @@ describe('follow-up questions', () => {
     await ask(user, 'Second question', 'Your follow-up question');
     await answerTo('Second question');
 
-    await user.click(screen.getByRole('button', { name: /First question/ }));
+    await user.click(screen.getByRole('button', { name: 'Rate, copy or inspect this answer: First question' }));
 
     expect(screen.getByRole('heading', { name: 'First question' })).toBeInTheDocument();
     expect(screen.getByLabelText('Your follow-up question')).toHaveValue('');
@@ -276,7 +279,7 @@ describe('rating an answer', () => {
     await answerTo('Explain that more simply');
     expect(screen.getByRole('button', { name: 'Not helpful' })).toHaveAttribute('aria-pressed', 'false');
 
-    await user.click(screen.getByRole('button', { name: /What does a project charter contain\?/ }));
+    await user.click(screen.getByRole('button', { name: 'Rate, copy or inspect this answer: What does a project charter contain?' }));
     expect(screen.getByRole('button', { name: 'Not helpful' })).toHaveAttribute('aria-pressed', 'true');
   });
 });
@@ -320,5 +323,89 @@ describe('sources and copying', () => {
     await user.click(screen.getByRole('button', { name: 'Copy with sources' }));
 
     expect(await screen.findByText(/did not allow copying/)).toBeInTheDocument();
+  });
+});
+
+describe('the "/" shortcut', () => {
+  it('goes to the question field from anywhere on the page, without typing the slash', async () => {
+    const user = userEvent.setup();
+    render(<App client={createMockClient({ delayMs: 0 })} />);
+    const field = screen.getByLabelText('Your question');
+    expect(field).not.toHaveFocus();
+
+    await user.keyboard('/');
+
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue('');
+  });
+
+  it('is an ordinary character while something is being typed', async () => {
+    const user = userEvent.setup();
+    render(<App client={createMockClient({ delayMs: 0 })} />);
+    const field = screen.getByLabelText('Your question');
+
+    await user.type(field, 'Scope and/or schedule');
+
+    expect(field).toHaveValue('Scope and/or schedule');
+  });
+});
+
+describe('the thread', () => {
+  it('shows every turn in the order asked, each with its answer and sources, and tools on the latest only', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    const user = await open(client);
+    await ask(user, 'First question');
+    await answerTo('First question');
+    await ask(user, 'Second question', 'Your follow-up question');
+    await answerTo('Second question');
+
+    const turns = within(screen.getByRole('log', { name: 'Conversation' })).getAllByRole('article');
+    expect(turns).toHaveLength(2);
+    for (const turn of turns) {
+      expect(within(turn).getByText('Supported by the documents')).toBeInTheDocument();
+      expect(within(turn).getByRole('complementary')).toHaveTextContent(/\d+ sources?/i);
+    }
+
+    expect(within(turns[0]).queryByRole('button', { name: 'Copy with sources' })).not.toBeInTheDocument();
+    expect(within(turns[1]).getByRole('button', { name: 'Copy with sources' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Helpful' })).toHaveLength(1);
+  });
+
+  it('keeps the earlier turns on the page while the next question is being answered', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    const user = await open(client);
+    await ask(user, 'First question');
+    await answerTo('First question');
+    let release!: () => void;
+    const original = client.ask.bind(client);
+    vi.spyOn(client, 'ask').mockImplementation(async (...args) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return original(...args);
+    });
+
+    await ask(user, 'Second question', 'Your follow-up question');
+
+    expect(await screen.findByRole('button', { name: 'Stop waiting' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'First question' })).toBeInTheDocument();
+
+    release();
+    await answerTo('Second question');
+    expect(screen.getByRole('heading', { name: 'First question' })).toBeInTheDocument();
+  });
+
+  it('moves the tools to an earlier turn when it is taken in hand', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    const user = await open(client);
+    await ask(user, 'First question');
+    await answerTo('First question');
+    await ask(user, 'Second question', 'Your follow-up question');
+    await answerTo('Second question');
+
+    await user.click(screen.getByRole('button', { name: 'Rate, copy or inspect this answer: First question' }));
+
+    const [first, second] = within(screen.getByRole('log', { name: 'Conversation' })).getAllByRole('article');
+    expect(within(first).getByRole('button', { name: 'Copy with sources' })).toBeInTheDocument();
+    expect(within(second).queryByRole('button', { name: 'Copy with sources' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'First question' })).toHaveFocus();
   });
 });

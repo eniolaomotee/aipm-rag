@@ -1,7 +1,8 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import type { MockClient } from '../api/mock/mockClient';
 import { AssistantApiError, looksLikeEmail, type WorkspaceClient } from '../api/types';
-import { PageFrame } from '../components/PageFrame';
+import { Icon } from '../components/Icon';
+import { Mark } from '../components/Mark';
 import type { SignedOutReason } from '../hooks/useSession';
 import { errorCopy, plural } from '../lib/format';
 
@@ -12,7 +13,11 @@ const REASONS: Record<SignedOutReason, string> = {
   forbidden: 'This account is no longer allowed to use the assistant.',
 };
 
-type Sent = { status: 'idle' } | { status: 'sending' } | { status: 'sent'; email: string } | { status: 'failed'; error: AssistantApiError };
+type Sent =
+  | { status: 'idle' }
+  | { status: 'sending' }
+  | { status: 'sent'; email: string }
+  | { status: 'failed'; error: AssistantApiError };
 
 function toApiError(error: unknown): AssistantApiError {
   if (error instanceof AssistantApiError) return error;
@@ -25,17 +30,30 @@ function waitWords(seconds: number): string {
   return `about ${plural(Math.ceil(seconds / 60), 'minute', 'minutes')}`;
 }
 
+/** A letter leaving its envelope: the link is on its way. Decorative. */
+function Envelope() {
+  return (
+    <svg className="envelope" viewBox="0 0 96 72" aria-hidden="true" focusable="false">
+      <rect className="envelope__letter" x="18" y="6" width="60" height="44" rx="3" />
+      <path className="envelope__lines" d="M28 18h40M28 27h40M28 36h24" />
+      <path className="envelope__body" d="M6 26l42 28 42-28v40H6z" />
+      <path className="envelope__fold" d="M6 66l30-22M90 66L60 44" />
+    </svg>
+  );
+}
+
 interface SignInPageProps {
   client: WorkspaceClient;
   reason?: SignedOutReason;
 }
 
 /**
- * Sign-in is by invitation: an address that has been invited is emailed a
- * link, and the link signs it in. There is no password.
+ * Sign-in is by a link sent to an email address. There is no password.
  *
- * The page says the same thing for every address. Whether one is invited is
- * for its owner to learn from their inbox, not for anyone who types it here.
+ * Whether any address may sign in, or only invited ones, is the server's
+ * setting, and the page cannot tell. So it says the same thing for every
+ * address: whether a link was sent is for the address's owner to learn from
+ * their inbox, not for anyone who types it here.
  */
 export function SignInPage({ client, reason }: SignInPageProps) {
   const fieldId = useId();
@@ -79,8 +97,42 @@ export function SignInPage({ client, reason }: SignInPageProps) {
   const mockLink = client.kind === 'mock' && sent.status === 'sent' ? (client as MockClient).lastSignInLink() : null;
 
   return (
-    <PageFrame>
-      <main className="main sign-in">
+    <div className="gate">
+      <aside className="gate__hero">
+        <div className="gate__brand">
+          <Mark />
+          <h1 className="gate__name">PM Assistant</h1>
+        </div>
+
+        <p className="gate__headline">Project-management answers you can check.</p>
+        <p className="gate__lede">
+          Ask a project-management question. The assistant answers from the approved course documents only, and shows
+          the passages each answer rests on.
+        </p>
+
+        <ul className="gate__points">
+          <li>
+            <Icon name="check" />
+            <span>
+              <strong>Grounded in the course material.</strong> Answers come from the approved documents only.
+            </span>
+          </li>
+          <li>
+            <Icon name="check" />
+            <span>
+              <strong>Every answer cites its sources.</strong> See the document and page each one rests on.
+            </span>
+          </li>
+          <li>
+            <Icon name="check" />
+            <span>
+              <strong>Honest about gaps.</strong> When the documents don’t cover a question, it says so.
+            </span>
+          </li>
+        </ul>
+      </aside>
+
+      <main className="gate__main sign-in">
         {client.kind === 'mock' && (
           <div className="banner banner--mock" role="note">
             <div>
@@ -98,16 +150,16 @@ export function SignInPage({ client, reason }: SignInPageProps) {
 
         {sent.status === 'sent' ? (
           <section className="sign-in__panel" aria-labelledby="sent-heading">
+            <Envelope />
             <h2 id="sent-heading" className="sign-in__title" tabIndex={-1} ref={heading}>
               Check your inbox
             </h2>
             <p>
-              If <strong>{sent.email}</strong> has been invited, a sign-in link is on its way to it. Open the link on
-              this device to sign in.
+              If <strong>{sent.email}</strong> can sign in, a link is on its way to it. Open the link on this device.
             </p>
             <p className="muted">
-              The link works once and for a short time. Nothing arrives for an address that has not been invited; ask
-              whoever runs the assistant to invite you.
+              The link works once and for a short time. If nothing arrives in a few minutes, check the address and your
+              spam folder, or ask whoever runs the assistant.
             </p>
 
             {client.kind === 'mock' && (
@@ -134,11 +186,9 @@ export function SignInPage({ client, reason }: SignInPageProps) {
           </section>
         ) : (
           <form className="sign-in__panel" onSubmit={(event) => void submit(event)} noValidate>
+            <p className="eyebrow">No password needed</p>
             <h2 className="sign-in__title">Sign in</h2>
-            <p>
-              The assistant is open to people who have been invited. Enter your email address and a sign-in link will
-              be sent to it. There is no password.
-            </p>
+            <p>Enter your email address and a sign-in link will be sent to it. There is no password to remember.</p>
 
             <label className="composer__label" htmlFor={fieldId}>
               Email address
@@ -157,13 +207,17 @@ export function SignInPage({ client, reason }: SignInPageProps) {
               onBlur={() => setTouched(email !== '')}
             />
             <p id={helpId} className={touched && !valid ? 'composer__help composer__help--error' : 'composer__help'}>
-              {touched && !valid ? 'Enter an email address, such as name@example.edu.' : 'Use the address you were invited with.'}
+              {touched && !valid
+                ? 'Enter an email address, such as name@example.edu.'
+                : 'The link is sent to this address.'}
             </p>
 
             {sent.status === 'failed' && (
               <div className="note note--error" role="alert">
                 <h3 className="note__title" tabIndex={-1} ref={heading}>
-                  {sent.error.code === 'rate_limited' ? 'Too many links have been asked for' : 'The link could not be sent'}
+                  {sent.error.code === 'rate_limited'
+                    ? 'Too many links have been asked for'
+                    : 'The link could not be sent'}
                 </h3>
                 <p>
                   {sent.error.code === 'rate_limited'
@@ -173,12 +227,16 @@ export function SignInPage({ client, reason }: SignInPageProps) {
               </div>
             )}
 
-            <button type="submit" className="button button--primary" disabled={sending}>
+            <button type="submit" className="button button--primary button--large" disabled={sending}>
               {sending ? 'Sending…' : 'Email me a sign-in link'}
             </button>
           </form>
         )}
+        <p className="gate__foot">
+          Answers are written by a language model from approved documents only. Read the sources before relying on an
+          answer.
+        </p>
       </main>
-    </PageFrame>
+    </div>
   );
 }
