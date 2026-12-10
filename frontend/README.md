@@ -265,7 +265,7 @@ AIPM_TOKEN=<session token> npm run smoke        # as a signed-in user
 npm run smoke -- --ask                          # also ask, rate and delete one question (calls the model)
 ```
 
-Without a token it checks liveness, that `GET /me` is refused, and the two sign-in routes (with an address nothing can be sent to and a made-up link). With a token, or against a backend with sign-in disabled, it also checks the library and the conversation list. It exits with status 1 if anything failed. It has been run against a stand-in server that follows the contract, not yet against the real backend.
+Without a token it checks liveness, that `GET /me` is refused, and the two sign-in routes (with an address nothing can be sent to and a made-up link). With a token, or against a backend with sign-in disabled, it also checks the library and the conversation list. It exits with status 1 if anything failed. On 10 December 2026 it was run against the backend's invite sign-in branch (PR #80) with a test application database: all seven checks passed, signed in as a student and including `--ask` with the local model. That checks the routes and reply shapes, not the pages: the interface itself has not been opened in a browser against the backend.
 
 ## Tests
 
@@ -286,7 +286,7 @@ Without a token it checks liveness, that `GET /me` is refused, and the two sign-
 - **"Stop waiting" does not stop the backend.** See the open points.
 - **Follow-ups, progress and rating have only run against the mock.** The backend has not built those routes. Against today's backend the page finds no conversation route, answers each question on its own, shows the plain waiting text and offers no rating.
 - **The new parts have not been looked at in a browser.** Progress steps, the rating control and the source marking are covered by tests of behaviour, not of appearance.
-- **Sign-in has only run against the mock.** The backend's invite-link routes are specified (PR #72) and not built yet.
+- **The pages have only run against the mock.** The backend's routes answer as the pages expect (see [Smoke test](#smoke-test)), but nobody has yet signed in through the page itself against the backend.
 - No answer text is streamed: the answer appears whole, by design.
 - Answers are shown as plain text. Markdown in an answer is not rendered.
 - History is kept in memory only.
