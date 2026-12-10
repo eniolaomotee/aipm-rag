@@ -5,6 +5,7 @@ import {
   looksLikeEmail,
   MAX_PASSWORD_CHARS,
   MIN_PASSWORD_CHARS,
+  passwordLength,
   type WorkspaceClient,
 } from '../api/types';
 import { Icon } from '../components/Icon';
@@ -119,7 +120,7 @@ export function SignInPage({ client, reason, onSignIn }: SignInPageProps) {
   const withPassword = mode === 'password' || mode === 'register';
   // Signing in takes whatever was set; only a new password is held to the rule.
   const passwordProblem =
-    mode === 'register' && password.length < MIN_PASSWORD_CHARS
+    mode === 'register' && passwordLength(password) < MIN_PASSWORD_CHARS
       ? `Use at least ${MIN_PASSWORD_CHARS} characters.`
       : mode === 'password' && password === ''
         ? 'Enter your password.'
@@ -269,7 +270,8 @@ export function SignInPage({ client, reason, onSignIn }: SignInPageProps) {
             {sent.mode === 'register' ? (
               <p>
                 A link is on its way to <strong>{sent.email}</strong>, if it can have an account. Open it on this device
-                to confirm the address and sign in. Your password works from then on.
+                to confirm the address and sign in. Your password works from then on. If the address already had an
+                account, the link signs you in and its password stays as it was.
               </p>
             ) : sent.mode === 'forgot' ? (
               <p>

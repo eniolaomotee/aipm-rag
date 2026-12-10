@@ -362,6 +362,11 @@ export const MAX_EMAIL_CHARS = 320;
 export const MIN_PASSWORD_CHARS = 10;
 export const MAX_PASSWORD_CHARS = 128;
 
+/** A password's length as the server counts it: in characters, so an emoji is one. */
+export function passwordLength(password: string): number {
+  return [...password].length;
+}
+
 /** Whether text has the shape of an email address. Only the backend knows whether it is invited. */
 export function looksLikeEmail(text: string): boolean {
   const value = text.trim();

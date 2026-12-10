@@ -174,6 +174,25 @@ describe('creating an account', () => {
     await expect(client.startPasswordSession(MOCK_STUDENT_EMAIL, PASSWORD)).resolves.toBeTruthy();
   });
 
+  it('does not let a sign-up set the password of an address that has signed in before', async () => {
+    const client = signedOut();
+    await client.requestSignInLink(MOCK_STUDENT_EMAIL);
+    await client.startSession(client.lastSignInLink()!.split('#token=')[1]);
+    await client.endSession();
+
+    await client.register(MOCK_STUDENT_EMAIL, PASSWORD);
+    await client.startSession(client.lastSignInLink()!.split('#token=')[1]);
+
+    expect((await client.me()).has_password).toBe(false);
+  });
+
+  it('counts a password in characters, as the server does', async () => {
+    const client = signedOut();
+    // Nine characters, one of them an emoji that is two units long.
+    await expect(client.register(NEW_ADDRESS, 'abcdefgh🙂')).rejects.toMatchObject({ code: 'weak_password' });
+    await expect(client.register(NEW_ADDRESS, 'abcdefghi🙂')).resolves.toBeUndefined();
+  });
+
   it('shows the server’s refusal of a password', async () => {
     const client = signedOut();
     vi.spyOn(client, 'register').mockRejectedValue(new AssistantApiError('weak_password', '', 422));

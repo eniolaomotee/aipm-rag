@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { AssistantApiError, MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS, type User, type WorkspaceClient } from '../api/types';
+import { AssistantApiError, MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS, passwordLength, type User, type WorkspaceClient } from '../api/types';
 import { errorCopy, plural } from '../lib/format';
 
 type Saved =
@@ -41,7 +41,7 @@ export function AccountPage({ client, user, viaLink, onSet }: AccountPageProps) 
 
   const has = user.has_password === true;
   const needsCurrent = (has && !viaLink) || askedForCurrent;
-  const tooShort = next.length < MIN_PASSWORD_CHARS;
+  const tooShort = passwordLength(next) < MIN_PASSWORD_CHARS;
   const saving = saved.status === 'saving';
 
   async function submit(event: FormEvent) {

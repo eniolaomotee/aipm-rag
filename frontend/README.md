@@ -198,7 +198,7 @@ An `unauthenticated` reply from any later request returns the user to the sign-i
 
 ### Passwords
 
-**Not yet in the backend.** The routes below are a proposal sent to the backend session, not part of `docs/api.md`; the page was built and tested against the mock only. Until a backend has them, the page notices the first "no such route" reply, says "This server signs in by emailed link only", and offers links alone.
+**Not yet in the backend.** The contract is "Passwords (planned)" in `docs/api.md` (backend PR #118); the routes are not built, and the page has been tested against the mock only. Until a backend has them, the page notices the first "no such route" reply, says "This server signs in by emailed link only", and offers links alone.
 
 | Route | The page uses it to |
 |---|---|
@@ -209,7 +209,8 @@ An `unauthenticated` reply from any later request returns the user to the sign-i
 
 - **The sign-in page** opens on email and password, with "Email me a link instead", "Forgot password?" and "Create an account" beneath.
 - **Forgot password** asks for an ordinary sign-in link and notes in local storage (`aipm.reset-password`) that a reset was asked for. When a link then signs the person in on that browser, they land on `/account` and choose a new password without the old one. On another browser the link just signs in, and the Account page will ask for the current password; the backend is expected to waive it for a session begun by link.
-- **The rule for a password** is 10 to 128 characters, checked in the page before the backend is asked; a 422 `weak_password` from the backend is shown too.
+- **Changing a password** ends the account's other sessions; the one that made the change stays signed in.
+- **The rule for a password** is 10 to 128 characters, counted as characters and used exactly as typed, checked in the page before the backend is asked; a 422 `weak_password` from the backend is shown too.
 - **The password is never stored** by the page: it is held in the form while typed and sent once.
 - **With the mock,** any address not on the invite list can create an account, and passwords are kept, as typed, in the tab's session storage with the rest of the mock's state.
 

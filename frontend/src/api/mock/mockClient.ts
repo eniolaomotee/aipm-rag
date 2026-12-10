@@ -3,6 +3,7 @@ import {
   MAX_FEEDBACK_REASON_CHARS,
   MAX_PASSWORD_CHARS,
   MIN_PASSWORD_CHARS,
+  passwordLength,
   MAX_QUESTION_CHARS,
   MAX_TITLE_CHARS,
   looksLikeEmail,
@@ -227,7 +228,7 @@ export function createMockClient(
   const standing = (email: string) => invites.find((entry) => entry.email === email && entry.revoked_at === null);
 
   function checkPassword(password: string): void {
-    if (password.length < MIN_PASSWORD_CHARS || password.length > MAX_PASSWORD_CHARS) {
+    if (passwordLength(password) < MIN_PASSWORD_CHARS || passwordLength(password) > MAX_PASSWORD_CHARS) {
       fail('weak_password', `A password has ${MIN_PASSWORD_CHARS} to ${MAX_PASSWORD_CHARS} characters.`, 422);
     }
   }
@@ -416,7 +417,10 @@ export function createMockClient(
 
       const token = newId('link');
       links.set(token, address);
-      if (!passwords.has(address)) pending.set(token, password);
+      // An account that exists (it has a password, or has signed in before) gets an
+      // ordinary link: only a new account's password waits on this one.
+      const account = standing(address)!;
+      if (!passwords.has(address) && account.last_sign_in_at === null) pending.set(token, password);
       lastLink = `${SIGN_IN_PATH}#token=${token}`;
       remember();
     },
