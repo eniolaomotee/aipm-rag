@@ -795,6 +795,8 @@ def test_the_api_has_no_route_that_changes_the_documents(pipeline):
     # database (see test_app_database and test_conversations).
     assert routes == {
         ("POST", "/ask"),
+        # The same question, answered as a stream of progress events.
+        ("POST", "/ask/events"),
         ("GET", "/health"),
         ("GET", "/ready"),
         # Who the caller is. Stores the user in the application database,

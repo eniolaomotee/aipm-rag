@@ -351,6 +351,61 @@ With a conversation:
 - An untitled conversation takes its first question's first 80 characters as its title.
 - A follow-up takes one more model call than a first question, and a rewrite that cannot be used after all attempts is `invalid_model_output`.
 
+### `POST /ask/events`
+
+The same request as `POST /ask`, including `conversation_id`. The response is a stream of server-sent events (`Content-Type: text/event-stream`) that reports what the server is doing and ends with the answer or an error.
+
+It is a `POST` with a body and an `Authorization` header, so the browser's `EventSource` cannot be used; read the response body as a stream.
+
+A request that is refused before work starts gets an ordinary JSON error with its own status, exactly as `POST /ask` would: 401, 403, 404, 422, and 503 `busy` or `storage_unavailable`. (409 and 429 join them with the [queue](#queue-and-rate-limit-item-8).) Otherwise the status is 200 and everything else, including failure, arrives as an event.
+
+Each event has an `event:` line and one `data:` line holding a JSON object:
+
+| `event` | `data` | Meaning |
+|---|---|---|
+| `queued` | `{"position": 2}` | [Planned](#queue-and-rate-limit-item-8), not sent yet: there is no queue, and a full server refuses with `busy`. Waiting for a free slot; 1 is next. |
+| `stage` | `{"stage": "searching", "attempt": 1}` | A stage has begun. See below. |
+| `answer` | the body of a `POST /ask` response | The answer. Last event. |
+| `error` | `{"status": 502, "error": {"code": "…", "message": "…", "request_id": "…"}}` | The question failed. `error` is the usual error object and `status` is the status `POST /ask` would have used. Last event. |
+
+`stage` is one of:
+
+| `stage` | Meaning |
+|---|---|
+| `searching` | Retrieving passages from the documents. Sent as soon as work starts; for a follow-up it includes turning the question into a self-contained one. |
+| `reading` | The model has been given the passages and has not started its answer. |
+| `writing` | The model has produced the first piece of its reply. |
+| `checking_citations` | The answer is being checked against the retrieved passages. |
+
+`attempt` starts at 1 and rises when the model is asked again because its output could not be used; `reading`, `writing` and `checking_citations` then repeat. A stage may be skipped. A client must ignore a stage or an event it does not know.
+
+Exactly one of `answer` and `error` is sent, and nothing follows it. A stream that ends without either was cut off; treat it as a network failure, not as an answer.
+
+**No answer text is sent before `answer`.** The citation check and the rule for declining run after the model has finished and can discard what it wrote, so there is nothing partial that would be safe to show.
+
+A comment line (`: keep-alive`) is sent at least every 15 seconds so that proxies keep the connection open. If the client closes the connection, the question still runs to the end, and with a `conversation_id` it is stored: read the conversation to find the answer. (Leaving while still queued will drop the question, once there is a queue.)
+
+The response has `Cache-Control: no-store` and `X-Accel-Buffering: no`. A proxy in front must not buffer it.
+
+```
+event: stage
+data: {"stage": "searching", "attempt": 1}
+
+event: stage
+data: {"stage": "reading", "attempt": 1}
+
+event: stage
+data: {"stage": "writing", "attempt": 1}
+
+event: stage
+data: {"stage": "checking_citations", "attempt": 1}
+
+event: answer
+data: {"answer": "…", "sources": [], "insufficient_context": false, "…": "…"}
+```
+
+**How the stages are known.** The server watches the calls to the model from outside; the code that retrieves, generates and checks citations is the code `POST /ask` runs, unchanged. `writing` needs the model's reply as a stream, which only this route requests from Ollama. The pieces of that stream are joined on the server and handed to the same checks; none is forwarded.
+
 ### Errors
 
 Every error, from any route, has this body:
@@ -453,7 +508,7 @@ A running server needs no restart after ingestion. Vector search reads the datab
 
 ## Tests
 
-`tests/test_api.py` sends real HTTP requests through the application to real retrieval and the real generation code on `aipm_rag_test`, with a scripted model. It covers answers, declining, each error code, disclosure of hosts and users, the concurrency limit, readiness, startup refusals, CORS, ingestion reaching a running server, and that nothing is written. It runs with sign-in disabled; `tests/test_auth.py` covers sign-in, with tokens it signs itself. `tests/test_conversations.py` covers conversations with two signed-in students and an admin: one student cannot read, list or delete another's, a missing conversation and someone else's are answered identically, and every SQL statement that touches conversations names the owner. `tests/test_feedback.py` does the same for ratings, and checks that a student is refused the admin list before anything is read and that the list selects no identity.
+`tests/test_api.py` sends real HTTP requests through the application to real retrieval and the real generation code on `aipm_rag_test`, with a scripted model. It covers answers, declining, each error code, disclosure of hosts and users, the concurrency limit, readiness, startup refusals, CORS, ingestion reaching a running server, and that nothing is written. It runs with sign-in disabled; `tests/test_auth.py` covers sign-in, with tokens it signs itself. `tests/test_conversations.py` covers conversations with two signed-in students and an admin: one student cannot read, list or delete another's, a missing conversation and someone else's are answered identically, and every SQL statement that touches conversations names the owner. `tests/test_progress.py` covers the event stream: the order of stages, that answer text appears only in the final event, that an answer discarded by the citation check is never sent, and, with a real server and a closed connection, that a question is still answered and stored. `tests/test_feedback.py` does the same for ratings, and checks that a student is refused the admin list before anything is read and that the list selects no identity.
 
 `tests/test_live_api.py` is opt-in and skipped in a normal run. It runs the application as `scripts.serve` does, against the knowledge corpus and a real model, and checks that `/ready` and `/ask` agree:
 
@@ -469,7 +524,8 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py 
 - **Readiness loads the model.** See `GET /ready`.
 - **Follow-ups have one unvalidated evaluation.** See [followup-evaluation.md](followup-evaluation.md). In it a complete question was often reworded, and one French question was translated into English and answered in English; `retrieval_query` shows what was searched for.
 - **Turns can interleave.** Two questions sent to one conversation at the same time are both answered and stored in the order they finish, each rewritten without the other. One question per user at a time is [planned](#queue-and-rate-limit-item-8).
-- **No streaming, no retrieval-only route.**
+- **A stream holds a worker thread** for as long as it is open, as a question on `POST /ask` does. Answer text is never streamed; see [`POST /ask/events`](#post-askevents).
+- **No retrieval-only route.**
 
 ## Planned
 
@@ -485,7 +541,7 @@ This section does not change silently. After it is merged, any change to a shape
 | 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Built; see [`POST /ask`](#post-ask). Evaluated once, unvalidated: [followup-evaluation.md](followup-evaluation.md) |
 | 5 | Follow-up evaluation | none | Planned |
 | 6 | Feedback | `PUT`, `DELETE /messages/{id}/feedback`; `GET /admin/feedback` | Built; see [Feedback](#feedback) |
-| 7 | Progress events | `POST /ask/events` | Planned |
+| 7 | Progress events | `POST /ask/events` | Built; see [`POST /ask/events`](#post-askevents). `queued` waits for item 8 |
 | 8 | Queue and rate limit | changes `busy`; adds `rate_limited`, `question_in_progress` | Planned |
 | 9 | Library | `GET /documents` | Planned |
 
@@ -530,59 +586,7 @@ Built: see [Feedback](#feedback) under Contract. The shapes are the ones this se
 
 ### Progress events (item 7)
 
-#### `POST /ask/events`
-
-The same request as `POST /ask`, including `conversation_id`. The response is a stream of server-sent events (`Content-Type: text/event-stream`) that reports what the server is doing and ends with the answer or an error.
-
-It is a `POST` with a body and an `Authorization` header, so the browser's `EventSource` cannot be used; read the response body as a stream.
-
-A request that is refused before work starts gets an ordinary JSON error with its own status, exactly as `POST /ask` would: 401, 403, 404, 409, 422, 429, and 503 `busy` or `storage_unavailable`. Otherwise the status is 200 and everything else, including failure, arrives as an event.
-
-Each event has an `event:` line and one `data:` line holding a JSON object:
-
-| `event` | `data` | Meaning |
-|---|---|---|
-| `queued` | `{"position": 2}` | Waiting for a free slot; 1 is next. Sent on joining the queue and each time the position changes. Not sent when a slot is free at once. |
-| `stage` | `{"stage": "searching", "attempt": 1}` | A stage has begun. See below. |
-| `answer` | the body of a `POST /ask` response | The answer. Last event. |
-| `error` | `{"status": 502, "error": {"code": "…", "message": "…", "request_id": "…"}}` | The question failed. `error` is the usual error object and `status` is the status `POST /ask` would have used. Last event. |
-
-`stage` is one of:
-
-| `stage` | Meaning |
-|---|---|
-| `searching` | Retrieving passages from the documents. |
-| `reading` | The model has been given the passages and has not started its answer. |
-| `writing` | The model is writing its answer. |
-| `checking_citations` | The answer is being checked against the retrieved passages. |
-
-`attempt` starts at 1 and rises when the model is asked again because its output could not be used; `reading`, `writing` and `checking_citations` then repeat. A stage may be skipped. A client must ignore a stage or an event it does not know.
-
-Exactly one of `answer` and `error` is sent, and nothing follows it. A stream that ends without either was cut off; treat it as a network failure, not as an answer.
-
-**No answer text is sent before `answer`.** The citation check and the rule for declining run after the model has finished and can discard what it wrote, so there is nothing partial that would be safe to show.
-
-A comment line (`: keep-alive`) is sent at least every 15 seconds so that proxies keep the connection open. If the client closes the connection while the question is still queued, the question is dropped. Once it is being answered it runs to the end, and with a `conversation_id` it is stored.
-
-```
-event: queued
-data: {"position": 1}
-
-event: stage
-data: {"stage": "searching", "attempt": 1}
-
-event: stage
-data: {"stage": "reading", "attempt": 1}
-
-event: stage
-data: {"stage": "writing", "attempt": 1}
-
-event: stage
-data: {"stage": "checking_citations", "attempt": 1}
-
-event: answer
-data: {"answer": "…", "sources": [], "insufficient_context": false, "…": "…"}
-```
+Built: see [`POST /ask/events`](#post-askevents) under Contract. The `queued` event arrives with item 8.
 
 ### Queue and rate limit (item 8)
 
@@ -668,6 +672,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-10 | Progress events built as specified, without `queued`, which needs the queue of item 8. Made explicit, not changed: `searching` is sent when work starts and covers the rewrite of a follow-up; `writing` is the model's first piece of output; a client that leaves does not stop a question that has started. | the progress events pull request |
 | 2026-12-10 | Feedback built as specified. Made explicit, not changed: a reason is stored trimmed; rating again keeps `created_at`; the admin list is ordered by `created_at`; an admin cannot rate a student's answer. | the feedback pull request |
 | 2026-12-10 | Follow-ups built as specified. Added, not changed: the stored `answer` of a message is the full response body, so it includes `conversation_id`, `message_id` and `retrieval_query`; and `conversation_not_found` is also returned when a conversation is deleted while its question is being answered. | the follow-up pull request |
 | 2026-12-09 | Conversations built as specified. Made explicit, not changed: identifiers are lower-case UUIDs with hyphens, and times are to the second. `DELETE /conversations/{id}` does not yet return `question_in_progress`; that arrives with item 8. | the conversations pull request |

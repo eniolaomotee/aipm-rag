@@ -91,3 +91,25 @@ def test_a_model_that_is_not_installed_is_not_ready_and_cannot_answer(monkeypatc
     assert ready.json()["checks"]["model"] == {"ok": False, "reason": "the model is not installed"}
     assert asked.status_code == 503
     assert asked.json()["error"]["code"] == "model_unavailable"
+
+
+def test_progress_events_report_every_stage_and_send_the_answer_once(http):
+    import json
+
+    response = http.post("/ask/events", json={"question": ANSWERABLE})
+    print(f"\n/ask/events: {response.status_code}\n{response.text}")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+
+    blocks = [block.split("\n") for block in response.text.split("\n\n") if block and not block.startswith(":")]
+    events = [(lines[0][len("event: "):], json.loads(lines[1][len("data: "):])) for lines in blocks]
+    stages = [data["stage"] for event, data in events if event == "stage"]
+
+    # A real model: the first token is seen, so `writing` is reported.
+    assert stages[:4] == ["searching", "reading", "writing", "checking_citations"]
+    assert events[-1][0] == "answer"
+    answer = events[-1][1]
+    assert answer["insufficient_context"] is False and answer["sources"]
+    # Nothing the model wrote was sent before the answer.
+    assert response.text.count(json.dumps(answer["answer"], ensure_ascii=False)) == 1

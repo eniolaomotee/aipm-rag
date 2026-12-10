@@ -20,8 +20,10 @@ that cannot reach the corpus; see `aipm_rag.app_database`.
 Needs the optional dependency: uv sync --extra api
 """
 
+import importlib.util
 import logging
 import os
+import queue
 import threading
 import time
 from collections.abc import Callable
@@ -32,7 +34,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -52,6 +54,14 @@ from aipm_rag.retrieval.pipeline import FROZEN_BASELINE
 from aipm_rag.app_database import open_app_engine, storage_problem
 from aipm_rag.api_conversations import register as register_conversations
 from aipm_rag.api_feedback import register as register_feedback
+from aipm_rag.api_progress import (
+    KEEPALIVE,
+    KEEPALIVE_S,
+    SEARCHING,
+    ProgressClient,
+    first_token_client,
+    sse,
+)
 from aipm_rag.app_store import (
     ConversationNotFound,
     InvalidCursor,
@@ -72,7 +82,7 @@ from aipm_rag.auth import (
     Unauthenticated,
 )
 from aipm_rag.database import create_session_factory
-from aipm_rag.followup import Turn, answer_in_conversation
+from aipm_rag.followup import Turn, answer_in_conversation, check_before_answering
 from aipm_rag.serving import searchable_corpus
 
 logger = logging.getLogger(__name__)
@@ -462,6 +472,7 @@ def create_app(
     )
     app.state.pipeline = None
     app.state.storage = storage
+    app.state.keepalive_s = KEEPALIVE_S
 
     if pipeline is not None:
         install(app, pipeline)
@@ -552,6 +563,71 @@ def create_app(
         500: {"model": ErrorResponse, "description": "Configuration or internal error"},
     }
 
+    def prepare(body: AskRequest, request: Request):
+        """Whose conversation the question continues and what was said in
+        it. Before a slot is taken: someone else's is refused without the
+        model being touched."""
+
+        if body.conversation_id is None:
+            return None, None, []
+
+        conversation_id = as_uuid(body.conversation_id)
+
+        if conversation_id is None:
+            raise ConversationNotFound()
+
+        storage = request.app.state.storage
+        user = remember_user(storage, request.state.principal.identity)
+
+        return conversation_id, user, earlier_turns(get_conversation(storage, user.id, conversation_id))
+
+    def complete(body: AskRequest, storage, conversation_id, user, result, retrieval_query) -> dict:
+        """The response body, stored first when the question continues a
+        conversation. If it cannot be stored it is not returned, so the page
+        and the conversation never differ."""
+
+        def response(message_id=None) -> dict:
+            return {
+                **result.to_dict(),
+                "conversation_id": str(conversation_id) if conversation_id else None,
+                "message_id": str(message_id) if message_id else None,
+                "retrieval_query": retrieval_query,
+            }
+
+        if conversation_id is None:
+            return response()
+
+        message_id = append_turn(
+            storage, user.id, conversation_id, body.question.strip(),
+            result.answer, retrieval_query, response,
+        )
+
+        return response(message_id)
+
+    def log_failure(route: str, request_id: str, body: AskRequest, started: float, error: Exception):
+        status, code, message = describe_failure(error)
+        log = logger.exception if code == "internal_error" else logger.warning
+        # Types only for an expected failure: a driver's message can name
+        # the host and the user.
+        log(
+            "%s request_id=%s status=%s code=%s k=%s duration_ms=%.0f cause=%s",
+            route, request_id, status, code, body.k,
+            (time.monotonic() - started) * 1000, _cause_names(error),
+        )
+
+        return status, code, message
+
+    def log_answer(route: str, request_id: str, body: AskRequest, started: float, result, turns, in_conversation):
+        # The question and the answer are not logged.
+        logger.info(
+            "%s request_id=%s status=200 evidence=%s k=%s retrieved=%s sources=%s "
+            "turn=%s rewritten=%s duration_ms=%.0f",
+            route, request_id, result.evidence_level, body.k,
+            len(result.retrieved_chunk_ids), len(result.sources),
+            len(turns) + 1 if in_conversation else "-", bool(turns),
+            (time.monotonic() - started) * 1000,
+        )
+
     # A plain function, so FastAPI runs it on a worker thread: retrieval and
     # the model call block, and must not block the event loop.
     @app.post("/ask", response_model=AskResponse, responses=failures)
@@ -564,23 +640,11 @@ def create_app(
 
         request_id = request.state.request_id
         started = time.monotonic()
-
-        storage = request.app.state.storage
-        conversation_id = user = None
         turns: list[Turn] = []
+        conversation_id = None
 
         try:
-            if body.conversation_id is not None:
-                # Whose conversation it is and what was said in it, before a
-                # slot is taken: someone else's is refused without the model
-                # being touched.
-                conversation_id = as_uuid(body.conversation_id)
-
-                if conversation_id is None:
-                    raise ConversationNotFound()
-
-                user = remember_user(storage, request.state.principal.identity)
-                turns = earlier_turns(get_conversation(storage, user.id, conversation_id))
+            conversation_id, user, turns = prepare(body, request)
 
             if not slots.acquire(blocking=False):
                 raise Busy()
@@ -600,47 +664,126 @@ def create_app(
             finally:
                 slots.release()
 
-            def response(message_id=None) -> dict:
-                return {
-                    **result.to_dict(),
-                    "conversation_id": str(conversation_id) if conversation_id else None,
-                    "message_id": str(message_id) if message_id else None,
-                    "retrieval_query": retrieval_query,
-                }
-
-            if conversation_id is None:
-                payload = response()
-            else:
-                # Stored before it is returned. If it cannot be stored it is
-                # not returned, so the page and the conversation never differ.
-                message_id = append_turn(
-                    storage, user.id, conversation_id, body.question.strip(),
-                    result.answer, retrieval_query, response,
-                )
-                payload = response(message_id)
-        except Exception as error:
-            status, code, message = describe_failure(error)
-            log = logger.exception if code == "internal_error" else logger.warning
-            # Types only for an expected failure: a driver's message can name
-            # the host and the user.
-            log(
-                "ask request_id=%s status=%s code=%s k=%s duration_ms=%.0f cause=%s",
-                request_id, status, code, body.k,
-                (time.monotonic() - started) * 1000, _cause_names(error),
+            payload = complete(
+                body, request.app.state.storage, conversation_id, user, result, retrieval_query
             )
+        except Exception as error:
+            status, code, message = log_failure("ask", request_id, body, started, error)
             return _error_response(request, status, code, message)
 
-        # The question and the answer are not logged.
-        logger.info(
-            "ask request_id=%s status=200 evidence=%s k=%s retrieved=%s sources=%s "
-            "turn=%s rewritten=%s duration_ms=%.0f",
-            request_id, result.evidence_level, body.k,
-            len(result.retrieved_chunk_ids), len(result.sources),
-            len(turns) + 1 if conversation_id else "-", bool(turns),
-            (time.monotonic() - started) * 1000,
-        )
+        log_answer("ask", request_id, body, started, result, turns, conversation_id is not None)
 
         return payload
+
+    @app.post(
+        "/ask/events",
+        responses={
+            200: {
+                "content": {"text/event-stream": {}},
+                "description": "Server-sent events: `queued`, `stage`, then `answer` or `error`",
+            },
+            **failures,
+        },
+    )
+    def ask_events(body: AskRequest, request: Request):
+        """The same question as `POST /ask`, answered as a stream of events
+        that say which stage the answer has reached.
+
+        No answer text is sent before the final `answer` event: the citation
+        check and the rule for declining run after the model has finished.
+        """
+
+        request_id = request.state.request_id
+        started = time.monotonic()
+        searches = request.app.state.searches
+        storage = request.app.state.storage
+
+        # Everything that refuses a question is checked before the stream
+        # starts, and answered with an ordinary JSON error.
+        try:
+            conversation_id, user, turns = prepare(body, request)
+            checked = check_before_answering(body.question, searches, settings)
+
+            if client is not None:
+                model = client
+            elif importlib.util.find_spec("ollama") is None:
+                raise AssistantConfigurationError("The 'ollama' package is not installed.")
+            else:
+                model = first_token_client(checked)
+
+            if not slots.acquire(blocking=False):
+                raise Busy()
+        except Exception as error:
+            status, code, message = log_failure("ask_events", request_id, body, started, error)
+            return _error_response(request, status, code, message)
+
+        events: queue.Queue = queue.Queue()
+
+        def work() -> None:
+            """Answers the question whether or not anyone is still listening:
+            once started it runs to the end and, in a conversation, is stored."""
+
+            try:
+                try:
+                    events.put(sse("stage", {"stage": SEARCHING, "attempt": 1}))
+                    result, retrieval_query = answer_in_conversation(
+                        body.question,
+                        turns,
+                        searches,
+                        body.k,
+                        config=checked,
+                        client=ProgressClient(
+                            model,
+                            lambda stage, attempt: events.put(
+                                sse("stage", {"stage": stage, "attempt": attempt})
+                            ),
+                        ),
+                    )
+                finally:
+                    slots.release()
+
+                payload = complete(body, storage, conversation_id, user, result, retrieval_query)
+            except Exception as error:
+                status, code, message = log_failure("ask_events", request_id, body, started, error)
+                events.put(
+                    sse(
+                        "error",
+                        {
+                            "status": status,
+                            "error": {"code": code, "message": message, "request_id": request_id},
+                        },
+                    )
+                )
+            else:
+                log_answer(
+                    "ask_events", request_id, body, started, result, turns, conversation_id is not None
+                )
+                # The only event that carries answer text, and the last.
+                events.put(sse("answer", payload))
+            finally:
+                events.put(None)
+
+        threading.Thread(target=work, name=f"ask-events-{request_id}", daemon=True).start()
+
+        def stream():
+            while True:
+                try:
+                    event = events.get(timeout=app.state.keepalive_s)
+                except queue.Empty:
+                    yield KEEPALIVE
+                    continue
+
+                if event is None:
+                    return
+
+                yield event
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            # Not to be cached, and not to be held back by a proxy.
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
 
     register_conversations(app)
     register_feedback(app)

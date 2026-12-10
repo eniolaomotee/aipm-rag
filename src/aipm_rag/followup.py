@@ -237,6 +237,21 @@ def standalone_question(
     )
 
 
+def check_before_answering(question: str, pipeline, config: GenerationConfig | None) -> GenerationConfig:
+    """Everything that can be refused before any work starts: the question,
+    the pipeline's restriction to approved documents and the generation
+    settings. Returns the settings. Raises what `answer` would raise."""
+
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("Question cannot be empty.")
+
+    _require_approved_only(pipeline)
+    config = _generation_config(config, question)
+    validate_question(question, config)
+
+    return config
+
+
 def answer_in_conversation(
     question: str,
     turns: list[Turn],
