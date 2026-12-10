@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
-import type { AssistantApiError, HealthProblem } from '../api/types';
+import type { AssistantApiError, HealthProblem, Progress } from '../api/types';
 import { errorCopy, healthCopy, plural } from '../lib/format';
+import { ProgressSteps } from './ProgressSteps';
 
 export const EXAMPLE_QUESTIONS = [
   'What does a project charter contain?',
@@ -36,7 +37,14 @@ export function EmptyState({ onPick }: { onPick: (question: string) => void }) {
 // After this long, say that slowness is expected rather than a fault.
 const SLOW_AFTER_S = 10;
 
-export function LoadingState({ question, onCancel }: { question: string; onCancel: () => void }) {
+interface LoadingStateProps {
+  question: string;
+  onCancel: () => void;
+  /** What the backend last reported, when it reports anything. */
+  progress?: Progress | null;
+}
+
+export function LoadingState({ question, onCancel, progress = null }: LoadingStateProps) {
   const cancelNoteId = useId();
   const [seconds, setSeconds] = useState(0);
 
@@ -53,11 +61,15 @@ export function LoadingState({ question, onCancel }: { question: string; onCance
 
       <div className="loading__bar" aria-hidden="true" />
 
-      <p className="loading__text">
-        {seconds < SLOW_AFTER_S
-          ? 'Searching the documents and writing an answer…'
-          : 'Still working. The model can take a few minutes on a long answer.'}
-      </p>
+      {progress ? (
+        <ProgressSteps progress={progress} />
+      ) : (
+        <p className="loading__text">
+          {seconds < SLOW_AFTER_S
+            ? 'Searching the documents and writing an answer…'
+            : 'Still working. The model can take a few minutes on a long answer.'}
+        </p>
+      )}
 
       <div className="loading__foot">
         {seconds >= SLOW_AFTER_S && <span className="muted">{seconds} seconds so far</span>}
@@ -67,8 +79,9 @@ export function LoadingState({ question, onCancel }: { question: string; onCance
       </div>
 
       <p id={cancelNoteId} className="muted loading__note">
-        Stopping only stops this page waiting. The service carries on writing the answer in the background, so a
-        question asked straight afterwards may find it busy.
+        {progress?.kind === 'queued'
+          ? 'Stopping now gives up your place in line. The question is not answered.'
+          : 'Stopping only stops this page waiting. The service carries on writing the answer in the background, so a question asked straight afterwards may find it busy.'}
       </p>
     </section>
   );
@@ -108,11 +121,18 @@ function useCountdown(seconds: number): number {
   return left;
 }
 
+/** A wait in words: seconds while short, minutes once it is long. */
+function waitWords(seconds: number): string {
+  if (seconds < 120) return plural(seconds, 'second', 'seconds');
+  return `about ${plural(Math.ceil(seconds / 60), 'minute', 'minutes')}`;
+}
+
 export function ErrorState({ question, error, onRetry, headingRef }: ErrorStateProps) {
   const copy = errorCopy(error.code);
-  // The backend says how long to wait when it is busy; asking sooner would
-  // only be refused again.
-  const waitS = error.code === 'busy' ? (error.retryAfterS ?? BUSY_WAIT_FALLBACK_S) : 0;
+  // The backend says how long to wait when it is busy or the asker has
+  // reached their limit; asking sooner would only be refused again.
+  const waits = error.code === 'busy' || error.code === 'rate_limited';
+  const waitS = waits ? (error.retryAfterS ?? BUSY_WAIT_FALLBACK_S) : 0;
   const waitLeft = useCountdown(waitS);
 
   return (
@@ -132,14 +152,14 @@ export function ErrorState({ question, error, onRetry, headingRef }: ErrorStateP
         {waitS > 0 && (
           <p>
             {waitLeft > 0
-              ? `The service asked for a wait of ${plural(waitS, 'second', 'seconds')} before the next try.`
+              ? `The service asked for a wait of ${waitWords(waitS)} before the next try.`
               : 'The wait is over. You can ask again now.'}
           </p>
         )}
 
         {copy.retry && (
           <button type="button" className="button button--primary" onClick={onRetry} disabled={waitLeft > 0}>
-            {waitLeft > 0 ? `Ask again in ${waitLeft} s` : 'Ask again'}
+            {waitLeft > 0 ? `Ask again in ${waitLeft >= 120 ? `${Math.ceil(waitLeft / 60)} min` : `${waitLeft} s`}` : 'Ask again'}
           </button>
         )}
 

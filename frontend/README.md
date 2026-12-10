@@ -47,7 +47,13 @@ Other commands:
 - **Busy.** When the backend refuses a question because it is at its limit, "Ask again" is disabled for as long as the backend's `Retry-After` header says (10 seconds if the header is missing or unreadable, never more than 120).
 - **Getting ready.** While the backend is up and loading its language model, a neutral notice says so. It is not shown as a failure, and questions can still be asked.
 - **Backend unavailable.** A banner that names the cause: not running, database unreadable, no approved documents, model server down, model not installed, model cannot load, model too slow to load. A cause the page has no wording for is shown in the backend's own words.
-- **Earlier questions.** Answers from the current visit can be reopened. They are lost on reload.
+- **Follow-up questions.** With a backend that offers conversations, the questions of a visit are the turns of one conversation, created when the first is asked. A follow-up such as "explain that more simply" is read together with the earlier turns. "How this answer was found" shows what the documents were actually searched for. "New conversation" starts another.
+- **Progress.** While a question is answered the page shows its place in the queue, then the stage reached: searching, reading, writing, checking the sources. It says so when the model is asked a second time. No part of the answer is shown before it is complete, because the backend may still discard it.
+- **Rating an answer.** "Helpful" or "Not helpful", with an optional reason for the second. Pressing the chosen rating again removes it. Only an answer stored in a conversation can be rated.
+- **Copy with sources.** Copies the question, the answer and its sources as plain text, with each source's attribution and terms of use.
+- **From a retrieved passage to its source.** In "How this answer was found", a cited passage's number opens and marks its source.
+- **Limits per person.** When the backend says an asker has reached their limit, "Ask again" stays disabled for the wait it gives, shown in minutes.
+- **Earlier questions.** The turns of the current conversation can be reopened. They are lost from this page on reload; with a backend that stores conversations they remain stored there, but no screen lists them yet.
 
 ## Structure
 
@@ -60,8 +66,8 @@ src/
     sse.ts           Reads the event stream of POST /ask/events
     mock/            Mock adapter and its invented answers
     index.ts         Chooses the adapter; the only place that reads VITE_API_MODE
-  hooks/             useAssistant (asking, cancelling, history), useBackendHealth
-  components/        Composer, AnswerView, Citation, States, History, MockNotice
+  hooks/             useAssistant (asking, follow-ups, rating, cancelling), useBackendHealth
+  components/        Composer, AnswerView, AnswerActions, Citation, ProgressSteps, States, History, MockNotice
   lib/format.ts      Wording for codes the backend sends
 proxy.config.ts      How /api/... reaches the backend in `vite` and `vite preview`
 ```
@@ -135,7 +141,7 @@ Only paths under `/api/` are forwarded. The proxy sets no time limit of its own.
 
 ## The planned routes
 
-The backend's `docs/api.md` has a "Planned" section: sign-in, conversations, follow-up questions, feedback, progress events, the queue and the library. The backend has not built them. The API layer here already speaks them, so the interface can be built against the mock while the backend is written. No screen uses them yet.
+The backend's `docs/api.md` has a "Planned" section: sign-in, conversations, follow-up questions, feedback, progress events, the queue and the library. The backend has not built them. The API layer here already speaks them, so the interface can be built against the mock while the backend is written. The page uses conversations, follow-ups, progress and feedback; sign-in, the list of stored conversations, the library and the admin view have no screen yet.
 
 | Planned | In this frontend |
 |---|---|
@@ -202,8 +208,10 @@ Settings, all optional, are listed in `.env.example`.
 
 - **Never run against a live backend.** The HTTP adapter's tests use the response shapes in the backend's `docs/api.md`. Not verified: that the proxy forwards as its tests say when Vite actually runs, that a request of several minutes survives the browser and the proxy, how a cold model load looks in practice, that `Retry-After` reaches the page, and the real wording of errors.
 - **"Stop waiting" does not stop the backend.** See the open points.
-- No conversation: each question is answered on its own, as the backend does today.
-- No streaming: the answer appears whole.
+- **Follow-ups, progress and rating have only run against the mock.** The backend has not built those routes. Against today's backend the page finds no conversation route, answers each question on its own, shows the plain waiting text and offers no rating.
+- **The new parts have not been looked at in a browser.** Progress steps, the rating control and the source marking are covered by tests of behaviour, not of appearance.
+- No sign-in screen: a backend that requires a sign-in answers every request with "sign in again".
+- No answer text is streamed: the answer appears whole, by design.
 - Answers are shown as plain text. Markdown in an answer is not rendered.
 - History is kept in memory only.
 - Interface text is English only.

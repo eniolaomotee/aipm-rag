@@ -1,32 +1,70 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AssistantApiError, type AssistantAnswer, type AssistantClient } from '../api/types';
+import {
+  AssistantApiError,
+  type AssistantAnswer,
+  type AssistantClient,
+  type Feedback,
+  type Progress,
+  type Rating,
+  type WorkspaceClient,
+} from '../api/types';
 
 export interface Entry {
   id: number;
   question: string;
   answer: AssistantAnswer;
+  /** This user's rating of the answer, when it was stored and has been rated. */
+  feedback: Feedback | null;
 }
 
 export type View =
   | { status: 'idle' }
-  | { status: 'loading'; question: string }
+  /** `progress` is the last thing the backend reported, or null when it has reported nothing. */
+  | { status: 'loading'; question: string; progress: Progress | null }
   | { status: 'answered'; entry: Entry }
   | { status: 'failed'; question: string; error: AssistantApiError };
+
+/** What became of an attempt to rate an answer. */
+export type RatingState = { status: 'idle' } | { status: 'saving' } | { status: 'failed'; error: AssistantApiError };
 
 function toApiError(error: unknown): AssistantApiError {
   if (error instanceof AssistantApiError) return error;
   return new AssistantApiError('unknown', error instanceof Error ? error.message : '');
 }
 
+/** Whether the client offers conversations, feedback and progress as well as answers. */
+export function isWorkspace(client: AssistantClient): client is WorkspaceClient {
+  return typeof (client as Partial<WorkspaceClient>).createConversation === 'function';
+}
+
+/**
+ * A backend that has not built conversations answers their route with 404
+ * or 405. That is not a failure of this question: it is asked on its own.
+ */
+function saysNoConversations(error: AssistantApiError): boolean {
+  return error.code !== 'not_found' && (error.status === 404 || error.status === 405);
+}
+
 /**
  * One question at a time. Asking again, or cancelling, abandons the request
- * in flight. Answered questions are kept for this page visit only.
+ * in flight.
+ *
+ * With a client that offers conversations, the questions of a visit are the
+ * turns of one conversation, created when the first is asked, so a follow-up
+ * is understood in the light of what came before. `followUps` says whether
+ * that is so; without it each question is answered on its own and the
+ * answers are kept for this page visit only.
  */
 export function useAssistant(client: AssistantClient) {
   const [view, setView] = useState<View>({ status: 'idle' });
   const [history, setHistory] = useState<Entry[]>([]);
+  const [rating, setRating] = useState<RatingState>({ status: 'idle' });
+  const [followUps, setFollowUps] = useState(() => isWorkspace(client));
+
   const inFlight = useRef<AbortController | null>(null);
   const nextId = useRef(1);
+  const conversationId = useRef<string | null>(null);
+  const noConversations = useRef(false);
 
   const ask = useCallback(
     async (rawQuestion: string) => {
@@ -36,20 +74,52 @@ export function useAssistant(client: AssistantClient) {
       inFlight.current?.abort();
       const controller = new AbortController();
       inFlight.current = controller;
+      const { signal } = controller;
 
-      setView({ status: 'loading', question });
+      setView({ status: 'loading', question, progress: null });
+      setRating({ status: 'idle' });
 
       try {
-        const answer = await client.ask(question, { signal: controller.signal });
-        if (controller.signal.aborted) return;
+        let answer: AssistantAnswer;
 
-        const entry: Entry = { id: nextId.current++, question, answer };
+        if (isWorkspace(client)) {
+          // The conversation is created with its first question, not before:
+          // opening the page stores nothing.
+          if (conversationId.current === null && !noConversations.current) {
+            try {
+              conversationId.current = (await client.createConversation(undefined, signal)).id;
+            } catch (error) {
+              if (signal.aborted) return;
+              if (!saysNoConversations(toApiError(error))) throw error;
+              noConversations.current = true;
+              setFollowUps(false);
+            }
+          }
+
+          answer = await client.ask(question, {
+            signal,
+            conversationId: conversationId.current ?? undefined,
+            onProgress: (progress) => {
+              if (!signal.aborted) setView({ status: 'loading', question, progress });
+            },
+          });
+        } else {
+          answer = await client.ask(question, { signal });
+        }
+
+        if (signal.aborted) return;
+
+        const entry: Entry = { id: nextId.current++, question, answer, feedback: null };
         setHistory((entries) => [entry, ...entries]);
         setView({ status: 'answered', entry });
       } catch (error) {
         // Cancelled or replaced by a newer question: nothing to show.
-        if (controller.signal.aborted) return;
-        setView({ status: 'failed', question, error: toApiError(error) });
+        if (signal.aborted) return;
+
+        const failure = toApiError(error);
+        // The conversation has gone (deleted elsewhere). The next question starts another.
+        if (failure.code === 'not_found') conversationId.current = null;
+        setView({ status: 'failed', question, error: failure });
       } finally {
         if (inFlight.current === controller) inFlight.current = null;
       }
@@ -66,10 +136,49 @@ export function useAssistant(client: AssistantClient) {
   const show = useCallback((entry: Entry) => {
     inFlight.current?.abort();
     inFlight.current = null;
+    setRating({ status: 'idle' });
     setView({ status: 'answered', entry });
   }, []);
 
+  /** Leave the conversation. It stays stored; the next question starts a new one. */
+  const startOver = useCallback(() => {
+    inFlight.current?.abort();
+    inFlight.current = null;
+    conversationId.current = null;
+    setHistory([]);
+    setRating({ status: 'idle' });
+    setView({ status: 'idle' });
+  }, []);
+
+  /**
+   * Rate a stored answer, replace its rating, or remove it (`rating` null).
+   * A reason left out clears an earlier one, as the backend does.
+   */
+  const rate = useCallback(
+    async (entry: Entry, next: Rating | null, reason?: string) => {
+      const messageId = entry.answer.message_id;
+      if (!isWorkspace(client) || !messageId) return;
+
+      setRating({ status: 'saving' });
+
+      try {
+        const feedback =
+          next === null
+            ? (await client.clearFeedback(messageId), null)
+            : await client.setFeedback(messageId, next, reason?.trim() || undefined);
+
+        const rated = (candidate: Entry): Entry => (candidate.id === entry.id ? { ...candidate, feedback } : candidate);
+        setHistory((entries) => entries.map(rated));
+        setView((current) => (current.status === 'answered' ? { status: 'answered', entry: rated(current.entry) } : current));
+        setRating({ status: 'idle' });
+      } catch (error) {
+        setRating({ status: 'failed', error: toApiError(error) });
+      }
+    },
+    [client],
+  );
+
   useEffect(() => () => inFlight.current?.abort(), []);
 
-  return { view, history, ask, cancel, show };
+  return { view, history, ask, cancel, show, startOver, rate, rating, followUps };
 }

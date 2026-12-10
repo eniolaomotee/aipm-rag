@@ -773,6 +773,174 @@ select {
   white-space: nowrap;
 }
 
+.history__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm) var(--space-md);
+}
+
+/* --- Progress ------------------------------------------------------------ */
+
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.progress__queue {
+  font-family: var(--font-read);
+  color: var(--ink);
+}
+
+.progress__steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.progress__step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  font-family: var(--font-read);
+  color: var(--ink-soft);
+  transition: color 200ms var(--ease-out);
+}
+
+.progress__step--current {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* An empty ring, a ring being drawn, a filled disc: readable without colour. */
+.progress__mark {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  border: 1.5px solid var(--rule-strong);
+  transition:
+    background-color 200ms var(--ease-out),
+    border-color 200ms var(--ease-out);
+}
+
+.progress__step--done .progress__mark {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.progress__step--current .progress__mark {
+  border-color: var(--accent);
+  border-top-color: transparent;
+  animation: turn 0.9s linear infinite;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- Answer actions ------------------------------------------------------ */
+
+.button--small {
+  padding: 0.3125rem 0.75rem;
+  font-size: var(--text-xs);
+}
+
+.button[aria-pressed='true'] {
+  background: var(--accent-wash);
+  border-color: var(--accent);
+  color: var(--accent-strong);
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  max-width: var(--measure);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--rule);
+}
+
+.actions__row,
+.rating__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+}
+
+.rating {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.rating__ask {
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.rating__error {
+  font-size: var(--text-sm);
+  color: var(--error);
+}
+
+.rating__reason {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  font-size: var(--text-sm);
+}
+
+.rating__reason label {
+  font-weight: 700;
+}
+
+.rating__reason textarea {
+  width: 100%;
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--rule-strong);
+  border-radius: 0.375rem;
+  background: var(--paper);
+  resize: vertical;
+}
+
+.rating__reason-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-md);
+}
+
+/* A cited passage in the list of retrieved ones opens its source. */
+button.chunk-id {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+button.chunk-id:hover {
+  background: color-mix(in oklch, var(--accent) 18%, var(--paper));
+}
+
+.source--shown {
+  background: var(--accent-wash);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.source:focus {
+  outline: none;
+}
+
+.source:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
