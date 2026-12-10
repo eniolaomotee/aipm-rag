@@ -59,7 +59,9 @@ All code is under `src/aipm_rag/`.
 | `serving.py` | Read-only access to `aipm_rag_knowledge`, restricted to approved documents |
 | `assistant.py` | Retrieve, generate, check citations, build sources |
 | `api.py` | The HTTP API: request and response shapes, error codes, readiness |
-| `app_models.py` | Tables of the application database: users, conversations, messages, feedback |
+| `app_models.py` | Tables of the application database: users, conversations, messages, feedback, invites, sign-in links, sessions |
+| `sign_in_store.py` | Invites, single-use sign-in links and sessions, stored as hashes. Not yet used by the API |
+| `sign_in_email.py` | Sending the sign-in link: an interface, an SMTP sender, and a development sender that writes the link to the log |
 | `app_database.py` | Access to the application database: refused names, the application role's check, the readiness check |
 | `app_store.py` | What the API reads and writes in the application database, scoped to the owner; the one exception is the admin's feedback list, which selects no identity |
 | `api_conversations.py` | The conversation routes |
