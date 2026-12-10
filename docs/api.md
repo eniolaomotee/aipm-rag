@@ -37,6 +37,7 @@ Settings, in addition to those of [the assistant](assistant.md#ollama) and [the 
 | `AIPM_API_MAX_QUEUE` | `8` | Questions that may wait. One more is refused with `busy`. `0`: no queue, refuse at once. |
 | `AIPM_API_RATE_LIMIT` | `20` | Questions one user may ask per period. `0` turns the limit off. |
 | `AIPM_API_RATE_PERIOD_S` | `3600` | The period, in seconds. |
+| `AIPM_API_DAILY_LIMIT` | `100` | Questions one user may ask in any 24 hours, beside the limit above. `0` turns it off. |
 | `AIPM_API_CORS_ORIGINS` | none | Comma-separated origins a browser may call from, for example `http://localhost:5173`. |
 
 ## Contract
@@ -540,7 +541,7 @@ A question on `POST /ask` or `POST /ask/events` is answered at once if one of th
 - `POST /ask/events` reports the position with `queued` events.
 - When `AIPM_API_MAX_QUEUE` questions are already waiting, one more is refused with `busy`.
 - **One question per user at a time.** A user with a question waiting or being answered may not send another: `question_in_progress`. This also keeps the turns of a conversation in order. While it lasts, the conversation it belongs to cannot be deleted either.
-- **A limit per user.** Each user may ask `AIPM_API_RATE_LIMIT` questions in any `AIPM_API_RATE_PERIOD_S` seconds. One over is refused with `rate_limited`, with a `Retry-After` header saying after how many seconds one more is accepted.
+- **A limit per user.** Each user may ask `AIPM_API_RATE_LIMIT` questions in any `AIPM_API_RATE_PERIOD_S` seconds, and `AIPM_API_DAILY_LIMIT` in any 24 hours; when both are used up, `Retry-After` is the longer wait, which can be hours. One over is refused with `rate_limited`, with a `Retry-After` header saying after how many seconds one more is accepted.
 
 | Status | `code` | Meaning | Retry? |
 |---|---|---|---|
@@ -828,6 +829,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-10 | Limits for open sign-in. No route, shape, status or code changes. Made explicit: `rate_limited` from the question routes can now carry a `Retry-After` of up to 24 hours (a daily limit per user beside the hourly one); the server sends a bounded number of sign-in emails a day, and when that is reached `POST /auth/links` still answers 202 and no email is sent. | #89 |
 | 2026-12-10 | **Who may sign in changed after it was built: anyone with an email address, not only invited addresses.** No route, shape, status or code changes. `POST /auth/links` now sends a link to any well-formed address that has not been shut out; a revoked invite shuts its address out; an invite is no longer needed to sign in. Invitation only remains a server setting. | #85 |
 | 2026-12-10 | Invite sign-in built as specified. Made explicit, not changed: `DELETE /auth/sessions/current` answers 503 `storage_unavailable` when the session could not be ended; `rate_limited` from the sign-in routes has its own message; `POST /auth/sessions` and a refused link carry `Cache-Control: no-store`. | the invite sign-in pull request |
 | 2026-12-10 | **Sign-in changed after it was built: Microsoft Entra ID tokens are replaced by invite-only email links.** Added: `POST /auth/links`, `POST /auth/sessions`, `DELETE /auth/sessions/current`, `POST`, `GET /admin/invites`, `DELETE /admin/invites/{id}`; codes `invalid_link`, `invite_exists`, `invite_not_found`; `rate_limited` also for the sign-in routes. Withdrawn: `auth_unavailable`; access by tenant and domain; the rule that no route takes an email address, replaced by the rule that `POST /auth/links` answers identically for every address. Changed in meaning, not in shape: the bearer token is a session token issued by this API; `forbidden` now only means a student on an admin route; `GET /me` returns `name` as null; routes that need a session can answer `storage_unavailable`. Unchanged: `GET /me`'s shape, the user's stable identifier, the two roles, `unauthenticated` and `forbidden` and their messages, and every other route. | the invite sign-in contract pull request |

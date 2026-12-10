@@ -31,6 +31,8 @@ MODE_SETTING = "AIPM_AUTH_MODE"
 ADMIN_EMAILS_SETTING = "AIPM_AUTH_ADMIN_EMAILS"
 LINK_BASE_URL_SETTING = "AIPM_AUTH_LINK_BASE_URL"
 SESSION_HOURS_SETTING = "AIPM_AUTH_SESSION_HOURS"
+LINKS_PER_DAY_SETTING = "AIPM_AUTH_MAX_LINKS_PER_DAY"
+NEW_LINKS_PER_DAY_SETTING = "AIPM_AUTH_MAX_NEW_ADDRESS_LINKS_PER_DAY"
 
 # Settings of the Microsoft sign-in this replaced. They do nothing now.
 REMOVED_SETTINGS = (
@@ -49,6 +51,13 @@ ADMIN = "admin"
 
 DEFAULT_SESSION_HOURS = 7 * 24
 MAX_SESSION_HOURS = 30 * 24
+
+# Sign-in emails the server will send in any 24 hours, to everyone and to
+# addresses that have never signed in. Below what a free mail account may
+# send in a day. 0 means no cap.
+DEFAULT_LINKS_PER_DAY = 300
+DEFAULT_NEW_LINKS_PER_DAY = 100
+MAX_LINKS_PER_DAY = 1_000_000
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
@@ -115,6 +124,9 @@ class AuthSettings:
     # The page a sign-in link opens. The link is this plus `#token=...`.
     link_base_url: str = ""
     session_lifetime: timedelta = timedelta(hours=DEFAULT_SESSION_HOURS)
+    # Caps on sign-in emails per 24 hours; 0 is no cap. See api_sign_in.
+    links_per_day: int = DEFAULT_LINKS_PER_DAY
+    new_address_links_per_day: int = DEFAULT_NEW_LINKS_PER_DAY
 
     @property
     def enforced(self) -> bool:
@@ -173,7 +185,26 @@ class AuthSettings:
                 f"{MAX_SESSION_HOURS}."
             )
 
+        caps = {}
+
+        for field, name, default in (
+            ("links_per_day", LINKS_PER_DAY_SETTING, DEFAULT_LINKS_PER_DAY),
+            ("new_address_links_per_day", NEW_LINKS_PER_DAY_SETTING, DEFAULT_NEW_LINKS_PER_DAY),
+        ):
+            raw = os.environ.get(name, "").strip()
+
+            try:
+                caps[field] = int(raw) if raw else default
+            except ValueError:
+                caps[field] = -1
+
+            if not 0 <= caps[field] <= MAX_LINKS_PER_DAY:
+                raise AuthConfigurationError(
+                    f"{name} must be a whole number from 0 (no cap) to {MAX_LINKS_PER_DAY}."
+                )
+
         settings = cls(
+            **caps,
             mode=mode,
             admin_emails=_listed(ADMIN_EMAILS_SETTING),
             link_base_url=os.environ.get(LINK_BASE_URL_SETTING, "").strip(),

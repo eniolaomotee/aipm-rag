@@ -80,15 +80,15 @@ On 2026-12-10 the owner decided that anyone with an email address may use the as
 |---|---|
 | 1 | "Someone who is not invited uses the service" is no longer a threat but the intent. A session still requires control of a mailbox, so every user is an address that can be shut out, limited and counted. |
 | 2 | There is no invite list to find out about. The response is still the same for every address, so whether an address has been shut out cannot be learned from it. |
-| 9 | **Weaker.** The server now emails any well-formed address. The limits (3 per address, 10 per client, per 15 minutes, in one process's memory) bound what one client can send, not what many clients can. See the residual risks. |
+| 9 | **Weaker, and bounded.** The server now emails any well-formed address. The limits per address and per client (3 and 10 per 15 minutes) bound one client; daily caps bound everyone together: `AIPM_AUTH_MAX_LINKS_PER_DAY` in total and `AIPM_AUTH_MAX_NEW_ADDRESS_LINKS_PER_DAY` to addresses that have never signed in. Made-up addresses can only spend the second, so returning users and admins still get their links, and the mail provider's allowance is never exceeded. |
 | 11 | A person is shut out by a revoked invite, which ends their sessions and links at once and is checked at every request. It shuts out an address, not a person: they can return with another address. |
 | 12 | Unchanged, and it matters more: signing in never makes anyone an admin. The role comes from the server's admin list only. |
-| 23 | **Weaker.** "The invite list bounds who can enter the queue" no longer holds. One person with many addresses is many users to the per-user limits; only the bounded queue and `AIPM_API_MAX_CONCURRENT` protect the model. |
+| 23 | **Weaker, and bounded.** "The invite list bounds who can enter the queue" no longer holds. Each user is limited per hour and per day (`AIPM_API_DAILY_LIMIT`), and new users per day are limited by the email cap for new addresses, so the most questions outsiders can cause in a day is the product of the two. The bounded queue and `AIPM_API_MAX_CONCURRENT` still protect the model from moment to moment. |
 
 Additional residual risks in this mode, accepted by the owner's decision:
 
 - **Anyone who can reach the server can use the model's time**, and the corpus's answers, at no cost to them but a mailbox.
-- **The link route can be used to send unwanted email and to exhaust the mail provider's allowance**, which stops sign-in for everyone until it resets. There is no CAPTCHA and no global cap on links.
+- **The link route can be used to send a bounded number of unwanted emails, and to use up the day's budget for new addresses**, which stops new sign-ups, and only those, until it frees. There is no CAPTCHA (the owner chose not to add one yet). The caps are in one process's memory and reset on restart.
 - **The `users` table grows with every address that signs in**, and nothing removes users.
 - **No restriction to a school's addresses exists.** If that is wanted later it is a new setting, not a use of this one.
 

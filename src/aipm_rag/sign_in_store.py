@@ -288,6 +288,16 @@ def _end_everything(session, email: str) -> None:
 # --- Links ------------------------------------------------------------------------
 
 
+def has_signed_in(SessionLocal: sessionmaker | None, email: str) -> bool:
+    """Whether a user is stored for this address: it has signed in before."""
+
+    try:
+        with _sessions(SessionLocal)() as session:
+            return session.execute(select(exists().where(UserDB.email == email))).scalar_one()
+    except SQLAlchemyError as error:
+        raise StorageUnavailable() from error
+
+
 def create_link(
     SessionLocal: sessionmaker | None,
     email: str,

@@ -176,6 +176,47 @@ def test_the_rate_limit_counts_accepted_questions_within_the_period():
     assert refused.value.retry_after_s == 20
 
 
+def test_the_daily_limit_counts_questions_over_24_hours_beside_the_hourly_one():
+    clock = Clock()
+    queue = QuestionQueue(
+        max_concurrent=5, max_queue=0, rate_limit=2, rate_period_s=3600, clock=clock, daily_limit=3,
+    )
+
+    queue.join("alice").release()
+    queue.join("alice").release()
+    with pytest.raises(RateLimited) as refused:
+        queue.join("alice")
+    assert refused.value.retry_after_s == 3600          # the hourly limit
+
+    clock.now += 3600
+    queue.join("alice").release()                       # third of the day
+    clock.now += 3600
+    # The hour is clear again, the day is not: the wait is until the first
+    # question is 24 hours old.
+    with pytest.raises(RateLimited) as refused:
+        queue.join("alice")
+    assert refused.value.retry_after_s == 24 * 3600 - 7200
+    # A refused question was not counted, and someone else has their own day.
+    queue.join("bob").release()
+
+    clock.now += 24 * 3600 - 7200
+    queue.join("alice").release()
+
+
+def test_the_daily_limit_works_without_an_hourly_one_and_zero_turns_it_off():
+    clock = Clock()
+    only_daily = QuestionQueue(max_concurrent=5, max_queue=0, rate_limit=0, clock=clock, daily_limit=1)
+
+    only_daily.join("alice").release()
+    with pytest.raises(RateLimited) as refused:
+        only_daily.join("alice")
+    assert refused.value.retry_after_s == 24 * 3600
+
+    unlimited = QuestionQueue(max_concurrent=5, max_queue=0, rate_limit=0, daily_limit=0)
+    for _ in range(50):
+        unlimited.join("alice").release()
+
+
 def test_a_refused_question_does_not_count_towards_the_rate():
     clock = Clock()
     queue = QuestionQueue(max_concurrent=1, max_queue=0, rate_limit=2, rate_period_s=60, clock=clock)
@@ -256,12 +297,27 @@ def test_many_threads_never_exceed_the_limit_and_all_get_their_turn():
 
 
 def test_the_defaults(monkeypatch):
-    for name in ("AIPM_API_MAX_CONCURRENT", "AIPM_API_MAX_QUEUE", "AIPM_API_RATE_LIMIT", "AIPM_API_RATE_PERIOD_S"):
+    for name in ("AIPM_API_MAX_CONCURRENT", "AIPM_API_MAX_QUEUE", "AIPM_API_RATE_LIMIT",
+                 "AIPM_API_RATE_PERIOD_S", "AIPM_API_DAILY_LIMIT"):
         monkeypatch.delenv(name, raising=False)
 
     queue = api.question_queue()
 
     assert (queue.max_concurrent, queue.max_queue, queue.rate_limit, queue.rate_period_s) == (2, 8, 20, 3600)
+    assert queue.daily_limit == 100
+
+
+def test_the_daily_limit_is_read_from_the_environment_and_must_be_a_number(monkeypatch):
+    monkeypatch.setenv("AIPM_API_DAILY_LIMIT", "7")
+    assert api.question_queue().daily_limit == 7
+
+    monkeypatch.setenv("AIPM_API_DAILY_LIMIT", "0")
+    assert api.question_queue().daily_limit == 0
+
+    for bad in ("-1", "many", "2.5"):
+        monkeypatch.setenv("AIPM_API_DAILY_LIMIT", bad)
+        with pytest.raises(api.AssistantConfigurationError, match="AIPM_API_DAILY_LIMIT"):
+            api.question_queue()
 
 
 @pytest.mark.parametrize(
@@ -412,6 +468,19 @@ def test_a_user_over_the_rate_limit_is_refused_with_the_time_to_wait(pipeline, a
     assert 590 <= int(refused.headers["Retry-After"]) <= 600
     assert len(served.model.calls) == 2
     # Each user has their own count.
+    assert served.ask(BOB).status_code == 200
+
+
+def test_a_user_over_the_daily_limit_is_refused_until_the_day_has_passed(pipeline, app_sessions, monkeypatch):  # noqa: F811
+    served = Api(pipeline, app_sessions, monkeypatch, AIPM_API_RATE_LIMIT=0, AIPM_API_DAILY_LIMIT=2)
+    served.model.release.set()
+
+    assert [served.ask(ALICE).status_code for _ in range(2)] == [200, 200]
+    refused = served.ask(ALICE)
+
+    assert refused.status_code == 429 and refused.json()["error"]["code"] == "rate_limited"
+    assert 24 * 3600 - 60 <= int(refused.headers["Retry-After"]) <= 24 * 3600
+    assert len(served.model.calls) == 2
     assert served.ask(BOB).status_code == 200
 
 
