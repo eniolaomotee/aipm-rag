@@ -78,6 +78,13 @@ def development_environment(monkeypatch, request):
 
     monkeypatch.setenv("AIPM_EMAIL_MODE", "log")
 
+    # Answers are not kept and given again unless a test is about that:
+    # most tests ask one question many times and mean each to be answered.
+    if request.module.__name__ != "test_answer_cache":
+        monkeypatch.setenv("AIPM_API_CACHE_TTL_S", "0")
+    else:
+        monkeypatch.delenv("AIPM_API_CACHE_TTL_S", raising=False)
+
     # The model is Ollama, or whatever client a test passes in, unless a test
     # sets a provider itself. Whatever this machine's `.env` says about a
     # hosted provider is ignored: no test calls one.

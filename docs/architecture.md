@@ -72,6 +72,7 @@ All code is under `src/aipm_rag/`.
 | `followup.py` | Rewrites a follow-up into a self-contained question, then answers it as a first question |
 | `auth.py` | Sign-in: whose session a request carries, and with which role |
 | `model_provider.py` | Which model answers: Ollama, or any provider with an OpenAI-compatible API, chosen by a setting |
+| `answer_cache.py` | Answers to identical first questions, kept in the application database and given again without a model call |
 | `api_sign_in.py` | The routes: ask for a link, exchange it, sign out, and manage invites; the limits on asking |
 | `aipm_generation/` (separate package) | Prompt, model client, output validation; see its `NOTICE.md` |
 

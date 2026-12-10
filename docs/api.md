@@ -39,6 +39,7 @@ Settings, in addition to those of [the assistant](assistant.md#ollama) and [the 
 | `AIPM_API_RATE_PERIOD_S` | `3600` | The period, in seconds. |
 | `AIPM_API_DAILY_LIMIT` | `100` | Questions one user may ask in any 24 hours, beside the limit above. `0` turns it off. |
 | `AIPM_MODEL_PROVIDER` | `ollama` | Which model answers: `ollama`, or `openai` for any provider with an OpenAI-compatible API. See [model-provider.md](model-provider.md). |
+| `AIPM_API_CACHE_TTL_S` | `86400` | How long the answer to a first question is kept and given again for an identical question. `0` turns it off. See [answer-cache.md](answer-cache.md). |
 | `AIPM_API_CORS_ORIGINS` | none | Comma-separated origins a browser may call from, for example `http://localhost:5173`. |
 
 ## Contract
@@ -830,6 +831,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-10 | Answer cache. No route, shape, status or code changes. Made explicit: an identical first question may be answered from a kept answer; on `POST /ask/events` its stream is `searching` then `answer` with no other stage; it does not count towards the per-user limits and is not refused as `busy`. | #95 |
 | 2026-12-10 | Limits for open sign-in. No route, shape, status or code changes. Made explicit: `rate_limited` from the question routes can now carry a `Retry-After` of up to 24 hours (a daily limit per user beside the hourly one); the server sends a bounded number of sign-in emails a day, and when that is reached `POST /auth/links` still answers 202 and no email is sent. | #89 |
 | 2026-12-10 | **Who may sign in changed after it was built: anyone with an email address, not only invited addresses.** No route, shape, status or code changes. `POST /auth/links` now sends a link to any well-formed address that has not been shut out; a revoked invite shuts its address out; an invite is no longer needed to sign in. Invitation only remains a server setting. | #85 |
 | 2026-12-10 | Invite sign-in built as specified. Made explicit, not changed: `DELETE /auth/sessions/current` answers 503 `storage_unavailable` when the session could not be ended; `rate_limited` from the sign-in routes has its own message; `POST /auth/sessions` and a refused link carry `Cache-Control: no-store`. | the invite sign-in pull request |

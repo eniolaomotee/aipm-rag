@@ -34,6 +34,7 @@ The serving role, its grants and `aipm_rag.serving` are unchanged by any of this
 | `invites` | An address that may sign in. Revoking sets a time and keeps the row; at most one invite per address is in force. |
 | `sign_in_links` | A link that was emailed and not yet used: the address, the SHA-256 hash of the link's token, and when it expires. Using a link deletes its row. |
 | `sessions` | A signed-in browser: the user, the SHA-256 hash of the session token, and when it expires. Signing out or revoking the invite deletes it. |
+| `answer_cache` | An answer to a first question, kept to be given again: a SHA-256 key, the answer, when it expires and how often it was given. No question text and no user. See [answer-cache.md](answer-cache.md). |
 
 No token is stored in any of these, only its hash, so a copy of the database signs nobody in. The last three tables are written by `aipm_rag.sign_in_store`; see [sign-in.md](sign-in.md).
 
@@ -85,7 +86,7 @@ GRANT USAGE ON SCHEMA public TO aipm_app;
 
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON users, conversations, messages, feedback,
-       invites, sign_in_links, sessions TO aipm_app;
+       invites, sign_in_links, sessions, answer_cache TO aipm_app;
 
 -- Read only: the API checks that the database has been migrated.
 GRANT SELECT ON alembic_version TO aipm_app;
@@ -106,6 +107,20 @@ uv run alembic -c alembic_app.ini upgrade head
 ```sql
 GRANT SELECT, INSERT, UPDATE, DELETE ON invites, sign_in_links, sessions TO aipm_app;
 ```
+
+### Upgrading a database made before the answer cache
+
+The migration adds the table `answer_cache` and a column `messages.cache_key`. As the owner of the database, not as `aipm_app`:
+
+```
+uv run alembic -c alembic_app.ini upgrade head
+```
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON answer_cache TO aipm_app;
+```
+
+The server checks at startup that the role holds these rights and does not start in production without them.
 
 ### 3. Configure the API
 

@@ -77,6 +77,7 @@ from aipm_rag.app_store import (
     get_conversation,
     remember_user,
 )
+from aipm_rag.answer_cache import AnswerCache, CacheConfigurationError, cache_key, ttl_from_env
 from aipm_rag.api_sign_in import PUBLIC_PATHS, InvalidEmail, TooManyAttempts
 from aipm_rag.api_sign_in import register as register_sign_in
 from aipm_rag.model_provider import ALLOW_EXTERNAL_SETTING, ModelProviderConfigurationError
@@ -112,6 +113,8 @@ DEFAULT_MAX_QUEUE = 8
 # Questions one user may ask per period. 0: no limit.
 DEFAULT_RATE_LIMIT = 20
 DEFAULT_RATE_PERIOD_S = 3600
+# How long the count of searchable documents is trusted, for the answer cache.
+CORPUS_MEMO_S = 15.0
 # Questions one user may ask in any 24 hours. Sign-in is open to anyone, so
 # this is what one address can cost.
 DEFAULT_DAILY_LIMIT = 100
@@ -522,6 +525,45 @@ def create_app(
 
     questions = question_queue()
 
+    try:
+        cache_ttl_s = ttl_from_env()
+    except CacheConfigurationError as error:
+        raise AssistantConfigurationError(str(error)) from error
+
+    def answer_cache(request: Request) -> AnswerCache:
+        # Built per use: the storage may only exist once the server has started.
+        return AnswerCache(request.app.state.storage, cache_ttl_s)
+
+    # What can be searched, as part of a cache key: looked up at most every
+    # few seconds, so that a cached answer costs one read, not two.
+    corpus_seen: dict = {}
+
+    def searchable_now(request: Request):
+        if time.monotonic() - corpus_seen.get("at", float("-inf")) > CORPUS_MEMO_S:
+            corpus_seen["corpus"] = list(searchable_corpus(request.app.state.pipeline.SessionLocal))
+            corpus_seen["at"] = time.monotonic()
+
+        return corpus_seen["corpus"]
+
+    def kept_answer(body: AskRequest, turns: list, request: Request):
+        """-> (key, answer). The key under which this question's answer is
+        kept, and the answer if it is there. (None, None) for a follow-up,
+        and whenever the cache cannot be used: the question is then answered
+        the ordinary way."""
+
+        cache = answer_cache(request)
+
+        if turns or not cache.enabled:
+            return None, None
+
+        try:
+            key = cache_key(body.question, body.k, settings, searchable_now(request))
+        except SQLAlchemyError as error:
+            logger.warning("cache: the corpus could not be read (%s)", type(error).__name__)
+            return None, None
+
+        return key, cache.get(key)
+
     def asker(request: Request):
         """Who a question is counted against: the verified account. None with
         sign-in disabled, where everyone is the same local developer and the
@@ -693,7 +735,7 @@ def create_app(
 
         return conversation_id, user, earlier_turns(get_conversation(storage, user.id, conversation_id))
 
-    def complete(body: AskRequest, storage, conversation_id, user, result, retrieval_query) -> dict:
+    def complete(body: AskRequest, storage, conversation_id, user, result, retrieval_query, kept_as=None) -> dict:
         """The response body, stored first when the question continues a
         conversation. If it cannot be stored it is not returned, so the page
         and the conversation never differ."""
@@ -711,7 +753,7 @@ def create_app(
 
         message_id = append_turn(
             storage, user.id, conversation_id, body.question.strip(),
-            result.answer, retrieval_query, response,
+            result.answer, retrieval_query, response, cache_key=kept_as,
         )
 
         return response(message_id)
@@ -729,15 +771,16 @@ def create_app(
 
         return status, code, message
 
-    def log_answer(route: str, request_id: str, body: AskRequest, started: float, result, turns, in_conversation):
+    def log_answer(route: str, request_id: str, body: AskRequest, started: float, result, turns,
+                   in_conversation, cache: str = "off"):
         # The question and the answer are not logged.
         logger.info(
             "%s request_id=%s status=200 evidence=%s k=%s retrieved=%s sources=%s "
-            "turn=%s rewritten=%s duration_ms=%.0f",
+            "turn=%s rewritten=%s duration_ms=%.0f cache=%s",
             route, request_id, result.evidence_level, body.k,
             len(result.retrieved_chunk_ids), len(result.sources),
             len(turns) + 1 if in_conversation else "-", bool(turns),
-            (time.monotonic() - started) * 1000,
+            (time.monotonic() - started) * 1000, cache,
         )
 
     # A plain function, so FastAPI runs it on a worker thread: retrieval and
@@ -760,28 +803,40 @@ def create_app(
             # A question that would be refused anyway is refused before it
             # takes a place or counts towards the asker's limit.
             check_before_answering(body.question, request.app.state.searches, settings)
-            # Refused here, or given a place. Then wait for the turn: the
-            # position is not visible on this route.
-            ticket = questions.join(asker(request), conversation_id)
+            # An identical first question answered before is answered from
+            # what was kept: no place in the queue, no search, no model.
+            kept_as, result = kept_answer(body, turns, request)
+            from_cache = result is not None
 
-            try:
-                ticket.wait()
-                # With no earlier turns this is `answer(question, ...)` and
-                # nothing more. With some, the question is first rewritten
-                # to stand on its own; the answer never sees the history.
-                result, retrieval_query = answer_in_conversation(
-                    body.question,
-                    turns,
-                    request.app.state.searches,
-                    body.k,
-                    config=settings,
-                    client=client,
-                )
-            finally:
-                ticket.release()
+            if from_cache:
+                retrieval_query = body.question
+            else:
+                # Refused here, or given a place. Then wait for the turn: the
+                # position is not visible on this route.
+                ticket = questions.join(asker(request), conversation_id)
+
+                try:
+                    ticket.wait()
+                    # With no earlier turns this is `answer(question, ...)` and
+                    # nothing more. With some, the question is first rewritten
+                    # to stand on its own; the answer never sees the history.
+                    result, retrieval_query = answer_in_conversation(
+                        body.question,
+                        turns,
+                        request.app.state.searches,
+                        body.k,
+                        config=settings,
+                        client=client,
+                    )
+                finally:
+                    ticket.release()
+
+                if kept_as is not None:
+                    answer_cache(request).put(kept_as, result)
 
             payload = complete(
-                body, request.app.state.storage, conversation_id, user, result, retrieval_query
+                body, request.app.state.storage, conversation_id, user, result, retrieval_query,
+                kept_as=kept_as,
             )
         except Exception as error:
             status, code, message = log_failure("ask", request_id, body, started, error)
@@ -789,7 +844,10 @@ def create_app(
                 request, status, code, message, getattr(error, "retry_after_s", None)
             )
 
-        log_answer("ask", request_id, body, started, result, turns, conversation_id is not None)
+        log_answer(
+            "ask", request_id, body, started, result, turns, conversation_id is not None,
+            cache="off" if kept_as is None else "hit" if from_cache else "miss",
+        )
 
         return payload
 
@@ -821,6 +879,25 @@ def create_app(
         try:
             conversation_id, user, turns = prepare(body, request)
             checked = check_before_answering(body.question, searches, settings)
+
+            kept_as, kept = kept_answer(body, turns, request)
+
+            if kept is not None:
+                # Answered before: the stream is the search stage and the
+                # answer. Nothing is searched and no model is asked.
+                payload = complete(
+                    body, storage, conversation_id, user, kept, body.question, kept_as=kept_as
+                )
+                log_answer(
+                    "ask_events", request_id, body, started, kept, turns,
+                    conversation_id is not None, cache="hit",
+                )
+
+                return StreamingResponse(
+                    iter([sse("stage", {"stage": SEARCHING, "attempt": 1}), sse("answer", payload)]),
+                    media_type="text/event-stream",
+                    headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+                )
 
             if client is not None:
                 model = client
@@ -874,7 +951,12 @@ def create_app(
                 finally:
                     ticket.release()
 
-                payload = complete(body, storage, conversation_id, user, result, retrieval_query)
+                if kept_as is not None:
+                    AnswerCache(storage, cache_ttl_s).put(kept_as, result)
+
+                payload = complete(
+                    body, storage, conversation_id, user, result, retrieval_query, kept_as=kept_as
+                )
             except Exception as error:
                 status, code, message = log_failure("ask_events", request_id, body, started, error)
                 events.put(
@@ -888,7 +970,8 @@ def create_app(
                 )
             else:
                 log_answer(
-                    "ask_events", request_id, body, started, result, turns, conversation_id is not None
+                    "ask_events", request_id, body, started, result, turns, conversation_id is not None,
+                    cache="off" if kept_as is None else "miss",
                 )
                 # The only event that carries answer text, and the last.
                 events.put(sse("answer", payload))
@@ -936,6 +1019,7 @@ def create_app(
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
 
+    app.state.answer_cache = answer_cache
     register_conversations(app)
     register_feedback(app)
     register_library(app)

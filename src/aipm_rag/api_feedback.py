@@ -10,6 +10,7 @@ wrote. It checks the role on every call, and what it returns says nothing
 about who wrote it: see `app_store.list_feedback`.
 """
 
+import logging
 from typing import Literal
 
 from fastapi import FastAPI, Query, Request, Response
@@ -18,6 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from aipm_rag.api_conversations import DEFAULT_PAGE, MAX_PAGE, current_user, feedback_body, timestamp
 from aipm_rag.app_models import REASON_MAX_LENGTH
 from aipm_rag.app_store import (
+    StorageUnavailable,
+    answer_cache_key,
     FeedbackEntry,
     MessageNotFound,
     as_uuid,
@@ -26,6 +29,8 @@ from aipm_rag.app_store import (
     set_feedback,
 )
 from aipm_rag.auth import Forbidden
+
+logger = logging.getLogger(__name__)
 
 
 class SetFeedback(BaseModel):
@@ -88,6 +93,16 @@ def answer_without_identifiers(answer):
     return {key: value for key, value in answer.items() if key not in ANSWER_IDENTIFIERS}
 
 
+def forget_cached_answer(request: Request, message_id) -> None:
+    try:
+        key = answer_cache_key(request.app.state.storage, message_id)
+    except StorageUnavailable:
+        return
+
+    if key and request.app.state.answer_cache(request).forget(key):
+        logger.info("cache: an answer was removed after a thumbs-down request_id=%s", request.state.request_id)
+
+
 def register(app: FastAPI) -> None:
     """Add the feedback routes to `app`, directly, as the conversation routes are."""
 
@@ -98,9 +113,14 @@ def register(app: FastAPI) -> None:
         identifier = message_id_of(message_id)
         user = current_user(request)
 
-        return feedback_body(
-            set_feedback(request.app.state.storage, user.id, identifier, body.rating, body.reason)
-        )
+        stored = set_feedback(request.app.state.storage, user.id, identifier, body.rating, body.reason)
+
+        if body.rating == "down":
+            # An answer someone found wrong is not given to the next person
+            # who asks the same thing. Best effort: the rating stands either way.
+            forget_cached_answer(request, identifier)
+
+        return feedback_body(stored)
 
 
     @app.delete("/messages/{message_id}/feedback", status_code=204)
