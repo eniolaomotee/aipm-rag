@@ -20,7 +20,7 @@ The system answers questions about ingested documents. Ingestion, retrieval, gen
 | Feedback: rate an answer; admin-only list without identities | Built |
 | Progress events (`POST /ask/events`): stages only, never answer text | Built; checked once with the real model |
 | Bounded queue, one question per user, per-user rate limit | Built; limits are proposals until the deployment hardware is chosen; see [api.md](api.md#concurrency) |
-| Library | Planned; contract in [api.md](api.md#planned) |
+| Library: the approved documents, their attribution and terms | Built; see [api.md](api.md#get-documents) |
 | Generation evaluation (answers, support, citations) | Framework built; one run with `gemma4:e2b-it-qat`; see [generation-evaluation.md](generation-evaluation.md) |
 | End-to-end evaluation | Planned (Stage 5) |
 
@@ -64,6 +64,7 @@ All code is under `src/aipm_rag/`.
 | `app_store.py` | What the API reads and writes in the application database, scoped to the owner; the one exception is the admin's feedback list, which selects no identity |
 | `api_conversations.py` | The conversation routes |
 | `api_feedback.py` | The feedback routes and the admin check |
+| `api_library.py` | `GET /documents`: one read-only query over the knowledge database |
 | `api_queue.py` | Who may ask now, who waits and who is refused: slots, the queue, one question per user, the rate limit |
 | `api_progress.py` | Progress events: stages observed around the model client, and an Ollama client that reports the first token |
 | `followup.py` | Rewrites a follow-up into a self-contained question, then answers it as a first question |

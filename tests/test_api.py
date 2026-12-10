@@ -814,6 +814,8 @@ def test_the_api_has_no_route_that_changes_the_documents(pipeline):
         ("PUT", "/messages/{message_id}/feedback"),
         ("DELETE", "/messages/{message_id}/feedback"),
         ("GET", "/admin/feedback"),
+        # The approved documents, read through the read-only connection.
+        ("GET", "/documents"),
         # Served here because sign-in is disabled in these tests.
         ("GET", "/openapi.json"),
         ("GET", "/docs"),
