@@ -229,7 +229,7 @@ History shapes the question. It cannot supply the answer, but:
 
 For all three, the question that was actually searched for is returned as `retrieval_query` and stored with the answer, so a rewrite is never silent. If the model returns no usable question after all attempts, the request fails with `invalid_model_output`; nothing is guessed in its place.
 
-How well the rewrite works has not been measured. See [Known limitations](#known-limitations).
+How well the rewrite works has been measured once, on 25 draft cases with labels no person has checked: see [followup-evaluation.md](followup-evaluation.md). In that run it was what made "explain that more simply" retrievable, it left references unresolved in 5 of 13 follow-ups that needed the conversation, and it translated one French question into English.
 
 ### How much history
 
@@ -329,7 +329,7 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_followup.py -v -s
 - **Run against one real model, once.** `gemma4:e2b-it-qat`, one seed. The larger `gemma4:e4b` has not been run.
 - **Answers are often incomplete.** In that run, 19 of 40 answerable questions were answered correctly and in full. Most of the rest were partially correct; few contained unsupported claims. Most labels are not human-validated. See [generation-evaluation.md](generation-evaluation.md#results-gemma4e2b-it-qat-8-december-2026).
 - **Citation relevance is not checked at run time.** A citation is a real retrieved chunk; whether it supports the claim is not verified when answering. In the evaluation, 109 of 117 citations were labelled as supporting the answer.
-- **Follow-ups are not evaluated.** The rewrite of a follow-up has passed one live smoke test of three questions. Nothing measures how often a rewrite keeps the meaning, carries an error forward from an earlier answer, or pulls a new subject back to the old one. A follow-up also costs an extra model call.
+- **Follow-ups have one unvalidated evaluation.** 25 draft cases, one run, every label Claude's: [followup-evaluation.md](followup-evaluation.md). 17 of 25 rewrites were labelled faithful. The rewrite can leave a reference unresolved, drop part of a question, reword a question that was already complete, or change its language. Nothing measures what a wrong earlier answer does to the next question. A follow-up also costs an extra model call.
 - **Declining depends on the model.** Retrieval always supplies its nearest chunks, and the baseline showed that unanswerable questions retrieve plausible near-misses.
 - **Retrieval limits carry over.** English questions about the French school document often retrieve poor evidence (see [knowledge-evaluation.md](knowledge-evaluation.md)); generation cannot repair that.
 - **One language for the declining message.** It is English even for a French question.

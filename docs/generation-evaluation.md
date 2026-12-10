@@ -4,6 +4,8 @@ How the PM Assistant's written answers are evaluated. Retrieval is evaluated sep
 
 **Status: the framework exists and one model has been evaluated once.** `gemma4:e2b-it-qat` was run on 8 December 2026 in both conditions; see [Results](#results-gemma4e2b-it-qat-8-december-2026). Most of that run's labels are not human-validated, and the larger `gemma4:e4b`, the project's default at the time, has not been evaluated. The dataset's annotations have been reviewed question by question by one reviewer and approved (`annotation_status: "approved"`); see [Reviewing the annotations](#reviewing-the-annotations).
 
+Follow-up questions within a conversation are evaluated separately, with this rubric and a dataset of their own: see [followup-evaluation.md](followup-evaluation.md).
+
 ## What is measured, and how
 
 Three kinds of measurement are kept apart and never combined into one score.

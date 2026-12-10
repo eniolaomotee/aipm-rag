@@ -16,7 +16,7 @@ The system answers questions about ingested documents. Ingestion, retrieval, gen
 | Application database (users, conversations, messages, feedback) | Schema, migrations and role check built; nothing stored yet; see [app-database.md](app-database.md) |
 | Sign-in with Microsoft on every route except `/health` | Built; tested with self-signed tokens, not yet against a real tenant; see [sign-in.md](sign-in.md) |
 | Conversations: create, list, read, delete one's own | Built |
-| Follow-up questions within a conversation | Built; one live smoke test, not evaluated; see [assistant.md](assistant.md#follow-up-questions) |
+| Follow-up questions within a conversation | Built; evaluated once on 25 draft cases with unvalidated labels; see [followup-evaluation.md](followup-evaluation.md) |
 | Feedback, progress events, queue, library | Planned; contract in [api.md](api.md#planned) |
 | Generation evaluation (answers, support, citations) | Framework built; one run with `gemma4:e2b-it-qat`; see [generation-evaluation.md](generation-evaluation.md) |
 | End-to-end evaluation | Planned (Stage 5) |

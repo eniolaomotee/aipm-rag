@@ -400,7 +400,7 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py 
 - **One process.** `scripts.serve` runs a single worker. Each further worker would load its own models and its own BM25 index.
 - **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
 - **Readiness loads the model.** See `GET /ready`.
-- **Follow-ups are not evaluated.** See [assistant.md](assistant.md#follow-up-questions).
+- **Follow-ups have one unvalidated evaluation.** See [followup-evaluation.md](followup-evaluation.md). In it a complete question was often reworded, and one French question was translated into English and answered in English; `retrieval_query` shows what was searched for.
 - **Turns can interleave.** Two questions sent to one conversation at the same time are both answered and stored in the order they finish, each rewritten without the other. One question per user at a time is [planned](#queue-and-rate-limit-item-8).
 - **No streaming, no retrieval-only route.**
 
@@ -415,7 +415,7 @@ This section does not change silently. After it is merged, any change to a shape
 | 1 | Application database | none; `GET /ready` gains `checks.storage` | Built; see [`GET /ready`](#get-ready) and [app-database.md](app-database.md) |
 | 2 | Microsoft sign-in | every route except `GET /health`; `GET /me` | Built; see [Sign-in](#sign-in) and [sign-in.md](sign-in.md). Not yet run against a real tenant |
 | 3 | Conversations | `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | Built; see [Conversations](#conversations) |
-| 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Built; see [`POST /ask`](#post-ask). One live smoke test, not evaluated |
+| 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Built; see [`POST /ask`](#post-ask). Evaluated once, unvalidated: [followup-evaluation.md](followup-evaluation.md) |
 | 5 | Follow-up evaluation | none | Planned |
 | 6 | Feedback | `PUT`, `DELETE /messages/{id}/feedback`; `GET /admin/feedback` | Planned |
 | 7 | Progress events | `POST /ask/events` | Planned |
