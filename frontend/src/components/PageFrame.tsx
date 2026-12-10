@@ -1,3 +1,4 @@
+import { Mark } from './Mark';
 import type { ReactNode } from 'react';
 
 interface PageFrameProps {
@@ -11,8 +12,11 @@ export function PageFrame({ account, children }: PageFrameProps) {
   return (
     <div className="page">
       <header className="masthead">
-        <h1 className="masthead__title">PM Assistant</h1>
-        <p className="masthead__sub">Project-management answers from approved documents, with sources</p>
+        <div className="masthead__brand">
+          <Mark />
+          <h1 className="masthead__title">PM Assistant</h1>
+          <p className="masthead__sub">Project-management answers from approved documents, with sources</p>
+        </div>
         {account}
       </header>
 

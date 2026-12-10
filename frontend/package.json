@@ -17,6 +17,7 @@
   "dependencies": {
     "@fontsource-variable/literata": "^5.1.0",
     "@fontsource/atkinson-hyperlegible": "^5.1.0",
+    "@fontsource/young-serif": "^5.3.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

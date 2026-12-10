@@ -322,3 +322,27 @@ describe('sources and copying', () => {
     expect(await screen.findByText(/did not allow copying/)).toBeInTheDocument();
   });
 });
+
+describe('the "/" shortcut', () => {
+  it('goes to the question field from anywhere on the page, without typing the slash', async () => {
+    const user = userEvent.setup();
+    render(<App client={createMockClient({ delayMs: 0 })} />);
+    const field = screen.getByLabelText('Your question');
+    expect(field).not.toHaveFocus();
+
+    await user.keyboard('/');
+
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue('');
+  });
+
+  it('is an ordinary character while something is being typed', async () => {
+    const user = userEvent.setup();
+    render(<App client={createMockClient({ delayMs: 0 })} />);
+    const field = screen.getByLabelText('Your question');
+
+    await user.type(field, 'Scope and/or schedule');
+
+    expect(field).toHaveValue('Scope and/or schedule');
+  });
+});

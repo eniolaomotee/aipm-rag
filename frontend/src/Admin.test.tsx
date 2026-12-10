@@ -116,7 +116,7 @@ describe('invites', () => {
     await user.click(screen.getByRole('button', { name: `Yes, revoke ${MOCK_STUDENT_EMAIL}` }));
 
     const row = screen.getByRole('heading', { name: MOCK_STUDENT_EMAIL }).closest('li')!;
-    await waitFor(() => expect(row).toHaveTextContent('This address can no longer sign in.'));
+    await waitFor(() => expect(row).toHaveTextContent('This address cannot sign in until it is invited again.'));
     expect(screen.queryByRole('button', { name: `Revoke ${MOCK_STUDENT_EMAIL}` })).not.toBeInTheDocument();
     expect(revoke).toHaveBeenCalledTimes(1);
 

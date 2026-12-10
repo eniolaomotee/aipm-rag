@@ -15,7 +15,12 @@ export * from './types';
 export function createClient(env: ImportMetaEnv = import.meta.env): AssistantClient {
   // The mock has no memory between page loads; a session kept by the
   // browser stands in for it, so a reload does not sign the user out.
-  if (env.VITE_API_MODE !== 'http') return createMockClient({ signedIn: loadSession() !== null });
+  if (env.VITE_API_MODE !== 'http') {
+    return createMockClient({
+      signedIn: loadSession() !== null,
+      store: typeof window === 'undefined' ? undefined : window.sessionStorage,
+    });
+  }
 
   const timeout = Number(env.VITE_API_TIMEOUT_MS);
 

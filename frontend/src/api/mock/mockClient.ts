@@ -66,10 +66,7 @@ const ANSWERS: Partial<Record<MockScenario, AssistantAnswer>> = {
 
 const ERRORS: Partial<Record<MockScenario, [ApiErrorCode, string]>> = {
   busy: ['busy', 'The assistant is answering other questions. Try again shortly.'],
-  retrieval_failed: [
-    'retrieval_failed',
-    'The documents could not be searched. This says nothing about their content.',
-  ],
+  retrieval_failed: ['retrieval_failed', 'The documents could not be searched. This says nothing about their content.'],
   model_unavailable: [
     'model_unavailable',
     'The language model cannot be reached. This says nothing about the documents.',
@@ -109,7 +106,10 @@ export const MOCK_ADMIN_EMAIL = 'admin@example.edu';
 export const SIGN_IN_PATH = '/sign-in/verify';
 
 /** How long each mock error says to wait, for the codes that say so. */
-const RETRY_AFTER_S: Partial<Record<ApiErrorCode, number>> = { busy: 10, rate_limited: 1200 };
+const RETRY_AFTER_S: Partial<Record<ApiErrorCode, number>> = {
+  busy: 10,
+  rate_limited: 1200,
+};
 
 const STAGES: Stage[] = ['searching', 'reading', 'writing', 'checking_citations'];
 
@@ -154,7 +154,18 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export function createMockClient(
-  options: { delayMs?: number; scenario?: MockScenario; role?: Role; signedIn?: boolean } = {},
+  options: {
+    delayMs?: number;
+    scenario?: MockScenario;
+    role?: Role;
+    signedIn?: boolean;
+    /**
+     * Where to keep who is signed in and the links not yet used. A browser
+     * loads the page afresh when a link is opened, and the mock would
+     * otherwise have forgotten the link it had just made.
+     */
+    store?: Pick<Storage, 'getItem' | 'setItem'>;
+  } = {},
 ): MockClient {
   const delayMs = options.delayMs ?? 900;
   let scenario: MockScenario = options.scenario ?? 'sufficient';
@@ -241,7 +252,42 @@ export function createMockClient(
     }
 
     const end = start + limit;
-    return { items: structuredClone(all.slice(start, end)), nextCursor: end < all.length ? String(end) : null };
+    return {
+      items: structuredClone(all.slice(start, end)),
+      nextCursor: end < all.length ? String(end) : null,
+    };
+  }
+
+  const STORE_KEY = 'aipm.mock';
+
+  function remember() {
+    try {
+      options.store?.setItem(STORE_KEY, JSON.stringify({ links: [...links], who: signedInAs }));
+    } catch {
+      // Storage that is full or switched off: the mock then forgets on reload.
+    }
+  }
+
+  try {
+    const kept = JSON.parse(options.store?.getItem(STORE_KEY) ?? 'null') as {
+      links?: unknown;
+      who?: unknown;
+    } | null;
+    if (Array.isArray(kept?.links)) {
+      for (const entry of kept.links) {
+        if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'string')
+          links.set(entry[0], entry[1]);
+      }
+      // Tokens must not repeat those made before the reload.
+      nextId += 1000 * (1 + links.size);
+    }
+    const holder = options.signedIn !== false && typeof kept?.who === 'string' ? standing(kept.who) : undefined;
+    if (holder) {
+      signedInAs = holder.email;
+      role = holder.role;
+    }
+  } catch {
+    // Something unreadable was kept: start as if nothing had been.
   }
 
   return {
@@ -268,6 +314,7 @@ export function createMockClient(
       const token = newId('link');
       links.set(token, address);
       lastLink = `${SIGN_IN_PATH}#token=${token}`;
+      remember();
     },
 
     async startSession(linkToken, signal): Promise<Session> {
@@ -284,18 +331,25 @@ export function createMockClient(
       holder.last_sign_in_at = now();
       signedInAs = holder.email;
       role = holder.role;
+      remember();
 
       return {
         token: newId('session'),
         // A week from the mock's clock.
         expires_at: new Date(clock + 7 * 24 * 3600 * 1000).toISOString().replace('.000Z', 'Z'),
-        user: { id: `mock-user-${holder.id}`, email: holder.email, name: null, role: holder.role },
+        user: {
+          id: `mock-user-${holder.id}`,
+          email: holder.email,
+          name: null,
+          role: holder.role,
+        },
       };
     },
 
     async endSession(signal) {
       await wait(delayMs / 3, signal);
       signedInAs = null;
+      remember();
     },
 
     async listInvites(pageOptions = {}) {
@@ -303,7 +357,10 @@ export function createMockClient(
       checkAccess();
       requireAdmin();
 
-      return page([...invites].sort((a, b) => b.created_at.localeCompare(a.created_at)), pageOptions);
+      return page(
+        [...invites].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+        pageOptions,
+      );
     },
 
     async createInvite(email, signal) {
@@ -371,16 +428,21 @@ export function createMockClient(
       answer.conversation_id = conversation?.id ?? null;
       answer.message_id = null;
       // A follow-up is searched for as a question that stands on its own.
-      answer.retrieval_query = isFollowUp
-        ? `${question} (about: ${conversation.messages[0].content})`
-        : question;
+      answer.retrieval_query = isFollowUp ? `${question} (about: ${conversation.messages[0].content})` : question;
 
       if (conversation) {
         const at = now();
         answer.message_id = newId('message');
 
         conversation.messages.push(
-          { id: newId('message'), role: 'user', content: question, created_at: at, answer: null, feedback: null },
+          {
+            id: newId('message'),
+            role: 'user',
+            content: question,
+            created_at: at,
+            answer: null,
+            feedback: null,
+          },
           {
             id: answer.message_id,
             role: 'assistant',
@@ -415,16 +477,19 @@ export function createMockClient(
     async me(signal): Promise<User> {
       await wait(delayMs / 3, signal);
       checkAccess();
-      return { id: 'mock-user-0001', email: signedInAs!, name: role === 'admin' ? 'An Admin (mock)' : 'A. Student (mock)', role };
+      return {
+        id: 'mock-user-0001',
+        email: signedInAs!,
+        name: role === 'admin' ? 'An Admin (mock)' : 'A. Student (mock)',
+        role,
+      };
     },
 
     async listConversations(pageOptions = {}) {
       await wait(delayMs / 3, pageOptions.signal);
       checkAccess();
 
-      const all = [...conversations.values()]
-        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-        .map(summary);
+      const all = [...conversations.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(summary);
       return page(all, pageOptions);
     },
 
@@ -454,7 +519,10 @@ export function createMockClient(
       checkAccess();
 
       const conversation = owned(id);
-      return structuredClone({ ...summary(conversation), messages: conversation.messages });
+      return structuredClone({
+        ...summary(conversation),
+        messages: conversation.messages,
+      });
     },
 
     async deleteConversation(id, signal) {
