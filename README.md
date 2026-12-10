@@ -91,6 +91,8 @@ Serve it over HTTP (needs `uv sync --extra api --extra llm`; see [docs/api.md](d
 
 ```
 AIPM_AUTH_MODE=disabled uv run python -m scripts.serve   # development only; see docs/sign-in.md
+uv run python -m scripts.invite add student@example.edu   # who may sign in; see docs/sign-in.md
+uv run python -m scripts.sign_in_check --email you@example.edu   # check sign-in end to end
 uv run python -m scripts.load_test                        # time per answer at 1, 2, 4, 8 at once; see docs/api.md
 curl -s -X POST localhost:8000/ask -H 'Content-Type: application/json' -d '{"question": "What does a project charter contain?"}'
 ```
@@ -116,7 +118,7 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 - [PM Assistant](docs/assistant.md)
 - [HTTP API](docs/api.md)
 - [Read-only serving role](docs/serving-role.md)
-- [Sign-in with Microsoft](docs/sign-in.md)
+- [Sign-in by invitation](docs/sign-in.md)
 - [Application database](docs/app-database.md)
 - [Sign-in and stored data: threat model](docs/auth-threat-model.md)
 - [Benchmark](docs/benchmark.md)

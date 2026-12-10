@@ -27,7 +27,7 @@ curl -s -X POST localhost:8000/ask -H 'Content-Type: application/json' \
      -d '{"question": "What does a project charter contain?"}'
 ```
 
-With sign-in disabled, interactive documentation is at `/docs` and the OpenAPI schema at `/openapi.json`. With it enforced, neither is served, and every request except `GET /health` needs `-H "Authorization: Bearer <token>"`.
+With sign-in disabled, interactive documentation is at `/docs` and the OpenAPI schema at `/openapi.json`. With it enforced, neither is served, and every request except `GET /health` and the `/auth` routes needs `-H "Authorization: Bearer <session token>"`.
 
 Settings, in addition to those of [the assistant](assistant.md#ollama) and [the serving role](serving-role.md):
 
@@ -41,57 +41,138 @@ Settings, in addition to those of [the assistant](assistant.md#ollama) and [the 
 
 ## Contract
 
-All bodies are JSON. Every response carries an `X-Request-ID` header, which also appears in the server's log. Every route except `GET /health` needs a token; see [Sign-in](#sign-in).
+All bodies are JSON. Every response carries an `X-Request-ID` header, which also appears in the server's log. Every route except `GET /health` and the sign-in routes under `/auth` needs a session token; see [Sign-in](#sign-in).
 
 ### Sign-in
 
-Users sign in with Microsoft. The page obtains a token from Microsoft Entra ID and sends it on every request:
+Built. Sign-in was by Microsoft Entra ID tokens until 2026-12-10; that is removed, not kept as an option.
+
+Sign-in is by invitation. An admin invites an email address. The invited person asks for a sign-in link, receives it by email, and opening it gives them a session. There is no password, and nothing for a user to register.
+
+1. The page sends the address to [`POST /auth/links`](#post-authlinks).
+2. If the address is invited, an email arrives with a link to the page: `<page address>#token=<link token>`. The token is in the fragment, so a browser does not send it to any server and it does not appear in a `Referer`.
+3. The page reads the token and sends it to [`POST /auth/sessions`](#post-authsessions), which returns a session token and the user.
+4. The page sends the session token on every request:
 
 ```
-Authorization: Bearer <token>
+Authorization: Bearer <session token>
 ```
 
-The API stores no password and has no route that takes one. It never sees the user's Microsoft credentials.
+**Who needs a session.** Every route except `GET /health` and the three routes under `/auth`, which are how a session is obtained and ended. That includes `GET /ready`. While sign-in is enforced, `/docs` and `/openapi.json` are not served. A request without a valid session gets 401 whatever its route, method or body, including for routes that do not exist.
 
-Every route requires the token except `GET /health`. That includes `GET /ready`: a page must sign in before it can ask whether the backend is ready. While sign-in is enforced, `/docs` and `/openapi.json` are not served.
+**Who is invited.** An address with an invite that has not been revoked, and every address in the server's admin list (`AIPM_AUTH_ADMIN_EMAILS`), which is how the first admin signs in on a fresh install. Addresses are compared in lower case, exactly: no domain rule and no wildcard.
 
-On each request the API checks the token's signature against Microsoft's published keys, its issuer, its audience and its expiry. It then decides access from the token's claims:
+**Roles.** A user is an `admin` if their address is on the admin list, otherwise a `student`. The role is decided from the server's configuration on every request. It is not stored in the session and a client cannot ask for one.
 
-- the account's email address is on the allow-list, or
-- the account belongs to the configured tenant and its address is in an allowed domain.
+**The link.** Random (256 bits), valid for 15 minutes, and usable once. The server stores only a hash of it. A successful sign-in also cancels any other unused links for the same address.
 
-An allowed user is a `student`, or an `admin` if the address is on the admin list. The role is decided on every request from configuration; it is not stored in the token and a client cannot ask for one.
+**The session.** A random token (256 bits) of which the server stores only a hash. It is valid until `expires_at`, 7 days after sign-in by default, and is not extended by use: after that the user asks for a new link. It ends earlier when the user signs out, and when their invite is revoked. Whether the address is still invited is also checked on every request.
+
+**This route set replaces an earlier rule.** The Microsoft design promised that no route takes an email address as input, so that nothing could be asked about someone else's address. `POST /auth/links` now takes one, and it has to. The promise that replaces it: **its response is the same whether or not the address is invited**, in status, body, headers and, as far as is practical, timing, because the lookup and the sending happen after the response.
 
 | Status | `code` | Meaning | Retry? |
 |---|---|---|---|
-| 401 | `unauthenticated` | No token, or one that is malformed, expired, wrongly signed or issued for something else. Has a `WWW-Authenticate: Bearer` header. | After signing in again |
-| 403 | `forbidden` | The token is valid, and this account may not use the service or this route. | No |
-| 503 | `auth_unavailable` | Microsoft's signing keys could not be fetched, so no token can be checked. | Later |
+| 401 | `unauthenticated` | No session token, or one that is unknown, expired, signed out or ended by a revoked invite. Has a `WWW-Authenticate: Bearer` header. | After signing in again |
+| 401 | `invalid_link` | Only from `POST /auth/sessions`: the link token is unknown, already used, expired, or its address is no longer invited. | After asking for a new link |
+| 403 | `forbidden` | The session is valid and this user may not use this route (the admin routes). | No |
 
-Each of the three has one fixed `message`. `unauthenticated` does not say which check failed. `forbidden` is the same for an account that is not allowed at all and for a student calling an admin route, and it does not name the address, the list or the tenant. No route takes an email address as input, so there is nothing to ask about someone else's address.
+Each has one fixed `message`. `unauthenticated` and `invalid_link` do not say which check failed. `auth_unavailable` (503) is no longer returned by any route: nothing outside the server is consulted to check a session. Checking one does read the application database, so when that cannot be used every route that needs a session answers 503 `storage_unavailable`.
 
-The token is checked before anything else. A request without a valid token gets 401 whatever its route, method or body, including for routes that do not exist.
+With sign-in disabled (`AIPM_AUTH_MODE=disabled`, development on the local machine only) every request acts as one local admin and the three `/auth` routes answer 404.
 
-The settings, development without Microsoft (`AIPM_AUTH_MODE=disabled`) and exactly what is checked are in [sign-in.md](sign-in.md).
+#### `POST /auth/links`
+
+Ask for a sign-in link. No session needed.
+
+```json
+{"email": "student@example.edu"}
+```
+
+Status 202, always with the same body:
+
+```json
+{}
+```
+
+The answer does not say whether the address is invited, whether an email was sent, or whether sending worked. An address that is not invited gets no email and no link is created for it.
+
+Errors: 422 `invalid_request` when the body is malformed or `email` is not shaped like an address (one `@`, something on both sides, no spaces, at most 320 characters); this depends on the text alone, never on who is invited. 429 `rate_limited`, with `Retry-After` in seconds: at most 3 requests per address and 10 per client in any 15 minutes, counted the same for invited and uninvited addresses.
+
+#### `POST /auth/sessions`
+
+Exchange the token of an emailed link for a session. No session needed.
+
+```json
+{"token": "<link token>"}
+```
+
+Status 200:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `token` | string | The session token, for the `Authorization` header. Returned once; the server keeps only a hash. |
+| `expires_at` | string | When the session ends, an ISO 8601 UTC time. The session is not extended by use. |
+| `user` | object | The user, exactly as [`GET /me`](#get-me) returns it. |
+
+```json
+{"token": "…", "expires_at": "2026-12-17T10:15:00Z",
+ "user": {"id": "0b9f6c1e-…", "email": "student@example.edu", "name": null, "role": "student"}}
+```
+
+The first sign-in of an address creates its user. The link cannot be used again, whether this call succeeded or the response was lost.
+
+Errors: 401 `invalid_link`; 422 `invalid_request`; 429 `rate_limited`, with `Retry-After` (at most 20 attempts per client in any 15 minutes); 503 `storage_unavailable`.
+
+#### `DELETE /auth/sessions/current`
+
+Sign out: ends the session whose token is in the `Authorization` header. Status 204, also when the token is missing, unknown or already ended. The token cannot be used afterwards.
+
+Errors: 503 `storage_unavailable` when the application database cannot be used. The session is then **not** ended on the server: it lasts until it expires or the invite is revoked. A page may still forget its copy of the token, so that a shared computer is not left signed in; the frontend does.
+
+#### Invites (admin)
+
+An invite:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | Identifier of the invite. |
+| `email` | string | The invited address, in lower case. |
+| `role` | string | `"admin"` if the address is on the server's admin list, otherwise `"student"`. Not chosen through the API. |
+| `created_at` | string | When it was created. |
+| `revoked_at` | string or null | When it was revoked; null while it is in force. |
+| `last_sign_in_at` | string or null | When a link for it was last exchanged for a session; null if never. |
+
+- **`POST /admin/invites`** with `{"email": "student@example.edu"}` creates one. Status 201 with the invite. No email is sent: the person asks for their link when they want to sign in. 409 `invite_exists` if the address already has an invite in force; 422 `invalid_request` for a malformed address. An address whose invite was revoked can be invited again, and keeps its user and its conversations.
+- **`GET /admin/invites`** lists invites, newest first, revoked ones included, with `limit` and `cursor`. Status 200: `{"invites": [...], "next_cursor": null}`. Addresses that are admins only through the server's admin list have no invite and are not listed.
+- **`DELETE /admin/invites/{id}`** revokes one. Status 204, also when it was already revoked; 404 `invite_not_found` when there is no such invite. Revoking ends every session of that address at once and cancels its unused links. An address on the server's admin list stays invited by that list whatever its invite says; removing an admin is a change of configuration.
+
+All three need an admin: a student gets 403 `forbidden`, before anything is read.
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 409 | `invite_exists` | The address already has an invite in force. | No |
+| 404 | `invite_not_found` | No such invite. | No |
+
+The settings, development without email, and exactly what is checked are in [sign-in.md](sign-in.md).
 
 ### `GET /me`
 
-Who the token belongs to, as the API sees it. Status 200:
+Who the session belongs to, as the API sees it. Status 200:
 
 | Field | Type | Meaning |
 |---|---|---|
 | `id` | string | The API's identifier for this user. Stable across sign-ins. |
-| `email` | string | The address from the token, in lower case. |
-| `name` | string or null | Display name from the token. |
+| `email` | string | The address the sign-in link was sent to, in lower case. |
+| `name` | string or null | Display name. Null with invite sign-in, which knows only the address; the field stays so that clients need not change. |
 | `role` | string | `"student"` or `"admin"`. |
 
 ```json
-{"id": "0b9f6c1e-…", "email": "student@example.edu", "name": "A. Student", "role": "student"}
+{"id": "0b9f6c1e-…", "email": "student@example.edu", "name": null, "role": "student"}
 ```
 
-The first call stores the user in the [application database](app-database.md).
+The user is stored in the [application database](app-database.md) at their first sign-in. One address is one user: the identifier stays the same across sign-ins, and across an invite being revoked and given again.
 
-Errors: `unauthenticated`, `forbidden`, `auth_unavailable`, and `storage_unavailable` (503) when the application database cannot be used.
+Errors: `unauthenticated`, and `storage_unavailable` (503) when the application database cannot be used.
 
 ### Identifiers, times and lists
 
@@ -108,7 +189,7 @@ For every route that stores or lists data:
 
 A conversation is a list of questions and answers that belongs to one user. A user sees only their own. An admin has no access to anyone else's conversations.
 
-The owner is always the account of the token. No route takes a user identifier, and anything in a request that looks like one is ignored or refused.
+The owner is always the user of the session. No route takes a user identifier, and anything in a request that looks like one is ignored or refused.
 
 Conversation:
 
@@ -487,16 +568,18 @@ Branch on `code`. `message` is fixed text for display or logging, except for `in
 
 | Status | `code` | Meaning | Retry? |
 |---|---|---|---|
-| 401 | `unauthenticated` | No valid token. See [Sign-in](#sign-in). | After signing in again |
-| 403 | `forbidden` | This account may not sign in, or may not use this route (the admin list). | No |
-| 503 | `auth_unavailable` | Tokens cannot be checked right now. | Later |
+| 401 | `unauthenticated` | No valid session. See [Sign-in](#sign-in). | After signing in again |
+| 401 | `invalid_link` | `POST /auth/sessions` only: the link is unknown, used, expired, or its address is no longer invited. | After asking for a new link |
+| 403 | `forbidden` | This user may not use this route (the admin routes). | No |
+| 409 | `invite_exists` | The address already has an invite in force. | No |
+| 404 | `invite_not_found` | No such invite. | No |
 | 503 | `storage_unavailable` | The application database could not be read or written. Nothing was stored. | Later |
 | 404 | `conversation_not_found` | No such conversation, or it is not this user's. | No |
 | 404 | `message_not_found` | No such answer, it is not this user's, or it is a question. | No |
 | 422 | `invalid_request` | Body is not JSON, a field is missing, of the wrong type or unknown, or `k` is out of range. | No |
 | 422 | `invalid_question` | The question is blank or too long. | No |
 | 409 | `question_in_progress` | This user already has a question waiting or being answered. | When it has finished |
-| 429 | `rate_limited` | This user has asked too many questions. Has a `Retry-After` header in seconds. | After that time |
+| 429 | `rate_limited` | This user has asked too many questions, or this address or client has asked for too many sign-in links or tried too many. Has a `Retry-After` header in seconds. | After that time |
 | 503 | `busy` | The queue is full. Has a `Retry-After` header in seconds. | Yes |
 | 503 | `model_unavailable` | Ollama is not running, timed out, cannot load the model or does not have it. `GET /ready` says which. | Later |
 | 503 | `retrieval_unavailable` | The database could not be searched. | Later |
@@ -511,7 +594,7 @@ None of the 5xx codes says anything about the documents. Do not show them as "no
 
 ### `GET /health`
 
-Always `200 {"status": "ok"}` while the process runs. It touches neither the database nor the model, and it is the only route that needs no token. Use it to tell whether the server is up.
+Always `200 {"status": "ok"}` while the process runs. It touches neither the database nor the model, and it needs no session. Use it to tell whether the server is up.
 
 ### `GET /ready`
 
@@ -639,7 +722,7 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py 
 
 ## Known limits
 
-- **Sign-in is not yet run against a real tenant.** The queue and the per-user limits are in one process's memory: they reset on restart, and the limits count questions, not failed sign-ins. The server listens on `127.0.0.1` by default; `scripts.serve` logs a warning when `--host` is not a local address, and refuses one when sign-in is disabled. TLS must come from a proxy in front. CORS is not access control; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
+- **No email provider is chosen yet,** and no sign-in link has been sent through a real mail server; see [sign-in.md](sign-in.md). The queue and the per-user limits are in one process's memory: they reset on restart, and the limits count questions, not failed sign-ins. The server listens on `127.0.0.1` by default; `scripts.serve` logs a warning when `--host` is not a local address, and refuses one when sign-in is disabled. TLS must come from a proxy in front. CORS is not access control; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
 - **One process.** `scripts.serve` runs a single worker. Each further worker would load its own models and its own BM25 index.
 - **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
 - **Readiness loads the model.** See `GET /ready`.
@@ -657,7 +740,7 @@ This section does not change silently. After it is merged, any change to a shape
 | # | Item | Routes | Status |
 |---|---|---|---|
 | 1 | Application database | none; `GET /ready` gains `checks.storage` | Built; see [`GET /ready`](#get-ready) and [app-database.md](app-database.md) |
-| 2 | Microsoft sign-in | every route except `GET /health`; `GET /me` | Built; see [Sign-in](#sign-in) and [sign-in.md](sign-in.md). Not yet run against a real tenant |
+| 2 | Sign-in | every route except `GET /health`; `GET /me` | Built as Microsoft sign-in, then **replaced by invite-only email links** on 2026-12-10; see [Sign-in](#sign-in) and [Changes to the planned contract](#changes-to-the-planned-contract) |
 | 3 | Conversations | `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | Built; see [Conversations](#conversations) |
 | 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Built; see [`POST /ask`](#post-ask). Evaluated once, unvalidated: [followup-evaluation.md](followup-evaluation.md) |
 | 5 | Follow-up evaluation | none | Planned |
@@ -679,7 +762,7 @@ These hold for every planned route, and add to the rules under [Contract](#contr
 
 ### Sign-in (item 2)
 
-Built: see [Sign-in](#sign-in) and [`GET /me`](#get-me) under Contract, and [sign-in.md](sign-in.md). The shapes are the ones this section specified.
+Built as Microsoft sign-in with the shapes this section specified, then replaced: see [Sign-in](#sign-in) under Contract for the invite design, and the change table below for what differs. `GET /me`, `unauthenticated` and `forbidden` are unchanged.
 
 ### Storage (item 1)
 
@@ -725,7 +808,10 @@ Added to the table under [Errors](#errors). The body shape is the same.
 |---|---|---|
 | 401 | `unauthenticated` | 2 |
 | 403 | `forbidden` | 2 |
-| 503 | `auth_unavailable` | 2 |
+| 503 | `auth_unavailable` | 2; withdrawn on 2026-12-10, no longer returned |
+| 401 | `invalid_link` | 2, added 2026-12-10 |
+| 409 | `invite_exists` | 2, added 2026-12-10 |
+| 404 | `invite_not_found` | 2, added 2026-12-10 |
 | 503 | `storage_unavailable` | 1 |
 | 404 | `conversation_not_found` | 3 |
 | 404 | `message_not_found` | 6 |
@@ -740,7 +826,8 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
-| 2026-12-10 | Fix, to match what was already promised (no conversation identifier in the admin feedback list): the `answer` inside an entry of `GET /admin/feedback` no longer carries `conversation_id` or `message_id`. The entry's own `message_id` is unchanged. | #71 |
+| 2026-12-10 | Invite sign-in built as specified. Made explicit, not changed: `DELETE /auth/sessions/current` answers 503 `storage_unavailable` when the session could not be ended; `rate_limited` from the sign-in routes has its own message; `POST /auth/sessions` and a refused link carry `Cache-Control: no-store`. | the invite sign-in pull request |
+| 2026-12-10 | **Sign-in changed after it was built: Microsoft Entra ID tokens are replaced by invite-only email links.** Added: `POST /auth/links`, `POST /auth/sessions`, `DELETE /auth/sessions/current`, `POST`, `GET /admin/invites`, `DELETE /admin/invites/{id}`; codes `invalid_link`, `invite_exists`, `invite_not_found`; `rate_limited` also for the sign-in routes. Withdrawn: `auth_unavailable`; access by tenant and domain; the rule that no route takes an email address, replaced by the rule that `POST /auth/links` answers identically for every address. Changed in meaning, not in shape: the bearer token is a session token issued by this API; `forbidden` now only means a student on an admin route; `GET /me` returns `name` as null; routes that need a session can answer `storage_unavailable`. Unchanged: `GET /me`'s shape, the user's stable identifier, the two roles, `unauthenticated` and `forbidden` and their messages, and every other route. | the invite sign-in contract pull request |
 | 2026-12-10 | Library built. **One addition:** `file_type` may also be `"other"`, for a stored file whose extension is not one of the three; no such document exists today. Made explicit, not changed: the order, that project files are never listed, and the bounds of `limit`. | the library pull request |
 | 2026-12-10 | Queue and limits built as specified; `queued` is now sent. Made explicit, not changed: the order of the checks; a question that leaves the queue does not count; with sign-in disabled the per-user rules are off; `DELETE /conversations/{id}` returns `question_in_progress` only for the caller's own question. The defaults (8, 20, 3600) are unchanged and still proposals: the deployment hardware is not chosen. | the queue pull request |
 | 2026-12-10 | Progress events built as specified, without `queued`, which needs the queue of item 8. Made explicit, not changed: `searching` is sent when work starts and covers the rewrite of a follow-up; `writing` is the model's first piece of output; a client that leaves does not stop a question that has started. | the progress events pull request |

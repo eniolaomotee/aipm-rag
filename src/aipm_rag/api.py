@@ -3,7 +3,8 @@
     uv run python -m scripts.serve
 
     POST /ask     {"question": "...", "k": 5}  ->  the answer and its sources
-    GET  /health  the process is up; the only route that needs no token
+    GET  /health  the process is up; needs no session
+    /auth, /admin/invites  sign-in by invitation (aipm_rag.api_sign_in)
     GET  /me      who the caller is
     /conversations  the caller's own conversations (aipm_rag.api_conversations)
     GET  /ready   the corpus can be searched and the model is loaded
@@ -76,14 +77,17 @@ from aipm_rag.app_store import (
     get_conversation,
     remember_user,
 )
+from aipm_rag.api_sign_in import PUBLIC_PATHS, InvalidEmail, TooManyAttempts
+from aipm_rag.api_sign_in import register as register_sign_in
 from aipm_rag.auth import (
     Authenticator,
     AuthSettings,
-    AuthUnavailable,
     Forbidden,
     Principal,
     Unauthenticated,
 )
+from aipm_rag.sign_in_email import EmailSender, sender_from_env
+from aipm_rag.sign_in_store import InvalidLink, InviteExists, InviteNotFound
 from aipm_rag.database import create_session_factory
 from aipm_rag.followup import Turn, answer_in_conversation, check_before_answering
 from aipm_rag.serving import searchable_corpus
@@ -191,12 +195,15 @@ class ErrorResponse(BaseModel):
 _FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
     # Most specific first: the first match wins.
     (Busy, 503, "busy", "The assistant is answering other questions. Try again shortly."),
-    # One message each, whatever the reason: which check a token failed, or
-    # why an account is not allowed, is not the caller's to know.
+    # One message each, whatever the reason: why a session or a link is not
+    # accepted is not the caller's to know.
     (Unauthenticated, 401, "unauthenticated", "Sign in to use the assistant."),
+    (InvalidLink, 401, "invalid_link", "This sign-in link cannot be used. Ask for a new one."),
     (Forbidden, 403, "forbidden", "This account may not do this."),
-    (AuthUnavailable, 503, "auth_unavailable",
-     "Sign-in cannot be checked right now. Try again shortly."),
+    (InviteExists, 409, "invite_exists", "This address is already invited."),
+    (InviteNotFound, 404, "invite_not_found", "No such invite."),
+    (InvalidEmail, 422, "invalid_request", "email: not an email address"),
+    (TooManyAttempts, 429, "rate_limited", "Too many attempts for now. Try again later."),
     (StorageUnavailable, 503, "storage_unavailable",
      "Stored data cannot be reached right now. Nothing was stored."),
     # The same for a conversation that is someone else's and one that does
@@ -261,6 +268,10 @@ def _error_response(
 
     if code == "unauthenticated":
         headers["WWW-Authenticate"] = "Bearer"
+
+    if code == "invalid_link":
+        # A refused link must not be remembered by anything in between.
+        headers["Cache-Control"] = "no-store"
 
     return JSONResponse(
         {"error": {"code": code, "message": message, "request_id": request_id}},
@@ -436,6 +447,7 @@ def create_app(
     model_probe: Callable[[GenerationConfig], str | None] | None = None,
     storage=None,
     auth: Authenticator | None = None,
+    email: EmailSender | None = None,
 ) -> FastAPI:
     """The API as an ASGI application.
 
@@ -460,6 +472,10 @@ def create_app(
     auth:        who may call. By default sign-in is enforced as the
                  `AIPM_AUTH_*` settings say, and the server does not start
                  if they are incomplete.
+    email:       what sends a sign-in link. By default as the `AIPM_EMAIL_*`
+                 and `AIPM_SMTP_*` settings say, and the server does not
+                 start if they are incomplete. Not used with sign-in
+                 disabled.
     """
 
     settings = _generation_settings(config)
@@ -467,6 +483,11 @@ def create_app(
     if auth is None:
         # Raises AuthConfigurationError: no settings, no server.
         auth = Authenticator(AuthSettings.from_env())
+
+    if email is None and auth.enforced:
+        # Raises EmailConfigurationError: sign-in that cannot send its link
+        # lets nobody in.
+        email = sender_from_env()
 
     questions = question_queue()
 
@@ -530,20 +551,24 @@ def create_app(
     # gets the CORS headers a browser needs in order to read it.
     @app.middleware("http")
     async def sign_in(request: Request, call_next):
-        if request.url.path == PUBLIC_PATH:
+        path = request.url.path
+
+        if path == PUBLIC_PATH or (auth.enforced and path in PUBLIC_PATHS):
             return await call_next(request)
 
         try:
-            # On a worker thread: fetching Microsoft's keys blocks.
+            # On a worker thread: looking a session up reads the database.
             request.state.principal = await run_in_threadpool(
-                auth.principal, request.headers.get("Authorization")
+                auth.principal, request.headers.get("Authorization"), request.app.state.storage
             )
-        except (Unauthenticated, Forbidden, AuthUnavailable) as error:
+        except (Unauthenticated, StorageUnavailable) as error:
             status, code, message = describe_failure(error)
-            # Neither the token nor the address is logged.
-            logger.info(
-                "auth request_id=%s status=%s code=%s path=%s",
-                request.state.request_id, status, code, request.url.path,
+            # Neither the token nor the address is logged, and of a database
+            # failure only its type.
+            logger.log(
+                logging.WARNING if status >= 500 else logging.INFO,
+                "auth request_id=%s status=%s code=%s path=%s cause=%s",
+                request.state.request_id, status, code, path, _cause_names(error),
             )
             return _error_response(request, status, code, message)
 
@@ -589,6 +614,11 @@ def create_app(
     @app.exception_handler(Forbidden)
     @app.exception_handler(InvalidCursor)
     @app.exception_handler(RetrievalError)
+    @app.exception_handler(InvalidLink)
+    @app.exception_handler(InviteExists)
+    @app.exception_handler(InviteNotFound)
+    @app.exception_handler(InvalidEmail)
+    @app.exception_handler(TooManyAttempts)
     async def stored_data_failure(request: Request, error: Exception):
         status, code, message = describe_failure(error)
         # Types only: a driver's message can name the host and the user.
@@ -598,7 +628,9 @@ def create_app(
             request.method, request.scope["route"].path if "route" in request.scope else "-",
             request.state.request_id, status, code, _cause_names(error),
         )
-        return _error_response(request, status, code, message)
+        return _error_response(
+            request, status, code, message, getattr(error, "retry_after_s", None)
+        )
 
     @app.exception_handler(Exception)
     async def unexpected(request: Request, error: Exception):
@@ -876,10 +908,11 @@ def create_app(
     register_conversations(app)
     register_feedback(app)
     register_library(app)
+    register_sign_in(app, auth, email)
 
     @app.get("/me", response_model=MeResponse)
     def me(request: Request):
-        """Who the token belongs to, as the API sees it."""
+        """Who the session belongs to, as the API sees it."""
 
         principal: Principal = request.state.principal
 

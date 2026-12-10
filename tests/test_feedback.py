@@ -1,7 +1,7 @@
 """Feedback: a student rates their own answers; only an admin reads the
 ratings, and without who gave them.
 
-Sign-in is enforced, with tokens signed by the helpers of test_auth.
+Sign-in is enforced, with the stand-in sessions of test_auth.
 """
 
 import json
@@ -272,7 +272,8 @@ def test_the_admin_list_does_not_say_who_gave_a_rating(http, app_sessions):
 
     with app_sessions() as session:
         owner = session.get(ConversationDB, uuid.UUID(conversation["id"])).user
-        secrets = [str(owner.id), owner.email, owner.name, owner.object_id, owner.tenant_id, conversation["id"]]
+        # No name is known for a user who signs in by invitation.
+        secrets = [str(owner.id), owner.email, owner.object_id, conversation["id"]]
 
     text = json.dumps(admin_list(http).json())
 

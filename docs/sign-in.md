@@ -1,85 +1,124 @@
-# Sign-in with Microsoft
+# Sign-in by invitation
 
-Every route of the API except `GET /health` requires a token from Microsoft Entra ID. The page signs the user in with Microsoft and sends the token on each request; the API verifies it and decides access from its claims. The API stores no password and never sees one.
+Every route of the API except `GET /health` and the three sign-in routes requires a session. A session is obtained with a link sent by email, and a link is only sent to an address that has been invited. There is no password and nothing for a user to register.
 
-The contract (header, status codes, `GET /me`) is in [api.md](api.md#sign-in). The reasoning is in [auth-threat-model.md](auth-threat-model.md).
+The contract (routes, shapes, status codes) is in [api.md](api.md#sign-in). The reasoning, including why the session is a bearer token and not a cookie, is in [auth-threat-model.md](auth-threat-model.md).
 
-Status: built, and tested with tokens the tests sign themselves and keys they supply in place of Microsoft's. **It has not been run against a real Entra tenant**: there is no app registration yet. That, the tenant and the lists are the owner's to decide; see [Open decisions](auth-threat-model.md#open-decisions).
+Status: built, and tested end to end against the application test database with the email replaced by an outbox. **No email has been sent through a real mail server**: the provider, its credentials and the sender address are the owner's to choose; see [Open decisions](auth-threat-model.md#open-decisions). Microsoft Entra sign-in, which this replaced on 2026-12-10, is removed: its code, its settings and its dependency.
+
+## How it works
+
+1. An admin invites an address: `POST /admin/invites`, or `python -m scripts.invite add`.
+2. The person enters their address on the sign-in page, which calls `POST /auth/links`. The answer is always 202 with an empty body.
+3. If the address is invited, an email arrives with a link: `<AIPM_AUTH_LINK_BASE_URL>#token=<link token>`.
+4. The page reads the token from the fragment and calls `POST /auth/sessions`, which returns a session token, when it expires, and the user.
+5. The page sends `Authorization: Bearer <session token>` on every request, until the session expires, the user signs out (`DELETE /auth/sessions/current`) or the invite is revoked.
 
 ## Settings
 
 No value for any of these is committed, and none has a default that lets anyone in.
 
-| Variable | Meaning |
-|---|---|
-| `AIPM_AUTH_MODE` | `entra` (the default, also when unset) or `disabled`. Any other value is refused. |
-| `AIPM_AUTH_TENANT_ID` | The Entra tenant whose tokens are accepted: its ID, a GUID. `common`, `organizations`, `consumers` and domain names are refused, because they would accept other tenants. |
-| `AIPM_AUTH_AUDIENCE` | The audience a token must carry. Comma-separated if the registration can issue more than one form, for example the application ID and `api://<application ID>`. Compared exactly. |
-| `AIPM_AUTH_ALLOWED_EMAILS` | Comma-separated addresses that may sign in. |
-| `AIPM_AUTH_ALLOWED_DOMAINS` | Comma-separated domains, for example `example.edu`. An account whose address is in one of them may sign in. Exact match: `sub.example.edu` is another domain. No wildcards. |
-| `AIPM_AUTH_ADMIN_EMAILS` | Comma-separated addresses that are admins. An admin must also be allowed in by one of the two settings above. |
+| Variable | Default | Meaning |
+|---|---|---|
+| `AIPM_AUTH_MODE` | `invite` | `invite` or `disabled`. Any other value is refused. There is no other sign-in method. |
+| `AIPM_AUTH_ADMIN_EMAILS` | none, required | Comma-separated addresses that are admins. They count as invited, which is how the first admin signs in on a fresh install. |
+| `AIPM_AUTH_LINK_BASE_URL` | none, required | The address of the page that handles the link, for example `https://assistant.example.edu/sign-in/verify`. Must be `https`, or `http` for `localhost`; no query, fragment or account in it. |
+| `AIPM_AUTH_SESSION_HOURS` | `168` | How long a session lasts, 1 to 720. Fixed from sign-in; not extended by use. |
+| `AIPM_EMAIL_MODE` | `smtp` | `smtp` sends the link. `log` writes it to the server log instead: development only, refused when `AIPM_ENV=production`. |
+| `AIPM_EMAIL_FROM` | none, required for `smtp` | The sender address. |
+| `AIPM_SMTP_HOST` | none, required for `smtp` | The mail server. |
+| `AIPM_SMTP_PORT` | `587`, or `465` with `tls` | Its port. |
+| `AIPM_SMTP_SECURITY` | `starttls` | `starttls`, or `tls` for TLS from the first byte. `none` is accepted only for a mail server on this machine, and never with an account. |
+| `AIPM_SMTP_USER`, `AIPM_SMTP_PASSWORD` | none | The account, if the server needs one. Both or neither. |
 
-Addresses and domains are compared in lower case.
+With `invite`, the server does not start unless the admin list and the link address are set and the email settings are complete. A wrong SMTP host or password does not stop startup: it shows in the log when the first link is sent, as the type of the failure only.
 
-With `entra`, the server does not start unless the tenant, the audience and at least one of the two allow settings are set. Only tokens of the configured tenant are accepted at all, so an address on the allow-list must be an account of that tenant, which includes its guests.
+`AIPM_AUTH_TENANT_ID`, `AIPM_AUTH_AUDIENCE`, `AIPM_AUTH_ALLOWED_EMAILS` and `AIPM_AUTH_ALLOWED_DOMAINS` belonged to Microsoft sign-in. They do nothing now and let nobody in; the server logs a warning naming any that are still set.
 
-### Development without Microsoft
+Addresses are compared in lower case, exactly. There is no domain rule and no wildcard: to let a class in, invite each address.
+
+### Development
+
+Without email, with real sign-in:
+
+```
+AIPM_AUTH_ADMIN_EMAILS=you@example.edu \
+AIPM_AUTH_LINK_BASE_URL=http://localhost:5173/sign-in/verify \
+AIPM_EMAIL_MODE=log uv run python -m scripts.serve
+```
+
+Asking for a link then writes one line to the server log, at warning level, from the logger `aipm_rag.sign_in_email`:
+
+```
+DEVELOPMENT ONLY sign-in link for you@example.edu: http://localhost:5173/sign-in/verify#token=…
+```
+
+Whoever can read that log can sign in, which is why the mode is refused in production.
+
+Without sign-in at all:
 
 ```
 AIPM_AUTH_MODE=disabled uv run python -m scripts.serve
 ```
 
-Every request then acts as one fixed local user, `developer@localhost`, with the role `admin`, and `/docs` and `/openapi.json` are served. `scripts.serve` logs a warning at every start, refuses any `--host` other than this machine, and refuses to start at all when `AIPM_ENV=production`.
+Every request then acts as one fixed local user, `developer@localhost`, with the role `admin`; `/docs` and `/openapi.json` are served; the three `/auth` routes answer 404; and no email setting is needed. `scripts.serve` logs a warning at every start, refuses any `--host` other than this machine, and refuses to start at all when `AIPM_ENV=production`.
+
+## Scripts
+
+```
+python -m scripts.invite add student1@example.edu student2@example.edu
+python -m scripts.invite list
+python -m scripts.invite revoke student1@example.edu
+python -m scripts.invite purge
+python -m scripts.sign_in_check --url http://127.0.0.1:8000 --email you@example.edu
+```
+
+`scripts.invite` does what the admin routes do, directly in the application database. `scripts.sign_in_check` runs the whole exchange against a running server: it asks for a link, waits for you to paste it (from the email or the log), and checks that the link gives a session, works once only, and that signing out ends the session. It prints neither the link nor the session token.
 
 ## What is checked
 
-On every request, before the route is looked up:
+On every request, before the route is looked up, except for `GET /health` and the exact paths `/auth/links`, `/auth/sessions` and `/auth/sessions/current`:
 
-1. The `Authorization` header is `Bearer <token>`. A token anywhere else (query string, cookie) is not read.
-2. The token's algorithm is RS256. This is fixed in the code and never taken from the token, so an unsigned token or one signed with a shared secret is refused.
-3. The signature verifies against the key Microsoft publishes under the token's key ID, for the configured tenant. The keys are fetched from `https://login.microsoftonline.com/<tenant>/discovery/v2.0/keys`, an address built from `AIPM_AUTH_TENANT_ID`. A key or key address inside the token is ignored.
-4. The issuer is the configured tenant, in either form Entra uses (`https://login.microsoftonline.com/<tenant>/v2.0` or `https://sts.windows.net/<tenant>/`), and the `tid` claim names the same tenant.
-5. The audience is one of `AIPM_AUTH_AUDIENCE`.
-6. The token has an expiry and an issue time, has not expired and is already valid, with 60 seconds allowed for clock difference.
-7. It names an account (`oid`) and an address: `preferred_username`, else `upn`, else `email`.
+1. The `Authorization` header is `Bearer <token>`. A token anywhere else (query string, cookie) is not read, and the API sets no cookie.
+2. The SHA-256 hash of the token is the hash of a stored session that has not expired.
+3. The session's address is still invited: it has an invite in force, or it is on the admin list.
 
-Then, from configuration:
+Any failure of 1 to 3 gives the same 401 with the same message. Then, from configuration:
 
-8. The address is on the allow-list, or its domain is allowed. Otherwise 403.
-9. The role is `admin` if the address is on the admin list, otherwise `student`. Nothing in the token can ask for a role.
+4. The role is `admin` if the address is on the admin list, otherwise `student`. Nothing in a request can ask for a role, and it is not stored.
 
-Steps 8 and 9 are evaluated on every request and never stored, so removing an address takes effect immediately, including for a token that is still valid.
+Steps 3 and 4 are evaluated on every request, so revoking an invite or taking an address off the admin list takes effect at once, also for a session whose row still exists. Checking a session reads the application database; if that cannot be used, the answer is 503 `storage_unavailable`.
 
-Any failure of steps 1 to 7 gives the same 401 with the same message. Which step failed is written to the server log, without the token and without the address.
+### Asking for a link
 
-### Microsoft's keys
+`POST /auth/links` must not reveal who is invited. Before it answers it does only what depends on the text of the address: the shape check (422) and the two rate limits (429), 3 requests per address and 10 per client in 15 minutes, counted the same for every address. Then it answers 202. Looking the address up, storing the link and sending the email run after the response has been sent. If the address is not invited nothing is stored and nothing is sent; if storing or sending fails, the type of the failure is logged under the request ID and the caller is not told.
 
-Fetched on the first token, kept in memory, and fetched again when a token names a key that is not known, but at most once a minute. A flood of tokens with invented key IDs therefore causes one fetch a minute, not one each. If the keys cannot be fetched and none are held, the answer is `503 auth_unavailable`; keys already held keep working.
+### The link and the session
+
+Both are 256 random bits. The database holds their SHA-256 hashes, never the tokens ([app-database.md](app-database.md#tables)). A link expires 15 minutes after it was made and is consumed by the one statement that checks it, so it works once even if exchanged twice at the same moment; a successful sign-in also cancels the address's other unused links. Exchanging is limited to 20 attempts per client in 15 minutes.
 
 ### Users
 
-A user is the Microsoft account: tenant ID and object ID. The first `GET /me` stores it in the [application database](app-database.md) with its address and name, and later calls keep those current. An address that changes keeps its user. A refused account is never stored.
+One address is one user. The user is stored at the first sign-in, and the same row and identifier are used at every later one, including after an invite was revoked and given again. No name is known, so `GET /me` returns `name` as null.
 
-## Setting up the app registration
+### Behind a proxy
 
-This is for the owner; nothing in the repository does it, and the values go in the environment only.
-
-1. In the Entra admin centre, register an application for the API in the school's tenant, single tenant.
-2. Under "Expose an API", set the application ID URI (for example `api://<application ID>`) and add a scope, for example `access`.
-3. Register the page as a single-page application (the same registration or a second one) with its redirect address, and grant it the scope.
-4. The page signs in with MSAL and requests a token for that scope. `AIPM_AUTH_AUDIENCE` is the `aud` such a token carries: with version 2 tokens the application ID, with version 1 the application ID URI. Listing both is safe.
-5. Set `AIPM_AUTH_TENANT_ID` to the tenant's ID, and the allow settings.
-
-Proposed, not decided: sending an access token for the API's own scope, as above. Sending the page's ID token also works with this code, with the page's application ID as the audience; it is the less conventional choice, because an ID token is meant for the page itself.
+The per-client limits use the address the request came from. Behind a reverse proxy that is the proxy's address, unless the server trusts the proxy's `X-Forwarded-For` header. `scripts.serve` runs uvicorn, which trusts that header only from `127.0.0.1` by default; set `FORWARDED_ALLOW_IPS` to the proxy's address if it runs elsewhere. Do not set it to `*`: callers could then choose their own address and escape the limit.
 
 ## Tests
 
-`tests/test_auth.py`. No call is made to Microsoft. It covers: the settings and what they refuse; 25 kinds of token that must be refused (expired, other audience, other tenant, other key, unsigned, the public key used as a shared secret, a key supplied in the token's own header, an altered payload, and so on), each getting the same answer; key caching, rotation and outage; the allow rules, including near-miss domains; that every route except `/health` refuses a request without a token, before the route is looked up; that a refusal does not name the address, the list or the tenant; that neither token nor address is logged; `GET /me`; CORS with a token; and the `scripts.serve` rules.
+- `tests/test_sign_in_api.py`: the routes, with real invites, links and sessions. A link works once only; an expired link fails; every way a link can be wrong gets the same answer; an uninvited address gets no link, no email and a response equal to an invited one's in status, body and headers; over a real connection, the response arrives while the email is still being sent; a revoked invite ends its sessions at once and nobody else's; one user's session cannot read another's conversations or rate their answers; an admin route refuses a student before anything is read; the limits; sign-out; and that no token or address is logged.
+- `tests/test_auth.py`: the settings and what they refuse; that every route except `/health` and the three sign-in paths refuses a request without a session, before the route is looked up; `GET /me`; CORS; and the `scripts.serve` rules.
+- `tests/test_sign_in_store.py`, `tests/test_sign_in_email.py`, `tests/test_invite_script.py`, `tests/test_sign_in_check.py`: the store, the email sender and the two scripts.
+
+The tests of conversations, feedback and the other features sign their users in with a stand-in (`stand_in_sessions` in `tests/test_auth.py`) instead of the whole exchange.
 
 ## Known limits
 
-- **Not run against a real tenant.** See the status above.
-- **A stolen token works until it expires.** The API keeps no session it could end. Taking the address off the allow-list does end it.
-- **No rate limit on failed attempts.** Questions are limited per signed-in user (see [api.md](api.md#the-queue-and-the-limits)); requests with bad tokens are not counted.
-- **TLS is not the API's job.** A token sent over plain HTTP can be read on the way. The API must sit behind a proxy that terminates TLS before it is reachable from another machine.
-- **The address is what Microsoft says it is.** Within one tenant the sign-in name is set by the tenant's administrators. The `email` claim is used only when a token has no sign-in name.
+- **No real mail server has been used.** The SMTP sender is tested against a stand-in for `smtplib`. Whether mail from the chosen sender reaches students' inboxes depends on the provider and the domain's SPF and DKIM setup.
+- **Email is the proof of identity.** Whoever can read an invited mailbox can sign in as it. There is no second factor.
+- **An address that changes hands takes its conversations with it.** The user is the address. Before an address is given to another person, its data has to be removed by the operator; revoking the invite ends access but deletes nothing.
+- **A stolen session token works until it ends**, up to the session length. An admin can end it by revoking the invite; a user by signing out.
+- **Limits are in one process's memory** and reset on restart.
+- **TLS is not the API's job.** Links and session tokens sent over plain HTTP can be read on the way. The API must sit behind a proxy that terminates TLS before it is reachable from another machine.
+- **Admins by configuration cannot be removed through the API.** That is a change of `AIPM_AUTH_ADMIN_EMAILS` and a restart.
