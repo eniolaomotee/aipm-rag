@@ -6,12 +6,14 @@ import {
   type ConversationDetail,
   type EvidenceLevel,
   type Feedback,
+  type Invite,
   type LibraryDocument,
   type Message,
   type Page,
   type Progress,
   type Rating,
   type Role,
+  type Session,
   type Source,
   type Stage,
   type User,
@@ -260,6 +262,26 @@ function parsePage<T>(body: unknown, key: string, parseItem: (item: unknown) => 
   return { items: items.map(parseItem), nextCursor: optionalText(value, 'next_cursor') };
 }
 
+export function parseSession(body: unknown): Session {
+  const value = record(body, 'the session');
+  const token = text(value, 'token');
+  if (!token) fail('token is empty');
+  return { token, expires_at: text(value, 'expires_at'), user: parseUser(value.user) };
+}
+
+export function parseInvite(body: unknown): Invite {
+  const value = record(body, 'an invite');
+  return {
+    id: text(value, 'id'),
+    email: text(value, 'email'),
+    role: oneOf(value, 'role', ROLES),
+    created_at: text(value, 'created_at'),
+    revoked_at: optionalText(value, 'revoked_at'),
+    last_sign_in_at: optionalText(value, 'last_sign_in_at'),
+  };
+}
+
+export const parseInvitePage = (body: unknown) => parsePage(body, 'invites', parseInvite);
 export const parseConversationPage = (body: unknown) => parsePage(body, 'conversations', parseConversation);
 export const parseAdminFeedbackPage = (body: unknown) => parsePage(body, 'feedback', parseAdminFeedback);
 export const parseDocumentPage = (body: unknown) => parsePage(body, 'documents', parseDocument);

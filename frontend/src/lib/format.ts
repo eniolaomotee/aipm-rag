@@ -104,6 +104,16 @@ const ERROR_COPY: Record<ApiErrorCode, ErrorCopy> = {
     advice: 'The limit is per person and resets by itself.',
     retry: true,
   },
+  invalid_link: {
+    title: 'This sign-in link can’t be used',
+    advice: 'A link works once and for a short time. Ask for a new one.',
+    retry: false,
+  },
+  invite_exists: {
+    title: 'That address is already invited',
+    advice: 'Nothing was changed.',
+    retry: false,
+  },
   gateway_error: {
     title: 'No reply came from the assistant',
     advice:

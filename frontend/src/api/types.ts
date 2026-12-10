@@ -79,6 +79,10 @@ export type ApiErrorCode =
   | 'not_found'
   | 'question_in_progress'
   | 'rate_limited'
+  /** The sign-in link has been used, has expired or was never issued. */
+  | 'invalid_link'
+  /** The address already has an invite that has not been revoked. */
+  | 'invite_exists'
   | 'gateway_error'
   | 'network_error'
   | 'timeout'
@@ -258,6 +262,27 @@ export interface LibraryDocument {
   version_number: number;
 }
 
+/** A signed-in session, as `POST /auth/sessions` returns it. */
+export interface Session {
+  /** Sent as `Authorization: Bearer` on every later request. */
+  token: string;
+  /** When the session ends by itself. */
+  expires_at: string;
+  user: User;
+}
+
+/** An address an admin has allowed to sign in. */
+export interface Invite {
+  id: string;
+  email: string;
+  role: Role;
+  created_at: string;
+  /** When it was withdrawn, or null while it stands. */
+  revoked_at: string | null;
+  /** When its holder last signed in, or null if never. */
+  last_sign_in_at: string | null;
+}
+
 /** One page of a list. `nextCursor` is null when there is no more. */
 export interface Page<T> {
   items: T[];
@@ -278,6 +303,22 @@ export interface PageOptions {
 export interface WorkspaceClient extends AssistantClient {
   me(signal?: AbortSignal): Promise<User>;
 
+  /**
+   * Ask for a sign-in link to be emailed. Resolves in the same way whether
+   * or not the address is invited: the backend does not say, by design.
+   */
+  requestSignInLink(email: string, signal?: AbortSignal): Promise<void>;
+  /** Exchange the token of an emailed link for a session. A link works once. */
+  startSession(linkToken: string, signal?: AbortSignal): Promise<Session>;
+  /** End the current session. Not an error when it has already ended. */
+  endSession(signal?: AbortSignal): Promise<void>;
+
+  /** Admins only. */
+  listInvites(options?: PageOptions): Promise<Page<Invite>>;
+  createInvite(email: string, signal?: AbortSignal): Promise<Invite>;
+  /** Withdraws the invite and ends its holder's sessions. */
+  revokeInvite(id: string, signal?: AbortSignal): Promise<void>;
+
   listConversations(options?: PageOptions): Promise<Page<Conversation>>;
   createConversation(title?: string, signal?: AbortSignal): Promise<Conversation>;
   getConversation(id: string, signal?: AbortSignal): Promise<ConversationDetail>;
@@ -294,4 +335,12 @@ export interface WorkspaceClient extends AssistantClient {
 
 /** Limits the backend applies to the planned request bodies. */
 export const MAX_TITLE_CHARS = 200;
+/** The longest address the backend accepts. */
+export const MAX_EMAIL_CHARS = 320;
+
+/** Whether text has the shape of an email address. Only the backend knows whether it is invited. */
+export function looksLikeEmail(text: string): boolean {
+  const value = text.trim();
+  return value.length <= MAX_EMAIL_CHARS && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
 export const MAX_FEEDBACK_REASON_CHARS = 1000;

@@ -6,7 +6,10 @@ import {
   parseConversationPage,
   parseDocumentPage,
   parseFeedback,
+  parseInvite,
+  parseInvitePage,
   parseProgress,
+  parseSession,
   parseUser,
 } from './parse';
 import { readEvents } from './sse';
@@ -40,6 +43,12 @@ export const ROUTES = {
   /** `POST /ask` as a stream of progress events that ends with the answer. */
   askEvents: '/ask/events',
   me: '/me',
+  /** Sign-in by emailed link. Neither route needs a token. */
+  authLinks: '/auth/links',
+  authSessions: '/auth/sessions',
+  currentSession: '/auth/sessions/current',
+  adminInvites: '/admin/invites',
+  adminInvite: (id: string) => `/admin/invites/${encodeURIComponent(id)}`,
   conversations: '/conversations',
   conversation: (id: string) => `/conversations/${encodeURIComponent(id)}`,
   feedback: (messageId: string) => `/messages/${encodeURIComponent(messageId)}/feedback`,
@@ -146,8 +155,11 @@ const BACKEND_CODES: Record<string, ApiErrorCode> = {
   storage_unavailable: 'storage_unavailable',
   conversation_not_found: 'not_found',
   message_not_found: 'not_found',
+  invite_not_found: 'not_found',
   question_in_progress: 'question_in_progress',
   rate_limited: 'rate_limited',
+  invalid_link: 'invalid_link',
+  invite_exists: 'invite_exists',
   // Not a backend code: written by the development proxy (vite.config.ts)
   // when nothing answers at the backend's address.
   backend_unreachable: 'network_error',
@@ -295,8 +307,10 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
   /** The headers of a request: the caller's, and the token when there is one. */
   async function headersFor(path: string, init: RequestInit): Promise<Headers> {
     const headers = new Headers(init.headers);
-    // Liveness needs no sign-in, so the token is not sent where it is not needed.
-    if (path === ROUTES.health || !options.getToken) return headers;
+    // Liveness needs no sign-in, and asking for a link or exchanging one
+    // happens before there is one: the token is not sent where it is not needed.
+    const open = path === ROUTES.health || path === ROUTES.authLinks || path === ROUTES.authSessions;
+    if (open || !options.getToken) return headers;
 
     const token = await options.getToken();
     if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -371,8 +385,8 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
     const body = await readBody(response);
 
     if (!response.ok) throw errorFromResponse(response, body);
-    // 204: done, and nothing to read.
-    if (response.status === 204) return parse(undefined);
+    // 204, or a reply nothing is read from: done.
+    if (response.status === 204 || (parse as unknown) === nothing) return parse(undefined);
     if (body.json === undefined) {
       throw new AssistantApiError('invalid_response', 'The response was not JSON.', response.status);
     }
@@ -566,6 +580,17 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
     health,
 
     me: (signal) => call('GET', ROUTES.me, parseUser, { signal }),
+
+    // The reply is the same for every address, and nothing in it is used.
+    requestSignInLink: (email, signal) => call('POST', ROUTES.authLinks, nothing, { body: { email: email.trim() }, signal }),
+    startSession: (linkToken, signal) => call('POST', ROUTES.authSessions, parseSession, { body: { token: linkToken }, signal }),
+    endSession: (signal) => call('DELETE', ROUTES.currentSession, nothing, { signal }),
+
+    async listInvites(page = {}) {
+      return call('GET', ROUTES.adminInvites + pageQuery(page), parseInvitePage, { signal: page.signal });
+    },
+    createInvite: (email, signal) => call('POST', ROUTES.adminInvites, parseInvite, { body: { email: email.trim() }, signal }),
+    revokeInvite: (id, signal) => call('DELETE', ROUTES.adminInvite(id), nothing, { signal }),
 
     async listConversations(page = {}) {
       return call('GET', ROUTES.conversations + pageQuery(page), parseConversationPage, { signal: page.signal });

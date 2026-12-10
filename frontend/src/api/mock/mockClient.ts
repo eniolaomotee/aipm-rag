@@ -3,16 +3,19 @@ import {
   MAX_FEEDBACK_REASON_CHARS,
   MAX_QUESTION_CHARS,
   MAX_TITLE_CHARS,
+  looksLikeEmail,
   type AdminFeedback,
   type ApiErrorCode,
   type AssistantAnswer,
   type Conversation,
   type Feedback,
+  type Invite,
   type Message,
   type Page,
   type PageOptions,
   type Progress,
   type Role,
+  type Session,
   type Stage,
   type User,
   type WorkspaceClient,
@@ -91,7 +94,19 @@ export interface MockClient extends WorkspaceClient {
   setScenario(scenario: MockScenario): void;
   /** Who `me()` says is signed in. A student by default. */
   setRole(role: Role): void;
+  /**
+   * The link "emailed" to the last invited address that asked for one, or
+   * null. There is no mailbox in the mock, so the page offers it directly.
+   */
+  lastSignInLink(): string | null;
 }
+
+/** Invited from the start, so the mock can be signed in to without an admin. */
+export const MOCK_STUDENT_EMAIL = 'student@example.edu';
+export const MOCK_ADMIN_EMAIL = 'admin@example.edu';
+
+/** Where the emailed link points; the token travels in the fragment. */
+export const SIGN_IN_PATH = '/sign-in/verify';
 
 /** How long each mock error says to wait, for the codes that say so. */
 const RETRY_AFTER_S: Partial<Record<ApiErrorCode, number>> = { busy: 10, rate_limited: 1200 };
@@ -115,6 +130,12 @@ interface StoredConversation extends Conversation {
   messages: Message[];
 }
 
+/** An answer as an admin sees it: without the identifiers of where it is stored. */
+function withoutIdentifiers(answer: AssistantAnswer): AssistantAnswer {
+  const { conversation_id: _conversation, message_id: _message, ...rest } = answer;
+  return rest;
+}
+
 /** First 80 characters of the first question, as the backend titles a conversation. */
 const TITLE_FROM_QUESTION_CHARS = 80;
 
@@ -133,11 +154,20 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export function createMockClient(
-  options: { delayMs?: number; scenario?: MockScenario; role?: Role } = {},
+  options: { delayMs?: number; scenario?: MockScenario; role?: Role; signedIn?: boolean } = {},
 ): MockClient {
   const delayMs = options.delayMs ?? 900;
   let scenario: MockScenario = options.scenario ?? 'sufficient';
   let role: Role = options.role ?? 'student';
+  // Signed in unless told otherwise, so that tests and uses of the mock
+  // that are not about sign-in need not go through it.
+  let signedInAs: string | null =
+    options.signedIn === false ? null : role === 'admin' ? MOCK_ADMIN_EMAIL : MOCK_STUDENT_EMAIL;
+
+  const invites: Invite[] = [];
+  /** Link tokens that have been issued and not yet used, and whom each is for. */
+  const links = new Map<string, string>();
+  let lastLink: string | null = null;
 
   // Everything "stored" lives here and is lost on reload.
   const conversations = new Map<string, StoredConversation>();
@@ -152,9 +182,31 @@ export function createMockClient(
     throw new AssistantApiError(code, message, status, undefined, RETRY_AFTER_S[code]);
   }
 
+  function invite(email: string, inviteRole: Role): Invite {
+    const created: Invite = {
+      id: newId('invite'),
+      email,
+      role: inviteRole,
+      created_at: now(),
+      revoked_at: null,
+      last_sign_in_at: null,
+    };
+    invites.push(created);
+    return created;
+  }
+
+  invite(MOCK_STUDENT_EMAIL, 'student');
+  invite(MOCK_ADMIN_EMAIL, 'admin');
+
+  const standing = (email: string) => invites.find((entry) => entry.email === email && entry.revoked_at === null);
+
+  function requireAdmin(): void {
+    if (role !== 'admin') fail('forbidden', 'This account may not do that.', 403);
+  }
+
   /** Scenarios that break every stored route, as the real failures would. */
   function checkAccess(): void {
-    if (scenario === 'signed_out') fail('unauthenticated', 'Sign in to use the assistant.', 401);
+    if (scenario === 'signed_out' || signedInAs === null) fail('unauthenticated', 'Sign in to use the assistant.', 401);
     if (scenario === 'storage_unavailable') fail('storage_unavailable', 'The conversation could not be saved.', 503);
     if (scenario === 'offline') fail('network_error', 'The backend could not be reached.');
   }
@@ -201,9 +253,89 @@ export function createMockClient(
     setRole: (next) => {
       role = next;
     },
+    lastSignInLink: () => lastLink,
+
+    async requestSignInLink(email, signal) {
+      await wait(delayMs / 3, signal);
+      if (scenario === 'offline') fail('network_error', 'The backend could not be reached.');
+      if (scenario === 'rate_limited') fail('rate_limited', 'Too many links were asked for. Try again later.', 429);
+
+      // The reply is the same either way; only an invited address gets a link.
+      const address = email.trim().toLowerCase();
+      lastLink = null;
+      if (!standing(address)) return;
+
+      const token = newId('link');
+      links.set(token, address);
+      lastLink = `${SIGN_IN_PATH}#token=${token}`;
+    },
+
+    async startSession(linkToken, signal): Promise<Session> {
+      await wait(delayMs / 3, signal);
+      if (scenario === 'offline') fail('network_error', 'The backend could not be reached.');
+
+      const address = links.get(linkToken);
+      const holder = address === undefined ? undefined : standing(address);
+      // Used, unknown, or its invite was withdrawn meanwhile: all the same to the caller.
+      if (!holder) fail('invalid_link', 'This sign-in link cannot be used.', 401);
+
+      links.delete(linkToken);
+      lastLink = null;
+      holder.last_sign_in_at = now();
+      signedInAs = holder.email;
+      role = holder.role;
+
+      return {
+        token: newId('session'),
+        // A week from the mock's clock.
+        expires_at: new Date(clock + 7 * 24 * 3600 * 1000).toISOString().replace('.000Z', 'Z'),
+        user: { id: `mock-user-${holder.id}`, email: holder.email, name: null, role: holder.role },
+      };
+    },
+
+    async endSession(signal) {
+      await wait(delayMs / 3, signal);
+      signedInAs = null;
+    },
+
+    async listInvites(pageOptions = {}) {
+      await wait(delayMs / 3, pageOptions.signal);
+      checkAccess();
+      requireAdmin();
+
+      return page([...invites].sort((a, b) => b.created_at.localeCompare(a.created_at)), pageOptions);
+    },
+
+    async createInvite(email, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      requireAdmin();
+
+      const address = email.trim().toLowerCase();
+      if (!looksLikeEmail(address)) fail('invalid_request', 'That is not an email address.', 422);
+      if (standing(address)) fail('invite_exists', 'That address is already invited.', 409);
+      return structuredClone(invite(address, 'student'));
+    },
+
+    async revokeInvite(id, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      requireAdmin();
+
+      const found = invites.find((entry) => entry.id === id);
+      if (!found) fail('not_found', 'No such invite.', 404);
+      found.revoked_at ??= now();
+      // Its holder's sessions end with it.
+      if (signedInAs === found.email) signedInAs = null;
+    },
 
     async ask(question, askOptions = {}) {
       const chosen = scenario;
+
+      if (signedInAs === null) {
+        await wait(delayMs, askOptions.signal);
+        fail('unauthenticated', 'Sign in to use the assistant.', 401);
+      }
 
       // Refused before any work, as the backend refuses them: no progress is reported.
       if (!question.trim()) {
@@ -283,7 +415,7 @@ export function createMockClient(
     async me(signal): Promise<User> {
       await wait(delayMs / 3, signal);
       checkAccess();
-      return { id: 'mock-user-0001', email: 'student@example.edu', name: 'A. Student (mock)', role };
+      return { id: 'mock-user-0001', email: signedInAs!, name: role === 'admin' ? 'An Admin (mock)' : 'A. Student (mock)', role };
     },
 
     async listConversations(pageOptions = {}) {
@@ -364,7 +496,7 @@ export function createMockClient(
     async listAdminFeedback(pageOptions = {}) {
       await wait(delayMs / 3, pageOptions.signal);
       checkAccess();
-      if (role !== 'admin') fail('forbidden', 'This account may not do that.', 403);
+      requireAdmin();
 
       const all: AdminFeedback[] = [];
       for (const conversation of conversations.values()) {
@@ -383,9 +515,9 @@ export function createMockClient(
             updated_at,
             question,
             retrieval_query: message.answer.retrieval_query ?? question,
-            // The entry must not say which conversation it came from, and the
-            // stored answer does. See the note on this in the frontend README.
-            answer: { ...message.answer, conversation_id: null },
+            // The entry must not say which conversation or message it came
+            // from, so the answer is sent without the two fields that would.
+            answer: withoutIdentifiers(message.answer),
           });
         });
       }

@@ -1,5 +1,6 @@
 import { createHttpClient } from './httpClient';
 import { createMockClient } from './mock/mockClient';
+import { loadSession } from '../session';
 import type { AssistantClient } from './types';
 
 export * from './types';
@@ -12,12 +13,16 @@ export * from './types';
  * dev:http`). The page labels itself whenever the mock is in use.
  */
 export function createClient(env: ImportMetaEnv = import.meta.env): AssistantClient {
-  if (env.VITE_API_MODE !== 'http') return createMockClient();
+  // The mock has no memory between page loads; a session kept by the
+  // browser stands in for it, so a reload does not sign the user out.
+  if (env.VITE_API_MODE !== 'http') return createMockClient({ signedIn: loadSession() !== null });
 
   const timeout = Number(env.VITE_API_TIMEOUT_MS);
 
   return createHttpClient({
     baseUrl: env.VITE_API_BASE_URL || undefined,
+    // Read on every request, so signing in or out takes effect at once.
+    getToken: () => loadSession()?.token ?? null,
     timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : undefined,
   });
 }
