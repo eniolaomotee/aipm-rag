@@ -73,5 +73,5 @@ The run file records the model's name and the provider's host. Unlike an Ollama 
 - **No hosted provider has been called.** Providers differ in how strictly they follow the API: whether `json_schema` is supported, whether `seed` is honoured, whether usage is reported in a stream. `AIPM_MODEL_JSON_MODE=object` is the first thing to try if a provider rejects the request.
 - **Token counts are the provider's**, when it reports them, and the prompt budget is still estimated from characters.
 - **Which provider answered a given question is in the log, not in the answer** or the stored conversation.
-- **The rest period is in one process's memory.** With several workers each learns separately that a provider is down.
+- **The rest period is in one process's memory.** With several workers ([workers.md](workers.md)) each learns separately that a provider is down.
 - **Costs and quotas are not tracked.** The per-user limits bound requests, not tokens.

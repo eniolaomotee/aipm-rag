@@ -154,6 +154,6 @@ The tests of conversations, feedback and the other features sign their users in 
 - **With open sign-in, the server will email any address it is given**, up to 3 links per address and 10 per client in 15 minutes, and up to the daily caps above. Someone can still use that to send a bounded number of unwanted sign-in emails to other people, and to use up the day's budget for new addresses, after which nobody new can sign up until it frees; people who have signed in before, and admins, are not affected. There is no CAPTCHA.
 - **An address that changes hands takes its conversations with it.** The user is the address. Before an address is given to another person, its data has to be removed by the operator; revoking the invite ends access but deletes nothing.
 - **A stolen session token works until it ends**, up to the session length. An admin can end it by revoking the invite; a user by signing out.
-- **Limits are in one process's memory** and reset on restart.
+- **Limits are in one process's memory** and reset on restart, unless `AIPM_API_SHARED_STATE=database` ([workers.md](workers.md)).
 - **TLS is not the API's job.** Links and session tokens sent over plain HTTP can be read on the way. The API must sit behind a proxy that terminates TLS before it is reachable from another machine.
 - **Admins by configuration cannot be removed through the API.** That is a change of `AIPM_AUTH_ADMIN_EMAILS` and a restart.

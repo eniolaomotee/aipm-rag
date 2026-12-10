@@ -40,6 +40,7 @@ Settings, in addition to those of [the assistant](assistant.md#ollama) and [the 
 | `AIPM_API_DAILY_LIMIT` | `100` | Questions one user may ask in any 24 hours, beside the limit above. `0` turns it off. |
 | `AIPM_MODEL_PROVIDER` | `ollama` | Which model answers: `ollama`, or `openai` for any provider with an OpenAI-compatible API. See [model-provider.md](model-provider.md). |
 | `AIPM_API_CACHE_TTL_S` | `86400` | How long the answer to a first question is kept and given again for an identical question. `0` turns it off. See [answer-cache.md](answer-cache.md). |
+| `AIPM_API_SHARED_STATE` | `memory` | Where the queue and the limits are kept: `memory` (one process) or `database` (shared by every worker; required for `--workers` above 1). See [workers.md](workers.md). |
 | `AIPM_API_CORS_ORIGINS` | none | Comma-separated origins a browser may call from, for example `http://localhost:5173`. |
 
 ## Contract
@@ -733,8 +734,8 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py 
 
 ## Known limits
 
-- **Sign-in email has been tried once,** through Gmail, with one address; see [sign-in.md](sign-in.md). The queue and the per-user limits are in one process's memory: they reset on restart, and the limits count questions, not failed sign-ins. The server listens on `127.0.0.1` by default; `scripts.serve` logs a warning when `--host` is not a local address, and refuses one when sign-in is disabled. TLS must come from a proxy in front. CORS is not access control; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
-- **One process.** `scripts.serve` runs a single worker. Each further worker would load its own models and its own BM25 index.
+- **Sign-in email has been tried once,** through Gmail, with one address; see [sign-in.md](sign-in.md). The queue and the per-user limits are in one process's memory unless `AIPM_API_SHARED_STATE=database` ([workers.md](workers.md)): they reset on restart, and the limits count questions, not failed sign-ins. The server listens on `127.0.0.1` by default; `scripts.serve` logs a warning when `--host` is not a local address, and refuses one when sign-in is disabled. TLS must come from a proxy in front. CORS is not access control; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
+- **One process by default.** `scripts.serve --workers N` runs several, with the queue and limits shared through the application database; see [workers.md](workers.md). Each worker loads its own models and its own BM25 index. Tried once with two workers on the development laptop; not load-tested.
 - **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
 - **Readiness loads the model.** See `GET /ready`.
 - **Follow-ups have one unvalidated evaluation.** See [followup-evaluation.md](followup-evaluation.md). In it a complete question was often reworded, and one French question was translated into English and answered in English; `retrieval_query` shows what was searched for.
@@ -837,6 +838,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-10 | Several workers. No route, shape, status or code changes. Made explicit: with `AIPM_API_SHARED_STATE=database`, `POST /ask` and `POST /ask/events` can answer `storage_unavailable` before any work, when the queue cannot be reached. | #99 |
 | 2026-12-10 | Added `GET /admin/metrics` (admins only): counts, timings, queue, cache and rating totals. No existing route, shape, status or code changes. | #97 |
 | 2026-12-10 | Answer cache. No route, shape, status or code changes. Made explicit: an identical first question may be answered from a kept answer; on `POST /ask/events` its stream is `searching` then `answer` with no other stage; it does not count towards the per-user limits and is not refused as `busy`. | #95 |
 | 2026-12-10 | Limits for open sign-in. No route, shape, status or code changes. Made explicit: `rate_limited` from the question routes can now carry a `Retry-After` of up to 24 hours (a daily limit per user beside the hourly one); the server sends a bounded number of sign-in emails a day, and when that is reached `POST /auth/links` still answers 202 and no email is sent. | #89 |

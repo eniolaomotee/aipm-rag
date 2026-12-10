@@ -183,7 +183,7 @@ def invite_id_of(value: str):
     return identifier
 
 
-def register(app: FastAPI, auth: Authenticator, sender: EmailSender | None) -> None:
+def register(app: FastAPI, auth: Authenticator, sender: EmailSender | None, limiter=None) -> None:
     """Add the sign-in routes. The `/auth` routes exist only while sign-in
     is enforced; the invite routes always do."""
 
@@ -234,14 +234,20 @@ def register(app: FastAPI, auth: Authenticator, sender: EmailSender | None) -> N
     if not auth.enforced:
         return
 
-    link_limits = (AttemptLimiter(LINKS_PER_CLIENT), AttemptLimiter(LINKS_PER_ADDRESS))
-    exchange_limit = AttemptLimiter(EXCHANGES_PER_CLIENT)
+    # `limiter(scope, limit, period_s)` builds each limit: in this process's
+    # memory by default, in the application database when workers share them.
+    limiter = limiter or (lambda scope, limit, period_s: AttemptLimiter(limit, period_s=period_s))
+    link_limits = (
+        limiter("links_client", LINKS_PER_CLIENT, ATTEMPT_PERIOD_S),
+        limiter("links_address", LINKS_PER_ADDRESS, ATTEMPT_PERIOD_S),
+    )
+    exchange_limit = limiter("exchanges_client", EXCHANGES_PER_CLIENT, ATTEMPT_PERIOD_S)
     # How many sign-in emails go out in a day: to everyone, and to addresses
     # that have never signed in. The second is what a flood of made-up
     # addresses uses up, so it cannot stop returning users from signing in
     # or spend the mail provider's allowance. Admins are never capped.
-    all_links = AttemptLimiter(settings.links_per_day, period_s=DAY_S)
-    new_address_links = AttemptLimiter(settings.new_address_links_per_day, period_s=DAY_S)
+    all_links = limiter("links_day", settings.links_per_day, DAY_S)
+    new_address_links = limiter("links_day_new", settings.new_address_links_per_day, DAY_S)
     app.state.sign_in_limits = (*link_limits, exchange_limit, all_links, new_address_links)
 
     def within_the_daily_budget(email: str, request_id: str) -> bool:
