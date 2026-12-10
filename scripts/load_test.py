@@ -7,11 +7,11 @@ level it sends that many questions to `POST /ask` at the same moment, waits
 for all of them, and reports how long each took as the asker saw it, which
 includes time spent waiting in the API's queue and in Ollama's.
 
-A signed-in user may have one question in progress at a time, so one token
+A signed-in user may have one question in progress at a time, so one session
 cannot send several at once: they would be refused with
 `question_in_progress`. Run this against a server started with
 `AIPM_AUTH_MODE=disabled` on the local machine, where that rule is off. If
-`AIPM_LOAD_TEST_TOKEN` is set it is sent as a bearer token.
+`AIPM_LOAD_TEST_TOKEN` is set it is sent as the session token.
 
 The server's `AIPM_API_MAX_QUEUE` must be at least the largest level less
 `AIPM_API_MAX_CONCURRENT`, or the questions beyond it are refused with

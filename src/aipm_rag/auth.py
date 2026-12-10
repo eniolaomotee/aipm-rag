@@ -1,66 +1,54 @@
-"""Sign-in: who a request comes from, and whether they may use the service.
+"""Sign-in: who a request comes from, and what they may do.
 
-Users sign in with Microsoft. The page obtains a token from Microsoft Entra
-ID and sends it as `Authorization: Bearer <token>`. This module verifies the
-token and decides access from its claims. It stores nothing, and it never
-sees a password.
+Sign-in is by invitation. An invited person asks for a link, receives it by
+email, and exchanges it for a session (see `aipm_rag.api_sign_in` for the
+routes and `aipm_rag.sign_in_store` for what is stored). From then on the
+page sends the session token as `Authorization: Bearer <token>`, and this
+module answers the one question the API asks of it: whose request is this?
 
-A token is accepted only when all of these hold:
-
-- it is signed, with RS256, by a key Microsoft publishes for the configured
-  tenant. The algorithm is fixed here and never taken from the token, and
-  the keys are fetched from an address built from the configured tenant,
-  never from one in the token;
-- its issuer is the configured tenant, and its `tid` claim says the same;
-- its audience is the configured one;
-- it has not expired and is already valid;
-- it names an account (`oid`) and an address.
-
-Access is then decided from configuration on every request:
-
-- the address is on the allow-list, or its domain is an allowed domain;
-- the role is `admin` when the address is on the admin list, else `student`.
+A request is accepted only when its token is the token of a session that
+has not expired or been ended, and whose address is still invited. The role
+is then decided from configuration, on every request: `admin` when the
+address is on the admin list, else `student`. It is never stored and
+nothing in a request can ask for one.
 
 Every way a token can be wrong raises the same `Unauthenticated`, with no
-detail; the reason goes to the log, without the token. See
-docs/auth-threat-model.md.
-
-Needs the optional dependency: uv sync --extra api
+detail. There is one sign-in method; the only other mode is `disabled`,
+for development on the local machine. See docs/auth-threat-model.md.
 """
 
 import logging
 import os
-import threading
-import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from datetime import timedelta
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
 MODE_SETTING = "AIPM_AUTH_MODE"
-TENANT_SETTING = "AIPM_AUTH_TENANT_ID"
-AUDIENCE_SETTING = "AIPM_AUTH_AUDIENCE"
-ALLOWED_EMAILS_SETTING = "AIPM_AUTH_ALLOWED_EMAILS"
-ALLOWED_DOMAINS_SETTING = "AIPM_AUTH_ALLOWED_DOMAINS"
 ADMIN_EMAILS_SETTING = "AIPM_AUTH_ADMIN_EMAILS"
+LINK_BASE_URL_SETTING = "AIPM_AUTH_LINK_BASE_URL"
+SESSION_HOURS_SETTING = "AIPM_AUTH_SESSION_HOURS"
 
-ENTRA = "entra"
+# Settings of the Microsoft sign-in this replaced. They do nothing now.
+REMOVED_SETTINGS = (
+    "AIPM_AUTH_TENANT_ID",
+    "AIPM_AUTH_AUDIENCE",
+    "AIPM_AUTH_ALLOWED_EMAILS",
+    "AIPM_AUTH_ALLOWED_DOMAINS",
+)
+
+INVITE = "invite"
 DISABLED = "disabled"
 
 STUDENT = "student"
 ADMIN = "admin"
 
-# The only signature algorithm Entra ID uses for these tokens.
-ALGORITHMS = ("RS256",)
-# Allowance for the difference between this clock and Microsoft's.
-CLOCK_SKEW_S = 60
-# Microsoft's keys change rarely. A token signed by a key we have not seen
-# makes us ask again, but not more often than this, so that tokens with
-# invented key IDs cannot make the server call Microsoft on every request.
-KEY_REFRESH_INTERVAL_S = 60
-KEY_FETCH_TIMEOUT_S = 5
+DEFAULT_SESSION_HOURS = 7 * 24
+MAX_SESSION_HOURS = 30 * 24
 
-AUTHORITY = "https://login.microsoftonline.com"
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
 class AuthConfigurationError(RuntimeError):
@@ -68,20 +56,19 @@ class AuthConfigurationError(RuntimeError):
 
 
 class Unauthenticated(Exception):
-    """No token, or one that cannot be accepted. Deliberately carries no reason."""
+    """No session token, or one that cannot be accepted. Deliberately
+    carries no reason."""
 
 
 class Forbidden(Exception):
-    """A valid token for an account that may not do this. Carries no reason."""
-
-
-class AuthUnavailable(Exception):
-    """Microsoft's signing keys could not be fetched."""
+    """A signed-in user who may not do this. Carries no reason."""
 
 
 @dataclass(frozen=True)
 class Identity:
-    """Who a verified token belongs to."""
+    """Who a request is from. `tenant_id` and `object_id` are the key of the
+    stored user; for someone signed in by invitation they are derived from
+    the address (`sign_in_store.identity_of`)."""
 
     tenant_id: str
     object_id: str
@@ -121,16 +108,15 @@ def _listed(name: str) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class AuthSettings:
-    mode: str = ENTRA
-    tenant_id: str = ""
-    audiences: frozenset[str] = frozenset()
-    allowed_emails: frozenset[str] = frozenset()
-    allowed_domains: frozenset[str] = frozenset()
+    mode: str = INVITE
     admin_emails: frozenset[str] = frozenset()
+    # The page a sign-in link opens. The link is this plus `#token=...`.
+    link_base_url: str = ""
+    session_lifetime: timedelta = timedelta(hours=DEFAULT_SESSION_HOURS)
 
     @property
     def enforced(self) -> bool:
-        return self.mode == ENTRA
+        return self.mode == INVITE
 
     @classmethod
     def from_env(cls) -> "AuthSettings":
@@ -138,31 +124,48 @@ class AuthSettings:
         settings and never their values.
 
         Nothing here has a default that grants access: with sign-in enforced
-        and no allow rule, the server does not start.
+        and no admin, nobody could ever be invited, and the server does not
+        start.
         """
 
-        mode = os.environ.get(MODE_SETTING, "").strip().lower() or ENTRA
+        mode = os.environ.get(MODE_SETTING, "").strip().lower() or INVITE
 
-        if mode not in (ENTRA, DISABLED):
+        if mode not in (INVITE, DISABLED):
             # A misspelt "disabled" must not become something else quietly,
-            # and a misspelt "entra" must not turn sign-in off.
-            raise AuthConfigurationError(f"{MODE_SETTING} must be '{ENTRA}' or '{DISABLED}'.")
+            # and a misspelt "invite" must not turn sign-in off.
+            raise AuthConfigurationError(f"{MODE_SETTING} must be '{INVITE}' or '{DISABLED}'.")
+
+        leftover = [name for name in REMOVED_SETTINGS if os.environ.get(name, "").strip()]
+
+        if leftover:
+            # Not an error: nothing they once allowed is allowed now.
+            logger.warning(
+                "auth: %s %s set but no longer used. Microsoft sign-in was removed; "
+                "people are let in by invitation. See docs/sign-in.md.",
+                ", ".join(leftover), "is" if len(leftover) == 1 else "are",
+            )
 
         if mode == DISABLED:
             return cls(mode=DISABLED)
 
+        raw_hours = os.environ.get(SESSION_HOURS_SETTING, "").strip()
+
+        try:
+            hours = int(raw_hours) if raw_hours else DEFAULT_SESSION_HOURS
+        except ValueError:
+            hours = 0
+
+        if not 1 <= hours <= MAX_SESSION_HOURS:
+            raise AuthConfigurationError(
+                f"{SESSION_HOURS_SETTING} must be a whole number of hours from 1 to "
+                f"{MAX_SESSION_HOURS}."
+            )
+
         settings = cls(
-            mode=ENTRA,
-            tenant_id=os.environ.get(TENANT_SETTING, "").strip().lower(),
-            # Case is kept: an audience is compared exactly.
-            audiences=frozenset(
-                item.strip()
-                for item in os.environ.get(AUDIENCE_SETTING, "").split(",")
-                if item.strip()
-            ),
-            allowed_emails=_listed(ALLOWED_EMAILS_SETTING),
-            allowed_domains=frozenset(domain.lstrip("@") for domain in _listed(ALLOWED_DOMAINS_SETTING)),
+            mode=INVITE,
             admin_emails=_listed(ADMIN_EMAILS_SETTING),
+            link_base_url=os.environ.get(LINK_BASE_URL_SETTING, "").strip(),
+            session_lifetime=timedelta(hours=hours),
         )
         settings.check()
 
@@ -171,7 +174,10 @@ class AuthSettings:
     def check(self) -> None:
         missing = [
             name
-            for name, value in ((TENANT_SETTING, self.tenant_id), (AUDIENCE_SETTING, self.audiences))
+            for name, value in (
+                (ADMIN_EMAILS_SETTING, self.admin_emails),
+                (LINK_BASE_URL_SETTING, self.link_base_url),
+            )
             if not value
         ]
 
@@ -181,235 +187,45 @@ class AuthSettings:
                 f"{'is' if len(missing) == 1 else 'are'} not set. See docs/sign-in.md."
             )
 
-        if not _is_tenant_id(self.tenant_id):
-            # "common", "organizations" and "consumers" would accept tokens
-            # from any tenant, and so would a value with a path in it.
-            raise AuthConfigurationError(
-                f"{TENANT_SETTING} must be the tenant's ID (a GUID), not a name or an alias."
-            )
-
-        if not self.allowed_emails and not self.allowed_domains:
-            raise AuthConfigurationError(
-                f"Sign-in is enforced but nobody is allowed in: set {ALLOWED_EMAILS_SETTING} "
-                f"or {ALLOWED_DOMAINS_SETTING}."
-            )
-
-        for name, values in (
-            (ALLOWED_EMAILS_SETTING, self.allowed_emails),
-            (ADMIN_EMAILS_SETTING, self.admin_emails),
+        if any(
+            value.count("@") != 1 or value.startswith("@") or value.endswith("@") or " " in value
+            for value in self.admin_emails
         ):
-            if any(value.count("@") != 1 or value.startswith("@") or value.endswith("@") for value in values):
-                raise AuthConfigurationError(f"{name} must list email addresses.")
+            raise AuthConfigurationError(f"{ADMIN_EMAILS_SETTING} must list email addresses.")
 
-        if any("@" in domain or "." not in domain or "*" in domain for domain in self.allowed_domains):
+        if not _is_page_address(self.link_base_url):
             raise AuthConfigurationError(
-                f"{ALLOWED_DOMAINS_SETTING} must list domains, such as example.edu."
+                f"{LINK_BASE_URL_SETTING} must be the https address of the sign-in page "
+                f"(http only for this machine), with no query, fragment or account in it."
             )
 
-    # --- What the configured tenant looks like in a token ---
+    def role_of(self, email: str) -> str:
+        return ADMIN if email in self.admin_emails else STUDENT
 
-    @property
-    def issuers(self) -> frozenset[str]:
-        """Both forms Entra uses, depending on the token version the app
-        registration asks for. Both name the configured tenant."""
+    def link(self, token: str) -> str:
+        """The address to email. The token goes in the fragment, which a
+        browser does not send to any server and does not put in a Referer."""
 
-        return frozenset(
-            {
-                f"{AUTHORITY}/{self.tenant_id}/v2.0",
-                f"https://sts.windows.net/{self.tenant_id}/",
-            }
-        )
-
-    @property
-    def keys_url(self) -> str:
-        return f"{AUTHORITY}/{self.tenant_id}/discovery/v2.0/keys"
+        return f"{self.link_base_url}#token={token}"
 
 
-def _is_tenant_id(value: str) -> bool:
-    parts = value.split("-")
+def _is_page_address(value: str) -> bool:
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+    except ValueError:
+        return False
 
-    return [len(part) for part in parts] == [8, 4, 4, 4, 12] and all(
-        character in "0123456789abcdef" for part in parts for character in part
-    )
+    if not host or parts.query or parts.fragment or "#" in value or "?" in value:
+        return False
 
+    if parts.username is not None or parts.password is not None:
+        return False
 
-# --- Access --------------------------------------------------------------------
+    if any(character.isspace() for character in value):
+        return False
 
-
-def authorize(identity: Identity, settings: AuthSettings) -> Principal:
-    """The identity with its role, or Forbidden.
-
-    Decided from configuration every time, so removing an address takes
-    effect at the next request.
-    """
-
-    email = identity.email
-    domain = email.rpartition("@")[2]
-
-    if email not in settings.allowed_emails and domain not in settings.allowed_domains:
-        raise Forbidden()
-
-    return Principal(identity, ADMIN if email in settings.admin_emails else STUDENT)
-
-
-# --- Keys ----------------------------------------------------------------------
-
-
-class KeySource(Protocol):
-    def signing_key(self, key_id: str):
-        """The public key with this ID. Raises Unauthenticated if Microsoft
-        publishes no such key, AuthUnavailable if it cannot be asked."""
-
-
-class MicrosoftKeys:
-    """Microsoft's published signing keys for one tenant, cached."""
-
-    def __init__(self, url: str, fetch=None, clock=time.monotonic):
-        self._url = url
-        self._fetch = fetch or self._download
-        self._clock = clock
-        self._lock = threading.Lock()
-        self._keys: dict[str, object] = {}
-        self._fetched_at: float | None = None
-
-    def _download(self) -> dict:
-        import jwt
-
-        try:
-            return jwt.PyJWKClient(self._url, cache_keys=False, timeout=KEY_FETCH_TIMEOUT_S).fetch_data()
-        except jwt.PyJWKClientError as error:
-            raise AuthUnavailable() from error
-
-    def _refresh(self) -> None:
-        import jwt
-
-        try:
-            data = self._fetch()
-            keys = jwt.PyJWKSet.from_dict(data).keys
-        except AuthUnavailable:
-            raise
-        except Exception as error:
-            # An unreadable answer is as good as none.
-            raise AuthUnavailable() from error
-
-        self._keys = {key.key_id: key.key for key in keys if key.key_id}
-        self._fetched_at = self._clock()
-
-    def signing_key(self, key_id: str):
-        with self._lock:
-            if key_id in self._keys:
-                return self._keys[key_id]
-
-            recently = (
-                self._fetched_at is not None
-                and self._clock() - self._fetched_at < KEY_REFRESH_INTERVAL_S
-            )
-
-            if not recently:
-                try:
-                    self._refresh()
-                except AuthUnavailable:
-                    logger.warning("auth: the signing keys could not be fetched")
-
-                    # With no keys at all nothing can be verified. With some,
-                    # an unknown key ID is simply not one of them.
-                    if not self._keys:
-                        raise
-
-            if key_id not in self._keys:
-                raise Unauthenticated()
-
-            return self._keys[key_id]
-
-
-# --- Tokens --------------------------------------------------------------------
-
-REQUIRED_CLAIMS = ("exp", "iat", "iss", "aud")
-
-
-class TokenVerifier:
-    """Turns a bearer token into an Identity, or raises Unauthenticated."""
-
-    def __init__(self, settings: AuthSettings, keys: KeySource | None = None):
-        self._settings = settings
-        self._keys = keys or MicrosoftKeys(settings.keys_url)
-
-    def verify(self, token: str) -> Identity:
-        import jwt
-
-        settings = self._settings
-
-        try:
-            header = jwt.get_unverified_header(token)
-        except jwt.PyJWTError:
-            raise self._refused("unreadable") from None
-
-        if header.get("alg") not in ALGORITHMS or not isinstance(header.get("kid"), str):
-            raise self._refused("algorithm or key ID")
-
-        try:
-            key = self._keys.signing_key(header["kid"])
-        except Unauthenticated:
-            raise self._refused("unknown key") from None
-
-        try:
-            claims = jwt.decode(
-                token,
-                key,
-                algorithms=list(ALGORITHMS),
-                audience=list(settings.audiences),
-                leeway=CLOCK_SKEW_S,
-                options={"require": list(REQUIRED_CLAIMS), "verify_iss": False},
-            )
-        except jwt.PyJWTError as error:
-            # The type says which check failed. It goes to the log only.
-            raise self._refused(type(error).__name__) from None
-
-        # Compared here, exactly, against the configured tenant's two forms.
-        if claims.get("iss") not in settings.issuers:
-            raise self._refused("issuer")
-
-        if str(claims.get("tid", "")).lower() != settings.tenant_id:
-            raise self._refused("tenant")
-
-        object_id = claims.get("oid")
-        email = _address(claims)
-
-        if not isinstance(object_id, str) or not object_id or email is None:
-            raise self._refused("no account or address")
-
-        name = claims.get("name")
-
-        return Identity(
-            tenant_id=settings.tenant_id,
-            object_id=object_id,
-            email=email,
-            name=name.strip()[:255] if isinstance(name, str) and name.strip() else None,
-        )
-
-    @staticmethod
-    def _refused(reason: str) -> Unauthenticated:
-        logger.info("auth: token refused (%s)", reason)
-        return Unauthenticated()
-
-
-def _address(claims: dict) -> str | None:
-    """The account's address, in lower case.
-
-    The sign-in name first: within one tenant it is set by the tenant's
-    administrators. `email` is a fallback for tokens that carry nothing else.
-    """
-
-    for claim in ("preferred_username", "upn", "email"):
-        value = claims.get(claim)
-
-        if isinstance(value, str):
-            value = value.strip().lower()
-
-            if value.count("@") == 1 and not value.startswith("@") and not value.endswith("@") and len(value) <= 320:
-                return value
-
-    return None
+    return parts.scheme == "https" or (parts.scheme == "http" and host in LOCAL_HOSTS)
 
 
 def bearer_token(header: str | None) -> str:
@@ -426,23 +242,45 @@ def bearer_token(header: str | None) -> str:
     return token.strip()
 
 
+# `(storage, token, admin_emails) -> the address of the session's user`, or
+# None when the token is not a session in force.
+SessionLookup = Callable[[object, str, frozenset[str]], str | None]
+
+
+def stored_session(storage, token: str, admin_emails: frozenset[str]) -> str | None:
+    """The real lookup: the application database."""
+
+    from aipm_rag.sign_in_store import session_user
+
+    user = session_user(storage, token, admin_emails)
+
+    return None if user is None else user.email
+
+
 class Authenticator:
     """What the API asks: who is this request from?"""
 
-    def __init__(self, settings: AuthSettings, keys: KeySource | None = None):
+    def __init__(self, settings: AuthSettings, sessions: SessionLookup | None = None):
         self.settings = settings
-        self._verifier = TokenVerifier(settings, keys) if settings.enforced else None
+        self._sessions = sessions or stored_session
 
     @property
     def enforced(self) -> bool:
         return self.settings.enforced
 
-    def principal(self, authorization: str | None) -> Principal:
-        """Raises Unauthenticated, Forbidden or AuthUnavailable."""
+    def principal(self, authorization: str | None, storage=None) -> Principal:
+        """Raises Unauthenticated, or StorageUnavailable when sessions cannot
+        be read."""
 
-        if self._verifier is None:
+        if not self.settings.enforced:
             return LOCAL_DEVELOPER
 
-        identity = self._verifier.verify(bearer_token(authorization))
+        from aipm_rag.sign_in_store import identity_of
 
-        return authorize(identity, self.settings)
+        email = self._sessions(storage, bearer_token(authorization), self.settings.admin_emails)
+
+        if email is None:
+            logger.info("auth: session token refused")
+            raise Unauthenticated()
+
+        return Principal(identity_of(email), self.settings.role_of(email))

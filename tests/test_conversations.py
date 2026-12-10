@@ -1,7 +1,7 @@
 """Conversations: a student creates, lists, reads and deletes their own, and
 can never reach anyone else's.
 
-Sign-in is enforced here, with tokens signed by the helpers of test_auth, so
+Sign-in is enforced here, with the stand-in sessions of test_auth, so
 that "another student" is a different verified account and not a parameter.
 """
 
@@ -434,7 +434,7 @@ def test_the_owner_cannot_be_chosen_by_the_request(http, alices, app_sessions):
     """Nothing Bob can put in a request makes him Alice."""
 
     with app_sessions() as session:
-        alice_id = str(session.query(UserDB).filter_by(object_id="alice").one().id)
+        alice_id = str(session.query(UserDB).filter_by(email="alice@school.example").one().id)
 
     spoofed = {**BOB, "X-User-Id": alice_id, "X-Forwarded-User": "alice@school.example"}
 
@@ -446,15 +446,18 @@ def test_the_owner_cannot_be_chosen_by_the_request(http, alices, app_sessions):
     assert http.post("/conversations", json={"user_id": alice_id}, headers=BOB).status_code == 422
 
 
-def test_two_students_with_the_same_address_but_different_accounts_are_different_people(http):
-    """The account is the Microsoft object ID. An address can be reassigned."""
+def test_a_user_is_their_address_however_it_is_written(http):
+    """With sign-in by invitation the address is the person: the same address
+    is the same user, and a different one never is, however alike."""
 
-    former = bearer(oid="former-holder", preferred_username="shared@school.example")
-    current = bearer(oid="current-holder", preferred_username="shared@school.example")
-    conversation = create(http, former, title="the former holder's")
+    one = bearer(preferred_username="shared@school.example")
+    same = bearer(preferred_username="Shared@School.Example")
+    alike = bearer(preferred_username="shared2@school.example")
+    conversation = create(http, one, title="mine")
 
-    assert http.get(f"/conversations/{conversation['id']}", headers=current).status_code == 404
-    assert listed(http, current)["conversations"] == []
+    assert http.get(f"/conversations/{conversation['id']}", headers=same).status_code == 200
+    assert http.get(f"/conversations/{conversation['id']}", headers=alike).status_code == 404
+    assert listed(http, alike)["conversations"] == []
 
 
 def test_every_query_for_a_conversation_names_its_owner(http, alices, app_sessions):
@@ -518,7 +521,8 @@ def test_every_conversation_route_needs_a_token(http, method, path):
 def test_an_account_that_is_not_allowed_in_cannot_create_one(http, app_sessions):
     stranger = bearer(oid="stranger", preferred_username="stranger@elsewhere.example")
 
-    assert http.post("/conversations", json={}, headers=stranger).status_code == 403
+    # Not invited, so there is no session to be forbidden with: 401.
+    assert http.post("/conversations", json={}, headers=stranger).status_code == 401
 
     with app_sessions() as session:
         assert session.query(ConversationDB).count() == 0 and session.query(UserDB).count() == 0

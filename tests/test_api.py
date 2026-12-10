@@ -814,6 +814,11 @@ def test_the_api_has_no_route_that_changes_the_documents(pipeline):
         ("PUT", "/messages/{message_id}/feedback"),
         ("DELETE", "/messages/{message_id}/feedback"),
         ("GET", "/admin/feedback"),
+        # Who is invited, in the application database. Sign-in is disabled
+        # in these tests, so the three /auth routes do not exist here.
+        ("POST", "/admin/invites"),
+        ("GET", "/admin/invites"),
+        ("DELETE", "/admin/invites/{invite_id}"),
         # The approved documents, read through the read-only connection.
         ("GET", "/documents"),
         # Served here because sign-in is disabled in these tests.
@@ -922,10 +927,10 @@ def test_the_serve_command_warns_when_it_listens_beyond_this_machine(
     monkeypatch.setattr(serve, "build_pm_assistant", lambda: pipeline)
     monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: None)
     # Listening elsewhere is only possible with sign-in configured.
-    monkeypatch.setenv("AIPM_AUTH_MODE", "entra")
-    monkeypatch.setenv("AIPM_AUTH_TENANT_ID", "11111111-2222-3333-4444-555555555555")
-    monkeypatch.setenv("AIPM_AUTH_AUDIENCE", "api://aipm-test-audience")
-    monkeypatch.setenv("AIPM_AUTH_ALLOWED_DOMAINS", "school.example")
+    monkeypatch.setenv("AIPM_AUTH_MODE", "invite")
+    monkeypatch.setenv("AIPM_AUTH_ADMIN_EMAILS", "teacher@school.example")
+    monkeypatch.setenv("AIPM_AUTH_LINK_BASE_URL", "https://assistant.school.example/sign-in/verify")
+    monkeypatch.setenv("AIPM_EMAIL_MODE", "log")
 
     with caplog.at_level(logging.WARNING, logger="scripts.serve"):
         assert serve.main(["--host", host]) == serve.EXIT_OK
