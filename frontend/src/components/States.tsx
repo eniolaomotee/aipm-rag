@@ -10,11 +10,19 @@ export const EXAMPLE_QUESTIONS = [
   'How is a risk register structured?',
 ];
 
+const TITLE_WORDS = ['Answers', 'come', 'with', 'their', 'sources'];
+
 export function EmptyState({ onPick }: { onPick: (question: string) => void }) {
   return (
     <section className="empty" aria-labelledby="empty-heading">
       <h2 id="empty-heading" className="empty__title">
-        Answers come with their sources
+        {/* Word by word, so each can arrive in turn. The spaces keep it one sentence to a reader. */}
+        {TITLE_WORDS.map((word, index) => (
+          <span key={word} className={index === TITLE_WORDS.length - 1 ? 'empty__word empty__word--marked' : 'empty__word'}>
+            {word}
+            {index < TITLE_WORDS.length - 1 ? ' ' : ''}
+          </span>
+        ))}
       </h2>
       <p className="empty__text">
         The assistant reads the approved project-management documents and answers from them only. Each answer lists the
