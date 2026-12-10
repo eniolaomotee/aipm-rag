@@ -21,6 +21,7 @@ Exit status: 0 stopped normally, 5 configuration error.
 
 import argparse
 import logging
+import os
 import sys
 
 from aipm_rag.app_database import AppDatabaseConfigurationError, open_app_engine
@@ -34,6 +35,8 @@ EXIT_OK = 0
 EXIT_CONFIGURATION = 5
 
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+# How the address being listened on reaches the worker processes.
+WORKER_HOST_SETTING = "AIPM_API_WORKER_HOST"
 
 
 def sign_in_settings(host: str) -> AuthSettings:
@@ -60,11 +63,36 @@ def sign_in_settings(host: str) -> AuthSettings:
     return settings
 
 
+def worker_app():
+    """The app of one worker process, built from the environment exactly as
+    the single-process server builds it. Called by uvicorn in each worker."""
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(process)d %(name)s: %(message)s",
+    )
+
+    from aipm_rag.api import create_app
+
+    auth = Authenticator(sign_in_settings(os.environ.get(WORKER_HOST_SETTING, "127.0.0.1")))
+    email = sender_from_env() if auth.enforced else None
+    storage = create_session_factory(open_app_engine())
+
+    return create_app(pipeline=build_pm_assistant(), storage=storage, auth=auth, email=email)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the PM Assistant's HTTP API.")
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument(
+        "--workers", type=int, default=1,
+        help="API processes to run. More than one needs AIPM_API_SHARED_STATE=database; see docs/workers.md",
+    )
     arguments = parser.parse_args(argv)
+
+    if arguments.workers < 1:
+        parser.error("--workers must be at least 1")
 
     logging.basicConfig(
         level=logging.INFO,
@@ -74,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         import uvicorn
 
-        from aipm_rag.api import create_app
+        from aipm_rag.api import create_app, shared_state
     except ImportError:
         print(
             "Configuration error: the API's dependencies are not installed. "
@@ -91,7 +119,22 @@ def main(argv: list[str] | None = None) -> int:
         auth = Authenticator(sign_in_settings(arguments.host))
         email = sender_from_env() if auth.enforced else None
         storage = create_session_factory(open_app_engine())
-        app = create_app(pipeline=build_pm_assistant(), storage=storage, auth=auth, email=email)
+
+        if arguments.workers > 1:
+            # Each worker would otherwise have its own queue and its own
+            # counts, and every limit would be multiplied by their number.
+            if not shared_state():
+                raise AssistantConfigurationError(
+                    f"--workers {arguments.workers} needs AIPM_API_SHARED_STATE=database, so that the "
+                    "workers share one queue and one set of limits. See docs/workers.md."
+                )
+
+            # Each worker builds its own app: checked here first, so that a
+            # setting that is wrong is reported once and not by every worker.
+            storage.kw["bind"].dispose()
+            app = None
+        else:
+            app = create_app(pipeline=build_pm_assistant(), storage=storage, auth=auth, email=email)
     except (
         ServingConfigurationError,
         AssistantConfigurationError,
@@ -121,7 +164,15 @@ def main(argv: list[str] | None = None) -> int:
             arguments.host,
         )
 
-    uvicorn.run(app, host=arguments.host, port=arguments.port, log_config=None)
+    if app is None:
+        os.environ[WORKER_HOST_SETTING] = arguments.host
+        log.info("Starting %s workers; each loads its own copy of the retrieval models.", arguments.workers)
+        uvicorn.run(
+            "scripts.serve:worker_app", factory=True, workers=arguments.workers,
+            host=arguments.host, port=arguments.port, log_config=None,
+        )
+    else:
+        uvicorn.run(app, host=arguments.host, port=arguments.port, log_config=None)
 
     return EXIT_OK
 

@@ -14,8 +14,9 @@ done for it:
 The per-user rules need a user. With sign-in disabled every request is the
 same local developer, so `user` is None and they do not apply.
 
-It lives in the memory of one process. The API runs a single worker; with
-several, each would have its own queue and its own counts.
+It lives in the memory of one process. With several workers each would have
+its own queue and its own counts: `shared_limits.SharedQuestionQueue` does
+the same job in the application database for that case.
 """
 
 import math

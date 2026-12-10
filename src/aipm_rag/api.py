@@ -58,6 +58,7 @@ from aipm_rag.api_conversations import register as register_conversations
 from aipm_rag.api_feedback import register as register_feedback
 from aipm_rag.api_library import register as register_library
 from aipm_rag.api_queue import Busy, QuestionInProgress, QuestionQueue, RateLimited
+from aipm_rag.shared_limits import SharedAttemptLimiter, SharedQuestionQueue
 from aipm_rag.api_progress import (
     KEEPALIVE,
     KEEPALIVE_S,
@@ -80,7 +81,7 @@ from aipm_rag.app_store import (
 from aipm_rag.answer_cache import AnswerCache, CacheConfigurationError, cache_key, ttl_from_env
 from aipm_rag.api_metrics import Metrics, StepTimes
 from aipm_rag.api_metrics import register as register_metrics
-from aipm_rag.api_sign_in import PUBLIC_PATHS, InvalidEmail, TooManyAttempts
+from aipm_rag.api_sign_in import PUBLIC_PATHS, AttemptLimiter, InvalidEmail, TooManyAttempts
 from aipm_rag.api_sign_in import register as register_sign_in
 from aipm_rag.model_provider import ALLOW_EXTERNAL_SETTING, ModelProviderConfigurationError
 from aipm_rag.model_provider import resolve as resolve_model
@@ -115,6 +116,7 @@ DEFAULT_MAX_QUEUE = 8
 # Questions one user may ask per period. 0: no limit.
 DEFAULT_RATE_LIMIT = 20
 DEFAULT_RATE_PERIOD_S = 3600
+SHARED_STATE_SETTING = "AIPM_API_SHARED_STATE"
 # How long the count of searchable documents is trusted, for the answer cache.
 CORPUS_MEMO_S = 15.0
 # Questions one user may ask in any 24 hours. Sign-in is open to anyone, so
@@ -330,17 +332,38 @@ def max_concurrent_questions() -> int:
     return _whole_number(MAX_CONCURRENT_SETTING, DEFAULT_MAX_CONCURRENT, 1)
 
 
-def question_queue() -> QuestionQueue:
-    """The queue and the limits, from the environment. Raises
-    AssistantConfigurationError for a value that is not a usable number."""
+def shared_state() -> bool:
+    """Whether the queue and the limits are kept in the application
+    database, for several workers, and not in this process's memory."""
 
-    return QuestionQueue(
+    value = os.environ.get(SHARED_STATE_SETTING, "").strip().lower() or "memory"
+
+    if value not in ("memory", "database"):
+        raise AssistantConfigurationError(f"{SHARED_STATE_SETTING} must be 'memory' or 'database'.")
+
+    return value == "database"
+
+
+def question_queue(storage=None) -> QuestionQueue | SharedQuestionQueue:
+    """The queue and the limits, from the environment. Raises
+    AssistantConfigurationError for a value that is not a usable number.
+
+    `storage` is a callable giving the application database's sessions; it
+    is used when the state is shared between workers.
+    """
+
+    limits = dict(
         max_concurrent=max_concurrent_questions(),
         max_queue=_whole_number(MAX_QUEUE_SETTING, DEFAULT_MAX_QUEUE, 0),
         rate_limit=_whole_number(RATE_LIMIT_SETTING, DEFAULT_RATE_LIMIT, 0),
         rate_period_s=_whole_number(RATE_PERIOD_SETTING, DEFAULT_RATE_PERIOD_S, 1),
         daily_limit=_whole_number(DAILY_LIMIT_SETTING, DEFAULT_DAILY_LIMIT, 0),
     )
+
+    if shared_state() and storage is not None:
+        return SharedQuestionQueue(storage, **limits)
+
+    return QuestionQueue(**limits)
 
 
 def cors_origins() -> list[str]:
@@ -540,7 +563,7 @@ def create_app(
         # lets nobody in.
         email = sender_from_env()
 
-    questions = question_queue()
+    questions = question_queue(lambda: app.state.storage)
     metrics = Metrics()
 
     def answered_timed(steps: StepTimes, searches, *arguments, **keywords):
@@ -1092,7 +1115,17 @@ def create_app(
     register_conversations(app)
     register_feedback(app)
     register_library(app)
-    register_sign_in(app, auth, email)
+    shared = shared_state()
+
+    def sign_in_limiter(scope: str, limit: int, period_s: float):
+        """A limiter of sign-in attempts: shared between workers or not."""
+
+        if shared:
+            return SharedAttemptLimiter(lambda: app.state.storage, scope, limit, period_s)
+
+        return AttemptLimiter(limit, period_s=period_s)
+
+    register_sign_in(app, auth, email, sign_in_limiter)
 
     @app.get("/me", response_model=MeResponse)
     def me(request: Request):

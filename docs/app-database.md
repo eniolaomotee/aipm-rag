@@ -35,6 +35,8 @@ The serving role, its grants and `aipm_rag.serving` are unchanged by any of this
 | `sign_in_links` | A link that was emailed and not yet used: the address, the SHA-256 hash of the link's token, and when it expires. Using a link deletes its row. |
 | `sessions` | A signed-in browser: the user, the SHA-256 hash of the session token, and when it expires. Signing out or revoking the invite deletes it. |
 | `answer_cache` | An answer to a first question, kept to be given again: a SHA-256 key, the answer, when it expires and how often it was given. No question text and no user. See [answer-cache.md](answer-cache.md). |
+| `queue_tickets` | One row per question waiting or being answered, when workers share the queue. Users and conversations as SHA-256 hashes only. See [workers.md](workers.md). |
+| `limit_events` | One row per counted attempt behind a limit (a question, a sign-in link). The scope of the limit and a SHA-256 hash of who is counted; rows older than a day are removed. |
 
 No token is stored in any of these, only its hash, so a copy of the database signs nobody in. The last three tables are written by `aipm_rag.sign_in_store`; see [sign-in.md](sign-in.md).
 
@@ -86,7 +88,8 @@ GRANT USAGE ON SCHEMA public TO aipm_app;
 
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON users, conversations, messages, feedback,
-       invites, sign_in_links, sessions, answer_cache TO aipm_app;
+       invites, sign_in_links, sessions, answer_cache,
+       queue_tickets, limit_events TO aipm_app;
 
 -- Read only: the API checks that the database has been migrated.
 GRANT SELECT ON alembic_version TO aipm_app;
@@ -121,6 +124,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON answer_cache TO aipm_app;
 ```
 
 The server checks at startup that the role holds these rights and does not start in production without them.
+
+### Upgrading a database made before shared queues and limits
+
+The migration adds `queue_tickets` and `limit_events`. As the owner of the database:
+
+```
+uv run alembic -c alembic_app.ini upgrade head
+```
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON queue_tickets, limit_events TO aipm_app;
+```
+
+The grant is needed whether or not several workers are run: the startup check covers every table.
 
 ### 3. Configure the API
 

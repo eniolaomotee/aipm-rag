@@ -109,7 +109,7 @@ If the assistant is exposed to the internet in this mode, a rate limit at the pr
 - **The operator can read every conversation and every address.** Nothing is encrypted beyond what the database and its disk provide.
 - **Deleting a conversation** removes it from the database. It does not remove it from database backups.
 - **No protection against a flood from the network** below the application: that needs a reverse proxy, and TLS is also the proxy's job. The API must not be exposed without one, or links and session tokens travel in the clear.
-- **Rate limits and the queue are kept in the memory of one process.** They reset on restart and do not work across several processes; the API runs as one.
+- **Rate limits and the queue are kept in the memory of one process by default.** They then reset on restart and do not work across several processes. With `AIPM_API_SHARED_STATE=database` they are kept in the application database, shared by every worker, and survive a restart; keys are stored as hashes. See [workers.md](workers.md).
 - **Prompt injection through a document** in the corpus is not addressed here. The corpus is admitted by review.
 
 ## Open decisions

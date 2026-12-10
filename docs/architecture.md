@@ -74,6 +74,7 @@ All code is under `src/aipm_rag/`.
 | `model_provider.py` | Which model answers: Ollama, or any provider with an OpenAI-compatible API, chosen by a setting |
 | `answer_cache.py` | Answers to identical first questions, kept in the application database and given again without a model call |
 | `api_metrics.py` | Counts and timings of what the server has done, and the admin-only route that reports them |
+| `shared_limits.py` | The question queue and the limits kept in the application database, for several workers |
 | `api_sign_in.py` | The routes: ask for a link, exchange it, sign out, and manage invites; the limits on asking |
 | `aipm_generation/` (separate package) | Prompt, model client, output validation; see its `NOTICE.md` |
 

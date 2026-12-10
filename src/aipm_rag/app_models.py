@@ -11,9 +11,11 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     String,
@@ -28,12 +30,13 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # The migration a running server expects. A test fails if this is not the
 # head of alembic_app/versions.
-APP_SCHEMA_REVISION = "c3a7e9f1b2d4"
+APP_SCHEMA_REVISION = "d5b8f0a2c3e6"
 
 APP_TABLES = (
     "users", "conversations", "messages", "feedback",
     "invites", "sign_in_links", "sessions",
     "answer_cache",
+    "queue_tickets", "limit_events",
 )
 
 # SHA-256, in hexadecimal.
@@ -250,3 +253,49 @@ class AnswerCacheDB(AppBase):
     created_at: Mapped[datetime] = _created_at()
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     hits: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
+
+# --- The queue and the limits, when several workers share them -----------------------
+
+
+class QueueTicketDB(AppBase):
+    """One question waiting or being answered, on any worker.
+
+    `user_key` and `conversation_key` are SHA-256 hashes: the table can say
+    that two tickets are the same user's, not whose they are. `seen_at` is
+    refreshed while the worker holding the ticket is alive; a ticket not
+    seen for a while is removed, so a worker that dies holds no place.
+    """
+
+    __tablename__ = "queue_tickets"
+    __table_args__ = (Index("ix_queue_tickets_seq", "seq", unique=True),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), nullable=False)
+    user_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    conversation_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp(), nullable=False
+    )
+
+
+class LimitEventDB(AppBase):
+    """One counted attempt: a question asked, a sign-in link requested.
+
+    `scope` names the limit; `key` is a SHA-256 hash of who or what is being
+    counted within it, never an address.
+    """
+
+    __tablename__ = "limit_events"
+    __table_args__ = (
+        Index("ix_limit_events_scope_key_at", "scope", "key", "at"),
+        Index("ix_limit_events_at", "at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(32), nullable=False)
+    key: Mapped[str] = mapped_column(String(64), nullable=False)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp(), nullable=False
+    )
