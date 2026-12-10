@@ -1,4 +1,5 @@
-"""Tables of the application database: users, conversations, messages, feedback.
+"""Tables of the application database: users, conversations, messages,
+feedback, and what sign-in keeps: invites, sign-in links and sessions.
 
 These live in their own database, `aipm_rag_app`, and have their own
 declarative base and their own migrations (`alembic_app/`). Nothing here is
@@ -20,15 +21,23 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # The migration a running server expects. A test fails if this is not the
 # head of alembic_app/versions.
-APP_SCHEMA_REVISION = "a1f0c3d2e4b5"
+APP_SCHEMA_REVISION = "b2e1d4c3f5a6"
 
-APP_TABLES = ("users", "conversations", "messages", "feedback")
+APP_TABLES = (
+    "users", "conversations", "messages", "feedback",
+    "invites", "sign_in_links", "sessions",
+)
+
+# SHA-256, in hexadecimal.
+TOKEN_HASH_LENGTH = 64
+EMAIL_MAX_LENGTH = 320
 
 MESSAGE_ROLES = ("user", "assistant")
 FEEDBACK_RATINGS = ("up", "down")
@@ -46,9 +55,10 @@ def _created_at() -> Mapped[datetime]:
 
 
 class UserDB(AppBase):
-    """Someone who has signed in. Identified by Microsoft's tenant and object
-    IDs, which do not change when an address does. No password and no role
-    are stored: the role is decided from configuration on every request.
+    """Someone who has signed in. `tenant_id` and `object_id` together are
+    the identity a sign-in method gives; they are the unique key, and `id` is
+    what everything else refers to. No password and no role are stored: the
+    role is decided from configuration on every request.
     """
 
     __tablename__ = "users"
@@ -148,3 +158,70 @@ class FeedbackDB(AppBase):
     updated_at: Mapped[datetime] = _created_at()
 
     message: Mapped[MessageDB] = relationship(back_populates="feedback")
+
+
+# --- Sign-in ----------------------------------------------------------------------
+#
+# Nothing below holds a secret. A link and a session are each a random token
+# that exists in full only in the email or the browser; these tables keep
+# its SHA-256 hash.
+
+
+class InviteDB(AppBase):
+    """An address that may sign in. In force while `revoked_at` is null.
+
+    Revoking keeps the row, so the list shows who was invited and when. An
+    address can be invited again afterwards, as a new row; at most one row
+    per address is in force.
+    """
+
+    __tablename__ = "invites"
+    __table_args__ = (
+        CheckConstraint("email = lower(email)", name="ck_invites_email_lower"),
+        Index(
+            "uq_invites_email_in_force", "email", unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        Index("ix_invites_created", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(EMAIL_MAX_LENGTH), nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_sign_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SignInLinkDB(AppBase):
+    """A link that was emailed and has not been used. Using it deletes it."""
+
+    __tablename__ = "sign_in_links"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_sign_in_links_token_hash"),
+        CheckConstraint("email = lower(email)", name="ck_sign_in_links_email_lower"),
+        Index("ix_sign_in_links_email", "email"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(EMAIL_MAX_LENGTH), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH), nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SessionDB(AppBase):
+    """A signed-in browser. Signing out, or revoking the invite, deletes it."""
+
+    __tablename__ = "sessions"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_sessions_token_hash"),
+        Index("ix_sessions_user", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    token_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH), nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

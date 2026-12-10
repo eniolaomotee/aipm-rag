@@ -1,13 +1,13 @@
 # The application database
 
-The API stores users, conversations, messages and feedback. None of that goes into the knowledge database. It goes into a second database, reached with a second role:
+The API stores users, conversations, messages and feedback, and what sign-in keeps: invites, sign-in links and sessions. None of that goes into the knowledge database. It goes into a second database, reached with a second role:
 
 | | Knowledge database | Application database |
 |---|---|---|
 | Name | `aipm_rag_knowledge` | `aipm_rag_app`, or `APP_DB_NAME` |
-| Holds | Documents, chunks, embeddings | Users, conversations, messages, feedback |
+| Holds | Documents, chunks, embeddings | Users, conversations, messages, feedback, invites, sign-in links, sessions |
 | Written by | `scripts/ingest_corpus.py` only | The API |
-| The API connects as | The serving role: `SELECT` only ([serving-role.md](serving-role.md)) | The application role: rows of four tables only |
+| The API connects as | The serving role: `SELECT` only ([serving-role.md](serving-role.md)) | The application role: rows of its seven tables only |
 | Migrations | `alembic/`, `alembic.ini` | `alembic_app/`, `alembic_app.ini` |
 | Models | `aipm_rag.db_models` (`Base`) | `aipm_rag.app_models` (`AppBase`) |
 | Opened by | `aipm_rag.serving` | `aipm_rag.app_database` |
@@ -31,8 +31,13 @@ The serving role, its grants and `aipm_rag.serving` are unchanged by any of this
 | `conversations` | Belongs to a user. Title and times. |
 | `messages` | A question or an answer, ordered within a conversation. An answer keeps the response that was returned for it. |
 | `feedback` | At most one rating (`up` or `down`) per answer, with an optional reason. |
+| `invites` | An address that may sign in. Revoking sets a time and keeps the row; at most one invite per address is in force. |
+| `sign_in_links` | A link that was emailed and not yet used: the address, the SHA-256 hash of the link's token, and when it expires. Using a link deletes its row. |
+| `sessions` | A signed-in browser: the user, the SHA-256 hash of the session token, and when it expires. Signing out or revoking the invite deletes it. |
 
-Deleting a conversation deletes its messages and their feedback; deleting a user deletes all of it. The database enforces that, and also refuses a second rating of an answer, an answer without its stored response and a role other than `user` or `assistant`.
+No token is stored in any of these, only its hash, so a copy of the database signs nobody in. The last three tables are written by `aipm_rag.sign_in_store`; **they are not used by the API until the pull request that replaces Microsoft sign-in is merged**.
+
+Deleting a conversation deletes its messages and their feedback; deleting a user deletes all of it, and their sessions. The database enforces that, and also refuses a second rating of an answer, an answer without its stored response and a role other than `user` or `assistant`.
 
 ## Setting it up
 
@@ -79,7 +84,8 @@ GRANT CONNECT ON DATABASE aipm_rag_app TO aipm_app;
 GRANT USAGE ON SCHEMA public TO aipm_app;
 
 GRANT SELECT, INSERT, UPDATE, DELETE
-    ON users, conversations, messages, feedback TO aipm_app;
+    ON users, conversations, messages, feedback,
+       invites, sign_in_links, sessions TO aipm_app;
 
 -- Read only: the API checks that the database has been migrated.
 GRANT SELECT ON alembic_version TO aipm_app;
@@ -88,6 +94,18 @@ GRANT SELECT ON alembic_version TO aipm_app;
 Grant nothing in `aipm_rag_knowledge`. Repeat the table grants after a migration that adds a table; there are no default privileges, on purpose, so a new table is unusable until someone grants it.
 
 The role cannot create, alter or drop anything, so it cannot run migrations. Those stay with the owner.
+
+### Upgrading a database made before sign-in by invitation
+
+A database created with the first migration has four tables. Migrate it, as its owner, and then give the application role the three new ones; until both are done the role is refused at startup, which names the tables it lacks:
+
+```
+uv run alembic -c alembic_app.ini upgrade head
+```
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON invites, sign_in_links, sessions TO aipm_app;
+```
 
 ### 3. Configure the API
 
@@ -113,7 +131,7 @@ An acceptable role:
 | Must | Must not |
 |---|---|
 | Have `USAGE` on the schema | Be a superuser, or able to create databases or roles, replicate or bypass row security |
-| Have `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the four tables | Be a member of any other role |
+| Have `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the seven tables | Be a member of any other role |
 | Have `SELECT` on `alembic_version` | Own the database, the schema or any table, or be able to create anything |
 | | Have `TRUNCATE`, `REFERENCES` or `TRIGGER` on a table, any privilege on any other table, or any use of a sequence |
 | | Have any privilege on any table or sequence of `aipm_rag_knowledge`, or be able to create anything there |
@@ -133,6 +151,8 @@ A database that is reachable and not migrated does not stop startup. `GET /ready
 
 `tests/test_app_database.py`, on `aipm_rag_app_test`: the migration matches the models and can be undone; what the tables refuse; cascades; the refused database names; credentials; that errors name no host, user or password; the role rules, one case per rule; readiness; and that storing touches no knowledge table.
 
+`tests/test_sign_in_store.py`, on the same database: invites, links and sessions. A link works once, also when six callers exchange it at the same moment; an expired link fails; an uninvited address gets no link and nothing is stored; revoking an invite ends its sessions and links and nobody else's; only hashes are stored. `tests/test_sign_in_email.py` covers the email sender and `tests/test_invite_script.py` the command-line script.
+
 `tests/test_app_role.py` is opt-in and skipped in a normal run. It needs the real role and a migrated database, and only reads:
 
 ```
@@ -142,6 +162,6 @@ AIPM_APP_ROLE_TEST=1 uv run pytest tests/test_app_role.py -v
 ## Known limits
 
 - **The dedicated role has not been exercised for real.** See the status above.
-- **No retention.** Nothing is deleted automatically.
+- **No retention.** Nothing is deleted automatically, except expired sign-in links and sessions, which are removed as new ones are made and by `python -m scripts.invite purge`.
 - **No encryption** beyond what PostgreSQL and its disk provide. Whoever operates the server can read every conversation.
 - **Backups** are the operator's. A conversation deleted through the API stays in any backup taken before.
