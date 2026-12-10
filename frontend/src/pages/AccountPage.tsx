@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { AssistantApiError, MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS, passwordLength, type User, type WorkspaceClient } from '../api/types';
+import { saysNoSuchRoute } from '../hooks/useSession';
 import { errorCopy, plural } from '../lib/format';
 
 type Saved =
@@ -82,7 +83,9 @@ export function AccountPage({ client, user, viaLink, onSet }: AccountPageProps) 
           ? `Use between ${MIN_PASSWORD_CHARS} and ${MAX_PASSWORD_CHARS} characters.`
           : saved.error.code === 'rate_limited'
             ? `Too many attempts. Wait ${plural(Math.ceil((saved.error.retryAfterS ?? 60) / 60), 'minute', 'minutes')} and try again.`
-            : `${errorCopy(saved.error.code).title}. Nothing was changed.`;
+            : saysNoSuchRoute(saved.error)
+              ? 'This server has sign-in switched off, so there is no password to set.'
+              : `${errorCopy(saved.error.code).title}. Nothing was changed.`;
 
   return (
     <main className="main">

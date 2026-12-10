@@ -293,6 +293,17 @@ describe('the Account page', () => {
     expect(set).not.toHaveBeenCalled();
   });
 
+  it('says so when the server has sign-in switched off and so has no password to set', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    vi.spyOn(client, 'setPassword').mockRejectedValue(new AssistantApiError('unknown', 'Not Found', 404));
+    const { user } = await open(client, '/account');
+
+    await user.type(await screen.findByLabelText('New password'), PASSWORD);
+    await user.click(button('Set password'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('This server has sign-in switched off');
+  });
+
   it('is not offered by a backend that signs in by link only', async () => {
     const client = createMockClient({ delayMs: 0 });
     const me = await client.me();
