@@ -722,7 +722,7 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py 
 
 ## Known limits
 
-- **No email provider is chosen yet,** and no sign-in link has been sent through a real mail server; see [sign-in.md](sign-in.md). The queue and the per-user limits are in one process's memory: they reset on restart, and the limits count questions, not failed sign-ins. The server listens on `127.0.0.1` by default; `scripts.serve` logs a warning when `--host` is not a local address, and refuses one when sign-in is disabled. TLS must come from a proxy in front. CORS is not access control; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
+- **Sign-in email has been tried once,** through Gmail, with one address; see [sign-in.md](sign-in.md). The queue and the per-user limits are in one process's memory: they reset on restart, and the limits count questions, not failed sign-ins. The server listens on `127.0.0.1` by default; `scripts.serve` logs a warning when `--host` is not a local address, and refuses one when sign-in is disabled. TLS must come from a proxy in front. CORS is not access control; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
 - **One process.** `scripts.serve` runs a single worker. Each further worker would load its own models and its own BM25 index.
 - **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
 - **Readiness loads the model.** See `GET /ready`.

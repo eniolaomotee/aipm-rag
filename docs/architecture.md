@@ -14,7 +14,7 @@ The system answers questions about ingested documents. Ingestion, retrieval, gen
 | PM Assistant adapter, read-only serving, approved-only retrieval | Built; see [assistant.md](assistant.md) |
 | HTTP API (`POST /ask`, `GET /health`, `GET /ready`) | Built; see [api.md](api.md) |
 | Application database (users, conversations, messages, feedback) | Schema, migrations and role check built; the dedicated role not yet created; see [app-database.md](app-database.md) |
-| Sign-in by invitation and emailed links, on every route except `/health` and the sign-in routes | Built; no email sent through a real mail server yet; see [sign-in.md](sign-in.md) |
+| Sign-in by invitation and emailed links, on every route except `/health` and the sign-in routes | Built; a real link was sent through Gmail once; see [sign-in.md](sign-in.md) |
 | Conversations: create, list, read, delete one's own | Built |
 | Follow-up questions within a conversation | Built; evaluated once on 25 draft cases with unvalidated labels; see [followup-evaluation.md](followup-evaluation.md) |
 | Feedback: rate an answer; admin-only list without identities | Built |
