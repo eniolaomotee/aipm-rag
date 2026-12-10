@@ -90,6 +90,113 @@ The first call stores the user in the [application database](app-database.md).
 
 Errors: `unauthenticated`, `forbidden`, `auth_unavailable`, and `storage_unavailable` (503) when the application database cannot be used.
 
+### Identifiers, times and lists
+
+For every route that stores or lists data:
+
+- **Identifiers** of conversations, messages and feedback are UUID strings, in lower case with hyphens. Treat them as opaque.
+- **Times** are ISO 8601 strings in UTC, to the second, for example `"2026-12-09T22:03:04Z"`.
+- **Strictness.** Unknown fields in a request body are refused and types are strict, as for `POST /ask`. Unknown query parameters are ignored.
+- **Additions.** A response may gain fields later. A client must ignore fields it does not know.
+- **Lists** take `limit` (1 to 100, default 20) and `cursor` as query parameters, and return the items with `next_cursor`: a string to pass as `cursor` for the next page, or null when there is no more. A cursor is opaque, and is a position only: it gives no access to anything. A `limit` out of range or a cursor the server did not issue is `invalid_request`.
+- **Not yours looks like not there.** A conversation or message that belongs to someone else gets the same 404, with the same body, as one that does not exist. An identifier in a path that is not a UUID is not found either.
+
+### Conversations
+
+A conversation is a list of questions and answers that belongs to one user. A user sees only their own. An admin has no access to anyone else's conversations.
+
+The owner is always the account of the token. No route takes a user identifier, and anything in a request that looks like one is ignored or refused.
+
+Conversation:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | |
+| `title` | string or null | Given at creation, otherwise the first 80 characters of the first question, otherwise null. |
+| `created_at` | string | |
+| `updated_at` | string | When the last message was added, or the creation time. |
+| `message_count` | integer | Messages stored: two per answered question. |
+
+Message:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | |
+| `role` | string | `"user"` or `"assistant"`. |
+| `content` | string | The question, or the answer's text. |
+| `created_at` | string | |
+| `answer` | Answer or null | For an assistant message, the body `POST /ask` returned for it, complete. Null for a user message. |
+| `feedback` | Feedback or null | For an assistant message, this user's feedback if any. Null otherwise. Feedback itself is [planned](#feedback-item-6); until it is built this is always null. |
+
+Messages are stored in pairs, when an answer is returned: the question, then the answer. A declined question is an answer and is stored. A question that ends in an error stores nothing.
+
+No route stores a message yet: that comes with [follow-up questions](#follow-up-questions-item-4), when `POST /ask` accepts a conversation. Until then a conversation can be created, listed, read and deleted, and is empty.
+
+A stored answer is what was returned at the time. Its `chunk_id` values are valid for the ingestion of the corpus that produced them, and a document it cites may since have been replaced or withdrawn.
+
+#### `POST /conversations`
+
+Request, all optional; an empty object is accepted:
+
+| Field | Type | |
+|---|---|---|
+| `title` | string | Not blank, at most 200 characters. |
+
+Response, status 201: the Conversation, with `message_count` 0.
+
+Errors: `invalid_request`, `storage_unavailable`, and those of sign-in.
+
+#### `GET /conversations`
+
+The user's conversations, most recently updated first. Takes `limit` and `cursor`. Status 200:
+
+```json
+{
+  "conversations": [
+    {"id": "6f1c…", "title": "Project charter", "created_at": "2026-12-09T21:10:00Z",
+     "updated_at": "2026-12-09T21:14:31Z", "message_count": 4}
+  ],
+  "next_cursor": null
+}
+```
+
+Messages are not included. Errors: `invalid_request`, `storage_unavailable`, and those of sign-in.
+
+#### `GET /conversations/{id}`
+
+Status 200: the Conversation's fields, and `messages`, an array of Message, oldest first and complete; it is not paged.
+
+```json
+{
+  "id": "6f1c…",
+  "title": "Project charter",
+  "created_at": "2026-12-09T21:10:00Z",
+  "updated_at": "2026-12-09T21:14:31Z",
+  "message_count": 2,
+  "messages": [
+    {"id": "a1…", "role": "user", "content": "What does a project charter contain?",
+     "created_at": "2026-12-09T21:14:31Z", "answer": null, "feedback": null},
+    {"id": "a2…", "role": "assistant", "content": "A project charter contains …",
+     "created_at": "2026-12-09T21:14:31Z",
+     "answer": {"answer": "A project charter contains …", "sources": [], "…": "…"},
+     "feedback": {"message_id": "a2…", "rating": "up", "reason": null,
+                  "created_at": "2026-12-09T21:15:02Z", "updated_at": "2026-12-09T21:15:02Z"}}
+  ]
+}
+```
+
+Errors: 404 `conversation_not_found`, `storage_unavailable`, and those of sign-in.
+
+#### `DELETE /conversations/{id}`
+
+Deletes the conversation, its messages and the feedback on them, permanently. Status 204, no body. Deleting it again is 404.
+
+Errors: 404 `conversation_not_found`; `storage_unavailable`; and those of sign-in. [Planned](#queue-and-rate-limit-item-8): 409 `question_in_progress` while a question in it is waiting or being answered.
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 404 | `conversation_not_found` | No such conversation, or it is not this user's. | No |
+
 ### `POST /ask`
 
 Request:
@@ -175,6 +282,7 @@ Branch on `code`. `message` is fixed text for display or logging, except for `in
 | 403 | `forbidden` | This account may not do this. | No |
 | 503 | `auth_unavailable` | Tokens cannot be checked right now. | Later |
 | 503 | `storage_unavailable` | The application database could not be read or written. Nothing was stored. | Later |
+| 404 | `conversation_not_found` | No such conversation, or it is not this user's. | No |
 | 422 | `invalid_request` | Body is not JSON, a field is missing, of the wrong type or unknown, or `k` is out of range. | No |
 | 422 | `invalid_question` | The question is blank or too long. | No |
 | 503 | `busy` | The limit of concurrent questions is reached. Has a `Retry-After` header in seconds. | Yes |
@@ -259,7 +367,7 @@ A running server needs no restart after ingestion. Vector search reads the datab
 
 ## Tests
 
-`tests/test_api.py` sends real HTTP requests through the application to real retrieval and the real generation code on `aipm_rag_test`, with a scripted model. It covers answers, declining, each error code, disclosure of hosts and users, the concurrency limit, readiness, startup refusals, CORS, ingestion reaching a running server, and that nothing is written. It runs with sign-in disabled; `tests/test_auth.py` covers sign-in, with tokens it signs itself.
+`tests/test_api.py` sends real HTTP requests through the application to real retrieval and the real generation code on `aipm_rag_test`, with a scripted model. It covers answers, declining, each error code, disclosure of hosts and users, the concurrency limit, readiness, startup refusals, CORS, ingestion reaching a running server, and that nothing is written. It runs with sign-in disabled; `tests/test_auth.py` covers sign-in, with tokens it signs itself. `tests/test_conversations.py` covers conversations with two signed-in students and an admin: one student cannot read, list or delete another's, a missing conversation and someone else's are answered identically, and every SQL statement that touches conversations names the owner.
 
 `tests/test_live_api.py` is opt-in and skipped in a normal run. It runs the application as `scripts.serve` does, against the knowledge corpus and a real model, and checks that `/ready` and `/ask` agree:
 
@@ -273,7 +381,8 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py 
 - **One process.** `scripts.serve` runs a single worker. Each further worker would load its own models and its own BM25 index.
 - **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
 - **Readiness loads the model.** See `GET /ready`.
-- **No streaming, no conversation history, no retrieval-only route.**
+- **Conversations are empty.** They can be created, listed, read and deleted, but `POST /ask` does not yet store into one or use earlier turns.
+- **No streaming, no retrieval-only route.**
 
 ## Planned
 
@@ -285,7 +394,7 @@ This section does not change silently. After it is merged, any change to a shape
 |---|---|---|---|
 | 1 | Application database | none; `GET /ready` gains `checks.storage` | Built; see [`GET /ready`](#get-ready) and [app-database.md](app-database.md) |
 | 2 | Microsoft sign-in | every route except `GET /health`; `GET /me` | Built; see [Sign-in](#sign-in) and [sign-in.md](sign-in.md). Not yet run against a real tenant |
-| 3 | Conversations | `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | Planned |
+| 3 | Conversations | `POST`, `GET /conversations`; `GET`, `DELETE /conversations/{id}` | Built; see [Conversations](#conversations). Empty until item 4 stores messages |
 | 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Planned |
 | 5 | Follow-up evaluation | none | Planned |
 | 6 | Feedback | `PUT`, `DELETE /messages/{id}/feedback`; `GET /admin/feedback` | Planned |
@@ -295,7 +404,7 @@ This section does not change silently. After it is merged, any change to a shape
 
 ### Conventions for the planned routes
 
-These hold for every planned route, and add to the rules under [Contract](#contract) and [Errors](#errors), which stay as they are.
+These hold for every planned route, and add to the rules under [Contract](#contract) and [Errors](#errors), which stay as they are. They are already in force for the routes that are built: see [Identifiers, times and lists](#identifiers-times-and-lists).
 
 - **Identifiers** of conversations, messages and feedback are UUID strings. Treat them as opaque.
 - **Times** are ISO 8601 strings in UTC, for example `"2026-12-09T22:03:04Z"`.
@@ -322,95 +431,7 @@ Still planned, because no route stores anything yet: a route that needs stored d
 
 ### Conversations (item 3)
 
-A conversation is a list of questions and answers that belongs to one user. A user sees only their own. An admin has no access to anyone else's conversations.
-
-Conversation:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `id` | string | |
-| `title` | string or null | Given at creation, otherwise the first 80 characters of the first question, otherwise null. |
-| `created_at` | string | |
-| `updated_at` | string | When the last message was added, or the creation time. |
-| `message_count` | integer | Messages stored: two per answered question. |
-
-Message:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `id` | string | |
-| `role` | string | `"user"` or `"assistant"`. |
-| `content` | string | The question, or the answer's text. |
-| `created_at` | string | |
-| `answer` | Answer or null | For an assistant message, the body `POST /ask` returned for it, complete. Null for a user message. |
-| `feedback` | Feedback or null | For an assistant message, this user's feedback if any. Null otherwise. See [Feedback](#feedback-item-6). |
-
-Messages are stored in pairs, when an answer is returned: the question, then the answer. A declined question is an answer and is stored. A question that ends in an error stores nothing.
-
-A stored answer is what was returned at the time. Its `chunk_id` values are valid for the ingestion of the corpus that produced them, and a document it cites may since have been replaced or withdrawn.
-
-#### `POST /conversations`
-
-Request, all optional; an empty object is accepted:
-
-| Field | Type | |
-|---|---|---|
-| `title` | string | Not blank, at most 200 characters. |
-
-Response, status 201: the Conversation, with `message_count` 0.
-
-Errors: `invalid_request`, `storage_unavailable`, and those of sign-in.
-
-#### `GET /conversations`
-
-The user's conversations, most recently updated first. Takes `limit` and `cursor`. Status 200:
-
-```json
-{
-  "conversations": [
-    {"id": "6f1c…", "title": "Project charter", "created_at": "2026-12-09T21:10:00Z",
-     "updated_at": "2026-12-09T21:14:31Z", "message_count": 4}
-  ],
-  "next_cursor": null
-}
-```
-
-Messages are not included. Errors: `invalid_request`, `storage_unavailable`, and those of sign-in.
-
-#### `GET /conversations/{id}`
-
-Status 200: the Conversation's fields, and `messages`, an array of Message, oldest first and complete; it is not paged.
-
-```json
-{
-  "id": "6f1c…",
-  "title": "Project charter",
-  "created_at": "2026-12-09T21:10:00Z",
-  "updated_at": "2026-12-09T21:14:31Z",
-  "message_count": 2,
-  "messages": [
-    {"id": "a1…", "role": "user", "content": "What does a project charter contain?",
-     "created_at": "2026-12-09T21:14:31Z", "answer": null, "feedback": null},
-    {"id": "a2…", "role": "assistant", "content": "A project charter contains …",
-     "created_at": "2026-12-09T21:14:31Z",
-     "answer": {"answer": "A project charter contains …", "sources": [], "…": "…"},
-     "feedback": {"message_id": "a2…", "rating": "up", "reason": null,
-                  "created_at": "2026-12-09T21:15:02Z", "updated_at": "2026-12-09T21:15:02Z"}}
-  ]
-}
-```
-
-Errors: 404 `conversation_not_found`, `storage_unavailable`, and those of sign-in.
-
-#### `DELETE /conversations/{id}`
-
-Deletes the conversation, its messages and the feedback on them, permanently. Status 204, no body. Deleting it again is 404.
-
-Errors: 404 `conversation_not_found`; 409 `question_in_progress` while a question in it is waiting or being answered; `storage_unavailable`; and those of sign-in.
-
-| Status | `code` | Meaning | Retry? |
-|---|---|---|---|
-| 404 | `conversation_not_found` | No such conversation, or it is not this user's. | No |
+Built: see [Conversations](#conversations) under Contract. The shapes are the ones this section specified.
 
 ### Follow-up questions (item 4)
 
@@ -640,4 +661,5 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-09 | Conversations built as specified. Made explicit, not changed: identifiers are lower-case UUIDs with hyphens, and times are to the second. `DELETE /conversations/{id}` does not yet return `question_in_progress`; that arrives with item 8. | the conversations pull request |
 | 2026-12-09 | `GET /me` documents `storage_unavailable` among its errors: it stores the user, so it needs the application database. No shape changed. | the sign-in pull request |

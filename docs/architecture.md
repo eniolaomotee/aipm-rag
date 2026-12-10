@@ -15,7 +15,8 @@ The system answers questions about ingested documents. Ingestion, retrieval, gen
 | HTTP API (`POST /ask`, `GET /health`, `GET /ready`) | Built; see [api.md](api.md) |
 | Application database (users, conversations, messages, feedback) | Schema, migrations and role check built; nothing stored yet; see [app-database.md](app-database.md) |
 | Sign-in with Microsoft on every route except `/health` | Built; tested with self-signed tokens, not yet against a real tenant; see [sign-in.md](sign-in.md) |
-| Conversations, follow-ups, feedback, progress events, queue, library | Planned; contract in [api.md](api.md#planned) |
+| Conversations: create, list, read, delete one's own | Built; empty until `POST /ask` stores into them |
+| Follow-ups, feedback, progress events, queue, library | Planned; contract in [api.md](api.md#planned) |
 | Generation evaluation (answers, support, citations) | Framework built; one run with `gemma4:e2b-it-qat`; see [generation-evaluation.md](generation-evaluation.md) |
 | End-to-end evaluation | Planned (Stage 5) |
 
@@ -56,7 +57,8 @@ All code is under `src/aipm_rag/`.
 | `api.py` | The HTTP API: request and response shapes, error codes, readiness |
 | `app_models.py` | Tables of the application database: users, conversations, messages, feedback |
 | `app_database.py` | Access to the application database: refused names, the application role's check, the readiness check |
-| `app_store.py` | What the API reads and writes in the application database |
+| `app_store.py` | What the API reads and writes in the application database, always scoped to the owner |
+| `api_conversations.py` | The conversation routes |
 | `auth.py` | Sign-in: verifies Microsoft Entra ID tokens and decides who is allowed in, with which role |
 | `aipm_generation/` (separate package) | Prompt, model client, output validation; see its `NOTICE.md` |
 
