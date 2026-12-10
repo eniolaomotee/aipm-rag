@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, useId } from 'react';
 import type { AssistantAnswer, EvidenceLevel, Feedback, Rating } from '../api/types';
 import type { RatingState } from '../hooks/useAssistant';
 import { EVIDENCE_LABELS, plural } from '../lib/format';
@@ -31,8 +31,8 @@ function RetrievalDetails({ question, answer, onShowSource }: RetrievalDetailsPr
 
       {rewritten && (
         <p>
-          Your question was read together with the earlier ones in this conversation. The documents were searched
-          for: <q>{answer.retrieval_query}</q>
+          Your question was read together with the earlier ones in this conversation. The documents were searched for:{' '}
+          <q>{answer.retrieval_query}</q>
         </p>
       )}
 
@@ -69,7 +69,15 @@ function RetrievalDetails({ question, answer, onShowSource }: RetrievalDetailsPr
 interface AnswerViewProps {
   question: string;
   answer: AssistantAnswer;
-  headingRef: React.Ref<HTMLHeadingElement>;
+  /** Given for the turn that focus should move to when it arrives or is opened. */
+  headingRef?: React.Ref<HTMLHeadingElement>;
+  /**
+   * An earlier turn of the thread: the question, the answer and its sources,
+   * without the tools for rating, copying and inspecting. `onOpen` brings
+   * those back by making it the turn in hand.
+   */
+  earlier?: boolean;
+  onOpen?: () => void;
   feedback?: Feedback | null;
   rating?: RatingState;
   /** Left out when the answer cannot be rated. */
@@ -78,7 +86,17 @@ interface AnswerViewProps {
 
 const NOT_RATING: RatingState = { status: 'idle' };
 
-export function AnswerView({ question, answer, headingRef, feedback = null, rating = NOT_RATING, onRate }: AnswerViewProps) {
+export function AnswerView({
+  question,
+  answer,
+  headingRef,
+  earlier = false,
+  onOpen,
+  feedback = null,
+  rating = NOT_RATING,
+  onRate,
+}: AnswerViewProps) {
+  const sourcesId = useId();
   const declined = answer.insufficient_context;
   const sourceList = useRef<HTMLOListElement>(null);
   const [shown, setShown] = useState<number | null>(null);
@@ -94,7 +112,7 @@ export function AnswerView({ question, answer, headingRef, feedback = null, rati
   const paragraphs = answer.answer.split(/\n{2,}/).filter((paragraph) => paragraph.trim());
 
   return (
-    <article className={declined ? 'result result--declined' : 'result'}>
+    <article className={`result${declined ? ' result--declined' : ''}${earlier ? ' result--earlier' : ''}`}>
       <div className="result__main">
         <p className="eyebrow">You asked</p>
         <h2 className="result__question" tabIndex={-1} ref={headingRef}>
@@ -135,27 +153,43 @@ export function AnswerView({ question, answer, headingRef, feedback = null, rati
             </h3>
             <p>
               The model pointed to {answer.rejected_citations.join(', ')}, which{' '}
-              {answer.rejected_citations.length === 1 ? 'matches' : 'match'} no retrieved passage. Only verified
-              sources are listed.
+              {answer.rejected_citations.length === 1 ? 'matches' : 'match'} no retrieved passage. Only verified sources
+              are listed.
             </p>
           </div>
         )}
 
-        <AnswerActions
-          question={question}
-          answer={answer}
-          feedback={feedback}
-          rating={rating}
-          // Only an answer stored in a conversation has a message to rate.
-          onRate={answer.message_id ? onRate : undefined}
-        />
+        {earlier ? (
+          onOpen && (
+            <button
+              type="button"
+              className="result__open"
+              // Named with its question, so that one turn's button can be told from another's.
+              aria-label={`Rate, copy or inspect this answer: ${question}`}
+              onClick={onOpen}
+            >
+              Rate, copy or inspect this answer
+            </button>
+          )
+        ) : (
+          <>
+            <AnswerActions
+              question={question}
+              answer={answer}
+              feedback={feedback}
+              rating={rating}
+              // Only an answer stored in a conversation has a message to rate.
+              onRate={answer.message_id ? onRate : undefined}
+            />
 
-        <RetrievalDetails question={question} answer={answer} onShowSource={showSource} />
+            <RetrievalDetails question={question} answer={answer} onShowSource={showSource} />
+          </>
+        )}
       </div>
 
       {!declined && (
-        <aside className="result__sources" aria-labelledby="sources-heading">
-          <h3 id="sources-heading" className="eyebrow">
+        <aside className="result__sources" aria-labelledby={sourcesId}>
+          <h3 id={sourcesId} className="eyebrow">
             {plural(answer.sources.length, 'source', 'sources')}
           </h3>
           <ol className="sources" ref={sourceList}>

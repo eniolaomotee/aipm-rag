@@ -107,8 +107,11 @@ describe('history', () => {
     expect(screen.getByRole('button', { name: 'Not helpful' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByLabelText('What was wrong with it? (optional)')).toHaveValue('Still too long.');
 
-    const turns = screen.getByRole('navigation', { name: 'This conversation' });
-    expect(within(turns).getAllByRole('button', { name: /\?|simply/ })).toHaveLength(2);
+    const thread = screen.getByRole('log', { name: 'Conversation' });
+    expect(within(thread).getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual([
+      'What does a project charter contain?',
+      'Explain that more simply',
+    ]);
 
     await user.type(screen.getByLabelText('Your follow-up question'), 'And who signs it?');
     await user.click(screen.getByRole('button', { name: 'Ask' }));
@@ -164,7 +167,7 @@ describe('history', () => {
     await user.click(screen.getByRole('link', { name: 'Ask' }));
 
     expect(screen.getByLabelText('Your question')).toBeVisible();
-    expect(screen.queryByRole('navigation', { name: 'This conversation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('log', { name: 'Conversation' })).not.toBeInTheDocument();
   });
 
   it('says why a conversation was not deleted while a question in it is being answered', async () => {
@@ -337,7 +340,7 @@ describe('the side panel', () => {
     await user.click(screen.getByRole('button', { name: 'New conversation' }));
 
     expect(screen.getByLabelText('Your question')).toBeVisible();
-    expect(screen.queryByRole('navigation', { name: 'This conversation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('log', { name: 'Conversation' })).not.toBeInTheDocument();
   });
 
   it('has no list, and breaks nothing, when the list cannot be fetched', async () => {

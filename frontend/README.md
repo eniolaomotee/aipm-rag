@@ -55,7 +55,7 @@ Other commands:
 - **Copy with sources.** Copies the question, the answer and its sources as plain text, with each source's attribution and terms of use.
 - **From a retrieved passage to its source.** In "How this answer was found", a cited passage's number opens and marks its source.
 - **Limits per person.** When the backend says an asker has reached their limit, "Ask again" stays disabled for the wait it gives, shown in minutes.
-- **Earlier questions.** The turns of the current conversation can be reopened. After a reload the Ask page starts empty; the conversation is on the History page.
+- **Earlier questions.** Every turn of the current conversation stays on the page as a thread. After a reload the Ask page starts empty; the conversation is in the side panel and on the History page.
 
 ## Structure
 
@@ -259,7 +259,7 @@ Settings, all optional, are listed in `.env.example`.
 The design direction is in [`.impeccable.md`](../.impeccable.md): a professional assistant workspace. All of it is in `src/styles.css`; the last section of that file ("The workspace") decides the look.
 
 - **Side panel** on every page: "New conversation", the pages, the eight most recently used conversations (click one to reopen it on the Ask page), and who is signed in. On a narrow screen it becomes a bar across the top and the recent list is left to the History page. If the recent list cannot be fetched the panel simply has none.
-- **Ask**: a greeting, the question box and suggested questions, centred. Once a conversation is on screen the question is shown as the asker's side of it, the sources as cards beside the answer, and the question box stays at the foot of the column.
+- **Ask**: a greeting, the question box and suggested questions, centred. Once something has been asked the page is a thread: every turn of the conversation in the order asked, each question as the asker's side, each answer with its evidence level and its sources as cards beside it. The question box stays at the foot of the window, and a new question scrolls into view. The latest turn carries the tools for rating, copying and seeing how the answer was found; an earlier turn has a quiet "Rate, copy or inspect this answer" that moves the tools to it.
 - **Sign-in** has its own two-panel layout: what the assistant is, beside the form.
 - Pressing `/` anywhere on a page moves to the question field.
 - One typeface, Hanken Grotesk. Motion is entrances and hover or press feedback only, and is switched off for a browser set to reduce motion.

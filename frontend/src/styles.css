@@ -2193,6 +2193,67 @@ a:hover {
   background: var(--paper-sunk);
 }
 
+/* --- The thread ------------------------------------------------------------------ */
+
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xl);
+  animation: none;
+}
+
+/* Turns after the first are set apart by a rule and room. */
+.thread > .result + .result {
+  padding-top: var(--space-2xl);
+  border-top: 1px solid var(--rule);
+}
+
+.thread > .result {
+  animation: rise 420ms var(--ease-expo) both;
+}
+
+/* An earlier turn offers to be taken in hand again. Quiet until pointed at. */
+.result__open {
+  align-self: flex-start;
+  padding: 0.25rem 0.625rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0.75;
+  transition:
+    background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out),
+    opacity 160ms var(--ease-out);
+}
+
+.result--earlier:hover .result__open,
+.result__open:hover,
+.result__open:focus-visible {
+  background: var(--accent-wash);
+  color: var(--accent-strong);
+  opacity: 1;
+}
+
+/* Sources of each turn stay beside that turn while it is being read. */
+@media (min-width: 78rem) {
+  .thread .result__sources {
+    max-height: calc(100vh - 12rem);
+  }
+}
+
+.thread__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm) var(--space-md);
+  max-width: var(--measure);
+}
+
 /* --- Listings ---------------------------------------------------------------------- */
 
 .listing {

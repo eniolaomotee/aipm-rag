@@ -204,8 +204,8 @@ describe('asking', () => {
     answer(declinedAnswer);
     await screen.findByText('Not in the documents');
 
-    const history = screen.getByRole('navigation', { name: 'Asked in this visit' });
-    await user.click(within(history).getByRole('button', { name: /First question/ }));
+    // Both turns are on the page; the earlier one is taken in hand again.
+    await user.click(screen.getByRole('button', { name: 'Rate, copy or inspect this answer: First question' }));
 
     expect(screen.getByText('Supported by the documents')).toBeInTheDocument();
     expect(client.ask).toHaveBeenCalledTimes(2);
