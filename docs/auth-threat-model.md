@@ -2,6 +2,8 @@
 
 Status: rewritten on 2026-12-10 for invite-only email links, which replace Microsoft sign-in. The sign-in design below (threats 1 to 15) is built, with the contract in [api.md](api.md#sign-in) and the details in [sign-in.md](sign-in.md); it has sent a real sign-in link once, through Gmail, on 2026-12-10. The rest is built too: the application database and its role check, conversations, follow-up questions, feedback, progress events, the queue and limits, and the library. Each pull request that builds a part updates this page if what it built differs.
 
+Added on 2026-12-11: **passwords, beside the emailed link** (planned, not built; see [Passwords](#passwords-added-2026-12-11) below). This reverses the earlier statements here that the API stores no password and that there is one sign-in method; where a row below still says so, the Passwords section is what holds.
+
 ## What is being protected
 
 | Asset | Where | Why it matters |
@@ -9,6 +11,7 @@ Status: rewritten on 2026-12-10 for invite-only email links, which replace Micro
 | The knowledge corpus | `aipm_rag_knowledge` | Course material with owners and usage conditions. It must stay as admitted: approved documents only, never written by serving. |
 | Students' questions, answers and feedback | The application database | Personal: they show what a named student asked and did not understand. |
 | Identities: email addresses, and the list of who is invited | The application database, email in transit | Personal data. The invite list says who is on the course. |
+| Passwords | As salted scrypt hashes in the application database | People reuse passwords: a leaked one may open their other accounts, not only this one. |
 | Sign-in links and session tokens | Email, the browser, and as hashes in the application database | Each is, for its lifetime, the user. |
 | The model's time | Ollama on one machine | One answer takes from seconds to minutes and a few run at once. It is easy to exhaust. |
 | The ability to send email as the service | The SMTP account | Could be used to send mail to arbitrary addresses, or exhausted. |
@@ -16,7 +19,7 @@ Status: rewritten on 2026-12-10 for invite-only email links, which replace Micro
 
 ## Who is trusted with what
 
-- **The user's mailbox** is the proof of identity. Whoever can read mail sent to an invited address can sign in as it. The API never sees a password and stores none.
+- **The user's mailbox** is the proof of identity. Whoever can read mail sent to an invited address can sign in as it. Where a person has chosen a password, knowing it is a second way to prove the same identity; the mailbox stays the stronger one, because a link can always replace the password.
 - **The email provider** carries the link and can read it. It is trusted for the 15 minutes a link lasts.
 - **A student** is trusted with their own conversations and feedback and the list of approved documents. Nothing else.
 - **An admin** is trusted with the invite list (addresses) and with feedback, without the identity of who gave it. Not with other people's conversations, and not with ingestion, which has no route.
@@ -94,7 +97,31 @@ Additional residual risks in this mode, accepted by the owner's decision:
 
 If the assistant is exposed to the internet in this mode, a rate limit at the proxy in front of it and a mail provider with its own sending limits and reputation handling are the first things to add.
 
+## Passwords (added 2026-12-11)
+
+The owner chose to let a person set a password, because signing in from the inbox every week is a burden for students and depends on mail arriving. The emailed link stays for every account. What this adds to the attack surface, and what answers it:
+
+| # | Threat | Answer |
+|---|---|---|
+| P1 | The application database, or a backup, is read and the passwords are recovered. | Only a salted scrypt hash is stored (N=2^15, r=8, p=3; a random 16-byte salt per password), with its parameters, so they can be raised later. A weak password can still be guessed offline from its hash, slowly; see residual risks. The password is never logged and never returned. |
+| P2 | Guessing a password online. | At most 10 attempts per address and 20 per client in any 15 minutes, counted whether or not they succeed. The length rule (10 to 128 characters) removes the shortest passwords. There is no lockout of the account: the limit slows guessing and then lets the owner back in. |
+| P3 | Trying one leaked password against many addresses, or leaked pairs from other sites. | The per-client limit bounds one source across addresses. It does not stop a distributed attempt; see residual risks. |
+| P4 | Finding out whether an address has an account. | `POST /auth/register` answers 202 with the same body for every well-formed request and does its work after the response, like `POST /auth/links`. `POST /auth/password-sessions` answers `invalid_credentials` with one message for every failure, and computes one password hash on every attempt, also when there is no account, so the time to answer does not show which case it was. |
+| P5 | Registering someone else's address with a password the attacker knows, and waiting for the owner to sign in. | A password is pending until the link emailed for that registration is exchanged. Any other link, including one the owner asks for themselves, does not confirm it. A pending password never signs anyone in. |
+| P6 | Registering over an existing account to replace its password. | Registering an address that already has an account changes nothing; the owner receives an ordinary sign-in link. |
+| P7 | Someone at an unlocked, signed-in computer changes the password. | Changing a password needs the current one. The exception is a session started by an emailed link, which is how a forgotten password is replaced: that person has just shown they read the mailbox, which could replace the password anyway. |
+| P8 | A stolen session outlives a password change. | Changing the password ends every other session of the account. |
+| P9 | Password hashing is used to exhaust the server. | A hash costs about 32 MB and a noticeable fraction of a second. Both password routes are rate-limited per client before any hashing, and the server computes only a few hashes at once, so a burst waits instead of taking the memory. |
+| P10 | The registration route is used to send mail to strangers. | It is counted with `POST /auth/links`: the same per-address and per-client limits and the same daily caps on emails. |
+| P11 | A password travels or rests in the clear. | It is sent in a request body over TLS (the proxy's job, as for tokens) and compared in memory. Request bodies are not logged. |
+
+What passwords do not change: who may sign in (a shut-out address is refused with a right password too), roles, and what a session can do.
+
 ## Residual risks, accepted for now
+
+- **A password can be guessed, reused or phished; a link cannot be reused.** Passwords make the account as strong as the password its owner picked. There is no check against lists of leaked passwords, no second factor and no notice by email when a password is set or changed. A distributed guessing attempt is slowed per address only.
+- **A copy of the database lets weak passwords be guessed offline.** scrypt makes each guess expensive, not impossible.
+- **A session started by a link can set a password without the old one.** So whoever can read the mailbox, or holds such a session, can take the account over. The mailbox could already do that.
 
 - **Email is the weakest link.** Whoever controls an invited mailbox, or can read its mail in transit or at the provider, can sign in as that address. There is no second factor.
 - **Mail scanners that run scripts.** A security product that opens the link in a real browser and runs the page would exchange the link before the user does. The user then asks for another. Plain link-fetching scanners do not do this, because the token is in the fragment.

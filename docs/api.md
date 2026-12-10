@@ -51,7 +51,9 @@ All bodies are JSON. Every response carries an `X-Request-ID` header, which also
 
 Built. Sign-in was by Microsoft Entra ID tokens until 2026-12-10; that is removed, not kept as an option.
 
-Sign-in is by a link sent to an email address. A person asks for a sign-in link, receives it by email, and opening it gives them a session. There is no password, and nothing for a user to register.
+Sign-in is by a link sent to an email address. A person asks for a sign-in link, receives it by email, and opening it gives them a session.
+
+**A person can also choose a password** (planned, added on 2026-12-11; until then there was no password and nothing to register). They register with an address and a password, confirm the address through one emailed link, and from then on sign in with the password. The emailed link stays, works for every account whether or not it has a password, and is the way back in when a password is forgotten. See [Passwords](#passwords-planned).
 
 **Anyone with an email address may sign in** (changed on 2026-12-10; until then an address had to be invited by an admin). The routes and shapes are the same either way. A server can still be set to invitation only (`AIPM_AUTH_MODE=invite`), and the rest of this section says "invited" for "allowed to sign in"; see **Who is invited** below for what that means in each mode.
 
@@ -64,7 +66,7 @@ Sign-in is by a link sent to an email address. A person asks for a sign-in link,
 Authorization: Bearer <session token>
 ```
 
-**Who needs a session.** Every route except `GET /health` and the three routes under `/auth`, which are how a session is obtained and ended. That includes `GET /ready`. While sign-in is enforced, `/docs` and `/openapi.json` are not served. A request without a valid session gets 401 whatever its route, method or body, including for routes that do not exist.
+**Who needs a session.** Every route except `GET /health` and the routes under `/auth`, which are how a session is obtained and ended. That includes `GET /ready`. While sign-in is enforced, `/docs` and `/openapi.json` are not served. A request without a valid session gets 401 whatever its route, method or body, including for routes that do not exist.
 
 **Who is invited**, that is, who may sign in. Always: every address in the server's admin list (`AIPM_AUTH_ADMIN_EMAILS`), which is how the first admin signs in on a fresh install. With open sign-in (`AIPM_AUTH_MODE=open`, the default): every other address too, **except one whose invite was revoked and not given again**. Revoking an invite is therefore how an admin shuts an address out: for someone who was never invited, create the invite and revoke it. Inviting the address again lets it back in. With sign-in by invitation (`AIPM_AUTH_MODE=invite`): only an address with an invite that has not been revoked. A client cannot tell the modes apart, and need not. Addresses are compared in lower case, exactly: no domain rule and no wildcard.
 
@@ -84,7 +86,7 @@ Authorization: Bearer <session token>
 
 Each has one fixed `message`. `unauthenticated` and `invalid_link` do not say which check failed. `auth_unavailable` (503) is no longer returned by any route: nothing outside the server is consulted to check a session. Checking one does read the application database, so when that cannot be used every route that needs a session answers 503 `storage_unavailable`.
 
-With sign-in disabled (`AIPM_AUTH_MODE=disabled`, development on the local machine only) every request acts as one local admin and the three `/auth` routes answer 404.
+With sign-in disabled (`AIPM_AUTH_MODE=disabled`, development on the local machine only) every request acts as one local admin, and the `/auth` routes and `PUT /me/password` answer 404.
 
 #### `POST /auth/links`
 
@@ -135,6 +137,63 @@ Sign out: ends the session whose token is in the `Authorization` header. Status 
 
 Errors: 503 `storage_unavailable` when the application database cannot be used. The session is then **not** ended on the server: it lasts until it expires or the invite is revoked. A page may still forget its copy of the token, so that a shared computer is not left signed in; the frontend does.
 
+#### Passwords (planned)
+
+Planned, not built. Three routes and one new field. Everything above is unchanged: a session is the same session however it was started, and who may sign in is decided by the same rule.
+
+**The password.** 10 to 128 characters, counted as Unicode characters, with no rule about which. It is used exactly as typed: not trimmed, not changed in case. The server stores a salted scrypt hash, never the password, and never logs it.
+
+**An account has a password only after its address is confirmed.** Registering stores the password as pending and emails one link. Exchanging **that link** at [`POST /auth/sessions`](#post-authsessions) confirms it and signs the person in. No other link confirms it, so someone who registers another person's address cannot have their password accepted when the owner next signs in by link.
+
+##### `POST /auth/register`
+
+Create an account with a password. No session needed.
+
+```json
+{"email": "student@example.edu", "password": "…"}
+```
+
+Status 202, always with the same body, `{}`, exactly as [`POST /auth/links`](#post-authlinks) answers. What happens afterwards depends on the address and is never reported:
+
+| The address | What happens |
+|---|---|
+| May sign in, and has no account yet | The password is stored as pending and a confirmation link is emailed. Registering again before confirming replaces the pending password and the link. |
+| Already has an account (it has signed in before, or has a confirmed password) | Its password is **not** touched. An ordinary sign-in link is emailed, so the owner can get in and set a password themselves. |
+| May not sign in (not invited where invitation is required, or shut out) | Nothing is stored and nothing is sent. |
+
+Errors, which depend on the text alone: 422 `invalid_request` when the body is malformed or `email` is not shaped like an address; 422 `weak_password` when `password` is shorter than 10 or longer than 128 characters; 429 `rate_limited`, with `Retry-After`. It counts as asking for a link: the same 3 per address and 10 per client in any 15 minutes, shared with `POST /auth/links`, and the same daily limits on emails.
+
+##### `POST /auth/password-sessions`
+
+Sign in with a password. No session needed.
+
+```json
+{"email": "student@example.edu", "password": "…"}
+```
+
+Status 200 with a session, exactly as [`POST /auth/sessions`](#post-authsessions) returns it, with `Cache-Control: no-store`.
+
+Errors: 401 `invalid_credentials`, with one message, for every way this can fail: an address with no account, an account with no password, a password that is still pending, a wrong password, and an address that may not sign in. 422 `invalid_request` for a malformed body or address (a password of the wrong length is simply `invalid_credentials`). 429 `rate_limited`, with `Retry-After`: at most 10 attempts per address and 20 per client in any 15 minutes, counted whether or not they succeed. 503 `storage_unavailable`.
+
+##### `PUT /me/password`
+
+Set a first password, or replace one. Needs a session.
+
+```json
+{"password": "…", "current_password": "…"}
+```
+
+Status 204. `current_password` is required when the account already has a password, **unless this session was started by an emailed link**: that is the forgotten-password path, where the link has just proved who the person is. It is ignored when the account has no password.
+
+A change ends **every other session** of the account. The session that made the change stays valid. A pending password from an unconfirmed registration is replaced.
+
+Errors: 401 `invalid_credentials` when `current_password` is required and missing or wrong; 422 `weak_password`; 422 `invalid_request`; 429 `rate_limited`, with `Retry-After` (at most 10 attempts per user in any 15 minutes); 401 `unauthenticated`; 503 `storage_unavailable`.
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 401 | `invalid_credentials` | The address and password do not sign anyone in, or the current password was not given or is wrong. Never says which. | With the right ones |
+| 422 | `weak_password` | The new password is shorter than 10 or longer than 128 characters. | With another password |
+
 #### Invites (admin)
 
 An invite:
@@ -171,6 +230,7 @@ Who the session belongs to, as the API sees it. Status 200:
 | `email` | string | The address the sign-in link was sent to, in lower case. |
 | `name` | string or null | Display name. Null with invite sign-in, which knows only the address; the field stays so that clients need not change. |
 | `role` | string | `"student"` or `"admin"`. |
+| `has_password` | boolean | Planned. Whether the account has a confirmed password, so a page can say "set" or "change". Absent on a server without passwords. Also in the `user` of a session. |
 
 ```json
 {"id": "0b9f6c1e-…", "email": "student@example.edu", "name": null, "role": "student"}
@@ -582,6 +642,8 @@ Branch on `code`. `message` is fixed text for display or logging, except for `in
 |---|---|---|---|
 | 401 | `unauthenticated` | No valid session. See [Sign-in](#sign-in). | After signing in again |
 | 401 | `invalid_link` | `POST /auth/sessions` only: the link is unknown, used, expired, or its address is no longer invited. | After asking for a new link |
+| 401 | `invalid_credentials` | Planned. The address and password sign nobody in, or the current password is missing or wrong. | With the right ones |
+| 422 | `weak_password` | Planned. A new password shorter than 10 or longer than 128 characters. | With another password |
 | 403 | `forbidden` | This user may not use this route (the admin routes). | No |
 | 409 | `invite_exists` | The address already has an invite in force. | No |
 | 404 | `invite_not_found` | No such invite. | No |
@@ -838,6 +900,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-11 | **Sign-in changed after it was built: a password can be used beside the emailed link.** This reverses two earlier promises, that no password is stored and that there is one sign-in method. Planned, not built. Added: `POST /auth/register`, `POST /auth/password-sessions`, `PUT /me/password`; the codes `invalid_credentials` (401) and `weak_password` (422); `has_password` on `GET /me` and on a session's `user`. Changed wording only: "the three routes under `/auth`" is now "the routes under `/auth`". No existing route, shape, status or code changes; the emailed link works as before for every account. | this pull request |
 | 2026-12-10 | Several workers. No route, shape, status or code changes. Made explicit: with `AIPM_API_SHARED_STATE=database`, `POST /ask` and `POST /ask/events` can answer `storage_unavailable` before any work, when the queue cannot be reached. | #99 |
 | 2026-12-10 | Added `GET /admin/metrics` (admins only): counts, timings, queue, cache and rating totals. No existing route, shape, status or code changes. | #97 |
 | 2026-12-10 | Answer cache. No route, shape, status or code changes. Made explicit: an identical first question may be answered from a kept answer; on `POST /ask/events` its stream is `searching` then `answer` with no other stage; it does not count towards the per-user limits and is not refused as `busy`. | #95 |
