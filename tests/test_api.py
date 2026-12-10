@@ -486,6 +486,8 @@ def test_a_question_beyond_the_limit_is_refused_at_once_and_the_slot_is_given_ba
     pipeline, monkeypatch
 ):
     monkeypatch.setenv("AIPM_API_MAX_CONCURRENT", "1")
+    # No queue: the behaviour before there was one. The queue is in test_queue.
+    monkeypatch.setenv("AIPM_API_MAX_QUEUE", "0")
     charter = chunk_of(pipeline, "pm-general/charter", CHARTER_QUESTION)
     client = WaitingClient(model_reply(citations=[str(charter.chunk_id)]))
     http = serve_with(pipeline, client)

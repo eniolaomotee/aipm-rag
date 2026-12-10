@@ -80,6 +80,6 @@ Proposed, not decided: sending an access token for the API's own scope, as above
 
 - **Not run against a real tenant.** See the status above.
 - **A stolen token works until it expires.** The API keeps no session it could end. Taking the address off the allow-list does end it.
-- **No rate limit yet** on failed attempts or on anything else. Planned with the queue; see [api.md](api.md#planned).
+- **No rate limit on failed attempts.** Questions are limited per signed-in user (see [api.md](api.md#the-queue-and-the-limits)); requests with bad tokens are not counted.
 - **TLS is not the API's job.** A token sent over plain HTTP can be read on the way. The API must sit behind a proxy that terminates TLS before it is reachable from another machine.
 - **The address is what Microsoft says it is.** Within one tenant the sign-in name is set by the tenant's administrators. The `email` claim is used only when a token has no sign-in name.

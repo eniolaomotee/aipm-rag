@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from aipm_rag.api_queue import QuestionInProgress
 from aipm_rag.app_models import TITLE_MAX_LENGTH
 from aipm_rag.app_store import (
     ConversationNotFound,
@@ -158,6 +159,12 @@ def register(app: FastAPI) -> None:
 
         identifier = conversation_id_of(conversation_id)
         user = current_user(request)
+
+        # Only the caller's own question can be in the way: the check names
+        # the asker, so it says nothing about anyone else's conversation.
+        if request.app.state.questions.conversation_in_progress(identifier, request.app.state.asker(request)):
+            raise QuestionInProgress()
+
         delete_conversation(request.app.state.storage, user.id, identifier)
 
         return Response(status_code=204)

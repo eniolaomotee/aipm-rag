@@ -20,6 +20,7 @@ that cannot reach the corpus; see `aipm_rag.app_database`.
 Needs the optional dependency: uv sync --extra api
 """
 
+import asyncio
 import importlib.util
 import logging
 import os
@@ -54,6 +55,7 @@ from aipm_rag.retrieval.pipeline import FROZEN_BASELINE
 from aipm_rag.app_database import open_app_engine, storage_problem
 from aipm_rag.api_conversations import register as register_conversations
 from aipm_rag.api_feedback import register as register_feedback
+from aipm_rag.api_queue import Busy, QuestionInProgress, QuestionQueue, RateLimited
 from aipm_rag.api_progress import (
     KEEPALIVE,
     KEEPALIVE_S,
@@ -94,8 +96,18 @@ MAX_K = FROZEN_BASELINE.candidate_k
 MAX_CONCURRENT_SETTING = "AIPM_API_MAX_CONCURRENT"
 CORS_ORIGINS_SETTING = "AIPM_API_CORS_ORIGINS"
 DEFAULT_MAX_CONCURRENT = 2
+MAX_QUEUE_SETTING = "AIPM_API_MAX_QUEUE"
+RATE_LIMIT_SETTING = "AIPM_API_RATE_LIMIT"
+RATE_PERIOD_SETTING = "AIPM_API_RATE_PERIOD_S"
+# Questions that may wait for a slot. 0: refuse at once, as before the queue.
+DEFAULT_MAX_QUEUE = 8
+# Questions one user may ask per period. 0: no limit.
+DEFAULT_RATE_LIMIT = 20
+DEFAULT_RATE_PERIOD_S = 3600
 # What a refused caller is told to wait, in seconds, before trying again.
 BUSY_RETRY_AFTER_S = 10
+# How often an event stream looks for its next event, in seconds.
+STREAM_POLL_S = 0.05
 
 REQUEST_ID_HEADER = "X-Request-ID"
 # The one route that needs no token.
@@ -175,10 +187,6 @@ class ErrorResponse(BaseModel):
 # its message is written by our own code and says what to correct.
 
 
-class Busy(Exception):
-    """Every slot for answering a question is taken."""
-
-
 _FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
     # Most specific first: the first match wins.
     (Busy, 503, "busy", "The assistant is answering other questions. Try again shortly."),
@@ -194,6 +202,9 @@ _FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
     # not exist.
     (ConversationNotFound, 404, "conversation_not_found", "No such conversation."),
     (MessageNotFound, 404, "message_not_found", "No such answer."),
+    (QuestionInProgress, 409, "question_in_progress",
+     "A question is already waiting or being answered. Wait for it to finish."),
+    (RateLimited, 429, "rate_limited", "Too many questions for now. Try again later."),
     (InvalidCursor, 422, "invalid_request", "cursor: not a cursor this server issued"),
     (ModelUnavailableError, 503, "model_unavailable",
      "The language model cannot be reached. This says nothing about the documents."),
@@ -234,12 +245,18 @@ def _cause_names(error: BaseException) -> str:
     return " <- ".join(names)
 
 
-def _error_response(request: Request, status: int, code: str, message: str) -> JSONResponse:
+def _error_response(
+    request: Request, status: int, code: str, message: str, retry_after_s: int | None = None
+) -> JSONResponse:
     request_id = getattr(request.state, "request_id", None) or uuid4().hex
     headers = {REQUEST_ID_HEADER: request_id}
 
     if code == "busy":
         headers["Retry-After"] = str(BUSY_RETRY_AFTER_S)
+
+    if code == "rate_limited" and retry_after_s is not None:
+        # After this many seconds one more question is accepted.
+        headers["Retry-After"] = str(retry_after_s)
 
     if code == "unauthenticated":
         headers["WWW-Authenticate"] = "Bearer"
@@ -269,23 +286,37 @@ def earlier_turns(conversation: StoredConversation) -> list[Turn]:
 # --- Settings -----------------------------------------------------------------
 
 
-def max_concurrent_questions() -> int:
-    raw = os.environ.get(MAX_CONCURRENT_SETTING, "").strip()
+def _whole_number(setting: str, default: int, least: int) -> int:
+    raw = os.environ.get(setting, "").strip()
 
     if not raw:
-        return DEFAULT_MAX_CONCURRENT
+        return default
 
     try:
         value = int(raw)
     except ValueError:
-        value = 0
+        value = least - 1
 
-    if value < 1:
-        raise AssistantConfigurationError(
-            f"{MAX_CONCURRENT_SETTING} must be a whole number of at least 1."
-        )
+    if value < least:
+        raise AssistantConfigurationError(f"{setting} must be a whole number of at least {least}.")
 
     return value
+
+
+def max_concurrent_questions() -> int:
+    return _whole_number(MAX_CONCURRENT_SETTING, DEFAULT_MAX_CONCURRENT, 1)
+
+
+def question_queue() -> QuestionQueue:
+    """The queue and the limits, from the environment. Raises
+    AssistantConfigurationError for a value that is not a usable number."""
+
+    return QuestionQueue(
+        max_concurrent=max_concurrent_questions(),
+        max_queue=_whole_number(MAX_QUEUE_SETTING, DEFAULT_MAX_QUEUE, 0),
+        rate_limit=_whole_number(RATE_LIMIT_SETTING, DEFAULT_RATE_LIMIT, 0),
+        rate_period_s=_whole_number(RATE_PERIOD_SETTING, DEFAULT_RATE_PERIOD_S, 1),
+    )
 
 
 def cors_origins() -> list[str]:
@@ -436,7 +467,20 @@ def create_app(
         # Raises AuthConfigurationError: no settings, no server.
         auth = Authenticator(AuthSettings.from_env())
 
-    slots = threading.BoundedSemaphore(max_concurrent_questions())
+    questions = question_queue()
+
+    def asker(request: Request):
+        """Who a question is counted against: the verified account. None with
+        sign-in disabled, where everyone is the same local developer and the
+        per-user rules would only get in the way."""
+
+        if not auth.enforced:
+            return None
+
+        identity = request.state.principal.identity
+
+        return (identity.tenant_id, identity.object_id)
+
 
     if model_probe is None and client is None:
         model_probe = ollama_model_problem
@@ -473,6 +517,8 @@ def create_app(
     app.state.pipeline = None
     app.state.storage = storage
     app.state.keepalive_s = KEEPALIVE_S
+    app.state.questions = questions
+    app.state.asker = asker
 
     if pipeline is not None:
         install(app, pipeline)
@@ -538,6 +584,7 @@ def create_app(
     @app.exception_handler(StorageUnavailable)
     @app.exception_handler(ConversationNotFound)
     @app.exception_handler(MessageNotFound)
+    @app.exception_handler(QuestionInProgress)
     @app.exception_handler(Forbidden)
     @app.exception_handler(InvalidCursor)
     async def stored_data_failure(request: Request, error: Exception):
@@ -645,11 +692,15 @@ def create_app(
 
         try:
             conversation_id, user, turns = prepare(body, request)
-
-            if not slots.acquire(blocking=False):
-                raise Busy()
+            # A question that would be refused anyway is refused before it
+            # takes a place or counts towards the asker's limit.
+            check_before_answering(body.question, request.app.state.searches, settings)
+            # Refused here, or given a place. Then wait for the turn: the
+            # position is not visible on this route.
+            ticket = questions.join(asker(request), conversation_id)
 
             try:
+                ticket.wait()
                 # With no earlier turns this is `answer(question, ...)` and
                 # nothing more. With some, the question is first rewritten
                 # to stand on its own; the answer never sees the history.
@@ -662,14 +713,16 @@ def create_app(
                     client=client,
                 )
             finally:
-                slots.release()
+                ticket.release()
 
             payload = complete(
                 body, request.app.state.storage, conversation_id, user, result, retrieval_query
             )
         except Exception as error:
             status, code, message = log_failure("ask", request_id, body, started, error)
-            return _error_response(request, status, code, message)
+            return _error_response(
+                request, status, code, message, getattr(error, "retry_after_s", None)
+            )
 
         log_answer("ask", request_id, body, started, result, turns, conversation_id is not None)
 
@@ -711,13 +764,17 @@ def create_app(
             else:
                 model = first_token_client(checked)
 
-            if not slots.acquire(blocking=False):
-                raise Busy()
+            ticket = questions.join(asker(request), conversation_id)
         except Exception as error:
             status, code, message = log_failure("ask_events", request_id, body, started, error)
-            return _error_response(request, status, code, message)
+            return _error_response(
+                request, status, code, message, getattr(error, "retry_after_s", None)
+            )
 
         events: queue.Queue = queue.Queue()
+        # Set when the client has gone. It matters only while the question
+        # is still waiting: it is then dropped.
+        gone = threading.Event()
 
         def work() -> None:
             """Answers the question whether or not anyone is still listening:
@@ -725,6 +782,16 @@ def create_app(
 
             try:
                 try:
+                    if not ticket.wait(
+                        on_position=lambda position: events.put(sse("queued", {"position": position})),
+                        gone=gone,
+                    ):
+                        logger.info(
+                            "ask_events request_id=%s left the queue duration_ms=%.0f",
+                            request_id, (time.monotonic() - started) * 1000,
+                        )
+                        return
+
                     events.put(sse("stage", {"stage": SEARCHING, "attempt": 1}))
                     result, retrieval_query = answer_in_conversation(
                         body.question,
@@ -740,7 +807,7 @@ def create_app(
                         ),
                     )
                 finally:
-                    slots.release()
+                    ticket.release()
 
                 payload = complete(body, storage, conversation_id, user, result, retrieval_query)
             except Exception as error:
@@ -765,18 +832,37 @@ def create_app(
 
         threading.Thread(target=work, name=f"ask-events-{request_id}", daemon=True).start()
 
-        def stream():
-            while True:
-                try:
-                    event = events.get(timeout=app.state.keepalive_s)
-                except queue.Empty:
-                    yield KEEPALIVE
-                    continue
+        async def stream():
+            # On the event loop, not a worker thread: a waiting stream costs
+            # no thread, and a client that leaves is noticed at once, either
+            # because the server cancels this generator or by asking.
+            quiet = 0.0
 
-                if event is None:
-                    return
+            try:
+                while True:
+                    try:
+                        event = events.get_nowait()
+                    except queue.Empty:
+                        if await request.is_disconnected():
+                            return
 
-                yield event
+                        await asyncio.sleep(STREAM_POLL_S)
+                        quiet += STREAM_POLL_S
+
+                        if quiet >= app.state.keepalive_s:
+                            quiet = 0.0
+                            yield KEEPALIVE
+
+                        continue
+
+                    if event is None:
+                        return
+
+                    quiet = 0.0
+                    yield event
+            finally:
+                # Reached when the stream ends and when the client leaves.
+                gone.set()
 
         return StreamingResponse(
             stream(),

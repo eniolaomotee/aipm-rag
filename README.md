@@ -91,6 +91,7 @@ Serve it over HTTP (needs `uv sync --extra api --extra llm`; see [docs/api.md](d
 
 ```
 AIPM_AUTH_MODE=disabled uv run python -m scripts.serve   # development only; see docs/sign-in.md
+uv run python -m scripts.load_test                        # time per answer at 1, 2, 4, 8 at once; see docs/api.md
 curl -s -X POST localhost:8000/ask -H 'Content-Type: application/json' -d '{"question": "What does a project charter contain?"}'
 ```
 

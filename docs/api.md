@@ -33,7 +33,10 @@ Settings, in addition to those of [the assistant](assistant.md#ollama) and [the 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AIPM_API_MAX_CONCURRENT` | `2` | Questions answered at the same time. One more is refused with `busy`. |
+| `AIPM_API_MAX_CONCURRENT` | `2` | Questions answered at the same time. One more waits in the queue. See [Concurrency](#concurrency). |
+| `AIPM_API_MAX_QUEUE` | `8` | Questions that may wait. One more is refused with `busy`. `0`: no queue, refuse at once. |
+| `AIPM_API_RATE_LIMIT` | `20` | Questions one user may ask per period. `0` turns the limit off. |
+| `AIPM_API_RATE_PERIOD_S` | `3600` | The period, in seconds. |
 | `AIPM_API_CORS_ORIGINS` | none | Comma-separated origins a browser may call from, for example `http://localhost:5173`. |
 
 ## Contract
@@ -191,7 +194,7 @@ Errors: 404 `conversation_not_found`, `storage_unavailable`, and those of sign-i
 
 Deletes the conversation, its messages and the feedback on them, permanently. Status 204, no body. Deleting it again is 404.
 
-Errors: 404 `conversation_not_found`; `storage_unavailable`; and those of sign-in. [Planned](#queue-and-rate-limit-item-8): 409 `question_in_progress` while a question in it is waiting or being answered.
+Errors: 404 `conversation_not_found`; `storage_unavailable`; and those of sign-in. 409 `question_in_progress` while a question of the caller's in it is waiting or being answered; see [The queue and the limits](#the-queue-and-the-limits).
 
 | Status | `code` | Meaning | Retry? |
 |---|---|---|---|
@@ -357,13 +360,13 @@ The same request as `POST /ask`, including `conversation_id`. The response is a 
 
 It is a `POST` with a body and an `Authorization` header, so the browser's `EventSource` cannot be used; read the response body as a stream.
 
-A request that is refused before work starts gets an ordinary JSON error with its own status, exactly as `POST /ask` would: 401, 403, 404, 422, and 503 `busy` or `storage_unavailable`. (409 and 429 join them with the [queue](#queue-and-rate-limit-item-8).) Otherwise the status is 200 and everything else, including failure, arrives as an event.
+A request that is refused before work starts gets an ordinary JSON error with its own status, exactly as `POST /ask` would: 401, 403, 404, 409, 422, 429, and 503 `busy` or `storage_unavailable`. Otherwise the status is 200 and everything else, including failure, arrives as an event.
 
 Each event has an `event:` line and one `data:` line holding a JSON object:
 
 | `event` | `data` | Meaning |
 |---|---|---|
-| `queued` | `{"position": 2}` | [Planned](#queue-and-rate-limit-item-8), not sent yet: there is no queue, and a full server refuses with `busy`. Waiting for a free slot; 1 is next. |
+| `queued` | `{"position": 2}` | Waiting for a free slot; 1 is next. Sent on joining the queue and each time the position changes. Not sent when a slot is free at once. |
 | `stage` | `{"stage": "searching", "attempt": 1}` | A stage has begun. See below. |
 | `answer` | the body of a `POST /ask` response | The answer. Last event. |
 | `error` | `{"status": 502, "error": {"code": "…", "message": "…", "request_id": "…"}}` | The question failed. `error` is the usual error object and `status` is the status `POST /ask` would have used. Last event. |
@@ -383,11 +386,14 @@ Exactly one of `answer` and `error` is sent, and nothing follows it. A stream th
 
 **No answer text is sent before `answer`.** The citation check and the rule for declining run after the model has finished and can discard what it wrote, so there is nothing partial that would be safe to show.
 
-A comment line (`: keep-alive`) is sent at least every 15 seconds so that proxies keep the connection open. If the client closes the connection, the question still runs to the end, and with a `conversation_id` it is stored: read the conversation to find the answer. (Leaving while still queued will drop the question, once there is a queue.)
+A comment line (`: keep-alive`) is sent at least every 15 seconds so that proxies keep the connection open. If the client closes the connection while the question is still queued, the question is dropped and does not count towards the user's limit. Once it is being answered it runs to the end, and with a `conversation_id` it is stored: read the conversation to find the answer.
 
 The response has `Cache-Control: no-store` and `X-Accel-Buffering: no`. A proxy in front must not buffer it.
 
 ```
+event: queued
+data: {"position": 1}
+
 event: stage
 data: {"stage": "searching", "attempt": 1}
 
@@ -405,6 +411,32 @@ data: {"answer": "…", "sources": [], "insufficient_context": false, "…": "�
 ```
 
 **How the stages are known.** The server watches the calls to the model from outside; the code that retrieves, generates and checks citations is the code `POST /ask` runs, unchanged. `writing` needs the model's reply as a stream, which only this route requests from Ollama. The pieces of that stream are joined on the server and handed to the same checks; none is forwarded.
+
+### The queue and the limits
+
+A question on `POST /ask` or `POST /ask/events` is answered at once if one of the `AIPM_API_MAX_CONCURRENT` slots is free. Otherwise it waits in a queue, first come first served.
+
+- `POST /ask` waits and then answers; the response is the same, later. The position is not visible on this route.
+- `POST /ask/events` reports the position with `queued` events.
+- When `AIPM_API_MAX_QUEUE` questions are already waiting, one more is refused with `busy`.
+- **One question per user at a time.** A user with a question waiting or being answered may not send another: `question_in_progress`. This also keeps the turns of a conversation in order. While it lasts, the conversation it belongs to cannot be deleted either.
+- **A limit per user.** Each user may ask `AIPM_API_RATE_LIMIT` questions in any `AIPM_API_RATE_PERIOD_S` seconds. One over is refused with `rate_limited`, with a `Retry-After` header saying after how many seconds one more is accepted.
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 503 | `busy` | The queue is full. Has a `Retry-After` header in seconds. | Yes |
+| 409 | `question_in_progress` | This user already has a question waiting or being answered, or, for `DELETE /conversations/{id}`, the conversation has one. | When that question has finished |
+| 429 | `rate_limited` | This user has asked too many questions. Has a `Retry-After` header in seconds. | Yes, after that time |
+
+A request is checked in this order, and the first refusal wins: sign-in; the shape of the request and the question (422); the conversation (404); `question_in_progress`; `rate_limited`; `busy`.
+
+Only a question that gets a slot or a place in the queue counts towards the limit. One refused with any status does not, and neither does one that left the queue before its turn. Other routes are not limited.
+
+Abandoning `POST /ask` does not end the question: the user's next one is refused with `question_in_progress` until it has finished. On `POST /ask/events`, closing the connection while still queued drops the question; once it is being answered it runs to the end.
+
+**With sign-in disabled** every request is the same local developer, so the per-user rules (`question_in_progress` and `rate_limited`) are off. The queue and `busy` still apply.
+
+The queue and the counts are in the memory of the one server process. They are empty after a restart.
 
 ### Errors
 
@@ -426,7 +458,9 @@ Branch on `code`. `message` is fixed text for display or logging, except for `in
 | 404 | `message_not_found` | No such answer, it is not this user's, or it is a question. | No |
 | 422 | `invalid_request` | Body is not JSON, a field is missing, of the wrong type or unknown, or `k` is out of range. | No |
 | 422 | `invalid_question` | The question is blank or too long. | No |
-| 503 | `busy` | The limit of concurrent questions is reached. Has a `Retry-After` header in seconds. | Yes |
+| 409 | `question_in_progress` | This user already has a question waiting or being answered. | When it has finished |
+| 429 | `rate_limited` | This user has asked too many questions. Has a `Retry-After` header in seconds. | After that time |
+| 503 | `busy` | The queue is full. Has a `Retry-After` header in seconds. | Yes |
 | 503 | `model_unavailable` | Ollama is not running, timed out, cannot load the model or does not have it. `GET /ready` says which. | Later |
 | 503 | `retrieval_unavailable` | The database could not be searched. | Later |
 | 502 | `invalid_model_output` | The model gave no valid, citable answer after all attempts. | Maybe; the same question may succeed |
@@ -490,6 +524,56 @@ Two consequences of loading the model:
 
 A question takes as long as the model does. On the development laptop the two manual questions took 20 and 64 seconds. The worst case is three model attempts of `AIPM_GEN_REQUEST_TIMEOUT_S` (180 seconds) each, and for a follow-up three more, for the rewrite, before them. A client should allow for that and show progress; there is no streaming. Closing the connection does not stop the work or free the slot.
 
+## Concurrency
+
+Three settings decide how many questions are worked on at once, and they are in two different programs:
+
+| Setting | Where | What it limits |
+|---|---|---|
+| `AIPM_API_MAX_CONCURRENT` (default 2) | this API | Questions past the queue at one time: being searched for, sent to the model, or checked. |
+| `AIPM_API_MAX_QUEUE` (default 8) | this API | Questions waiting for one of those slots. |
+| `OLLAMA_NUM_PARALLEL` | the Ollama server | Requests the model processes at the same time. Ollama's documentation gives the default as 1, except on its MLX backend on Apple hardware, where it is chosen from available memory. |
+
+How they relate:
+
+- **A slot is not a model call in progress.** With `AIPM_API_MAX_CONCURRENT` above `OLLAMA_NUM_PARALLEL`, the extra questions do their retrieval, send their request, and then wait inside Ollama, which queues requests and processes them in order. The asker waits just as long; the only gain is that retrieval overlaps the model call of the question in front.
+- **Waiting inside Ollama is the worse place to wait.** The API's queue reports a position and lets an asker leave; Ollama's does neither. And each model call has `AIPM_GEN_REQUEST_TIMEOUT_S` (180 seconds), which keeps running while the request waits inside Ollama. Behind enough slow answers a waiting question fails with `model_unavailable` although nothing is wrong.
+- **So keep `AIPM_API_MAX_CONCURRENT` at or just above `OLLAMA_NUM_PARALLEL`,** and let the API's queue hold the rest.
+- **Raising `OLLAMA_NUM_PARALLEL` costs memory.** Ollama's documentation: "Parallel request processing for a given model results in increasing the context size by the number of parallel requests", and it gives the example that a 2K context with 4 parallel requests becomes an 8K context. This API asks for an 8,192-token context (`AIPM_GEN_NUM_CTX`), so `OLLAMA_NUM_PARALLEL=4` means a 32,768-token context held in memory for the one model. Ollama allows parallel processing only "if there is sufficient available memory when the model is loaded". How much memory that is for this model has not been measured here.
+- **Parallel is not the same as faster.** On one machine, two answers generated at once share the same processor or GPU. Whether throughput rises is a question for the load test on the deployment hardware.
+- **Ollama has its own queue limit,** `OLLAMA_MAX_QUEUE` (default 512), beyond which it answers 503; this API reports that as `model_unavailable`. With the API's queue in front it should never be reached.
+- **Searches still take turns** behind a lock, whatever the settings: see [How it is built](#how-it-is-built).
+
+### Measuring it
+
+`scripts/load_test.py` sends 1, 2, 4 and 8 questions at the same moment to a running API and reports the time per answer as the asker saw it, queueing included:
+
+```
+AIPM_AUTH_MODE=disabled uv run python -m scripts.serve            # one terminal, local only
+uv run python -m scripts.load_test --url http://127.0.0.1:8000    # another
+```
+
+It needs sign-in disabled, because a signed-in user may have only one question in progress. It asks one question first so that loading the model is not measured, stores nothing, and counts refusals separately instead of folding them into the timings.
+
+### One measurement, on the development laptop
+
+10 December 2026. An 8 GB Apple M1, Ollama 0.40.21 with `OLLAMA_NUM_PARALLEL` not set, `gemma4:e2b-it-qat` loaded at an 8,192-token context, queue of 8, sign-in disabled, the API served in-process without the application database. Eight different answerable questions; every question was answered, none refused.
+
+Seconds per answer as the asker saw it (fastest / median / slowest), and the time for the whole batch:
+
+| Questions at once | `AIPM_API_MAX_CONCURRENT=1` | batch | `AIPM_API_MAX_CONCURRENT=2` | batch |
+|---|---|---|---|---|
+| 1 | 7.9 | 8.0 s | 14.1 | 14.1 s |
+| 2 | 6.6 / 12.6 / 18.6 | 18.6 s | 7.8 / 9.7 / 11.7 | 11.7 s |
+| 4 | 8.4 / 22.0 / 30.1 | 30.1 s | 6.1 / 12.4 / 27.4 | 27.4 s |
+| 8 | 8.0 / 37.2 / 74.3 | 74.4 s | 10.0 / 24.8 / 34.6 | 34.6 s |
+
+What it shows, and what it does not:
+
+- **The queue works as intended.** With one slot, eight simultaneous questions were all answered, the last after 74 seconds; before the queue, seven of them would have been refused.
+- **Waiting grows with the number of askers.** With one slot the median wait roughly doubles each time the number of askers doubles.
+- **Two slots finished the batch of eight in about half the time** (35 seconds against 74). That is one run of each setting. A single question took 8 seconds in one run and 14 in the other, so the run-to-run variation is as large as some of the differences in the table, and this measurement cannot say why two slots were faster: overlapping retrieval, Ollama processing two requests at once, or chance.
+- **It says nothing about the deployment hardware,** which is not chosen. The defaults (2 slots, 8 waiting, 20 questions per user per hour) are the proposals of the contract and were not tuned from this. Run the script on the machine that will serve students, more than once per setting, before changing them.
 ## Ingestion
 
 There is deliberately no route that ingests, approves or deletes a document, and a test fails if one is added. The corpus is admitted only by `scripts/ingest_corpus.py`, against the reviewed approvals (see [ingestion.md](ingestion.md)), and the serving role cannot write.
@@ -503,7 +587,7 @@ A running server needs no restart after ingestion. Vector search reads the datab
 - **Two databases, never one session.** Retrieval reads the knowledge database through its read-only sessions. What the API stores goes to the application database through separate sessions that are refused the knowledge database by name.
 - **Sign-in runs before routing**, as middleware inside CORS: a preflight needs no token, a refusal still carries the CORS headers a browser needs to read it, and an unknown path is refused like any other.
 - **One pipeline per process**, built at startup. A pipeline that is not restricted to approved documents is refused at startup, and again by `answer` on every question.
-- **Questions run on worker threads.** Searches take turns behind a lock, because the tokenizers of the embedding model and the reranker must not be used by two threads at once. Model calls run in parallel up to `AIPM_API_MAX_CONCURRENT`. A question over the limit is refused at once instead of queueing behind calls that can each take minutes.
+- **Questions run on worker threads.** Searches take turns behind a lock, because the tokenizers of the embedding model and the reranker must not be used by two threads at once. Model calls run in parallel up to `AIPM_API_MAX_CONCURRENT`. A question over the limit waits in a bounded queue (`aipm_rag.api_queue`); see [Concurrency](#concurrency). An event stream runs on the event loop and holds no worker thread while it waits.
 - **Logging.** One line per question: request ID, status, error code or evidence level, counts and duration. The question and the answer are not logged. For an expected failure only the types of the exceptions are logged, not their messages.
 
 ## Tests
@@ -518,13 +602,13 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_api.py tests/test_live_gemma.py 
 
 ## Known limits
 
-- **Sign-in is not yet run against a real tenant**, and there is **no rate limit**: anyone who is allowed in can occupy every slot and keep the model busy. The server listens on `127.0.0.1` by default; `scripts.serve` logs a warning when `--host` is not a local address, and refuses one when sign-in is disabled. TLS must come from a proxy in front. CORS is not access control; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
+- **Sign-in is not yet run against a real tenant.** The queue and the per-user limits are in one process's memory: they reset on restart, and the limits count questions, not failed sign-ins. The server listens on `127.0.0.1` by default; `scripts.serve` logs a warning when `--host` is not a local address, and refuses one when sign-in is disabled. TLS must come from a proxy in front. CORS is not access control; it only tells browsers which pages may call the API, and no origin is allowed unless `AIPM_API_CORS_ORIGINS` lists it.
 - **One process.** `scripts.serve` runs a single worker. Each further worker would load its own models and its own BM25 index.
 - **No request size limit** beyond the question's 4,000 characters, which is checked after the body is read.
 - **Readiness loads the model.** See `GET /ready`.
 - **Follow-ups have one unvalidated evaluation.** See [followup-evaluation.md](followup-evaluation.md). In it a complete question was often reworded, and one French question was translated into English and answered in English; `retrieval_query` shows what was searched for.
-- **Turns can interleave.** Two questions sent to one conversation at the same time are both answered and stored in the order they finish, each rewritten without the other. One question per user at a time is [planned](#queue-and-rate-limit-item-8).
-- **A stream holds a worker thread** for as long as it is open, as a question on `POST /ask` does. Answer text is never streamed; see [`POST /ask/events`](#post-askevents).
+- **Answer text is never streamed;** see [`POST /ask/events`](#post-askevents).
+- **The defaults for the queue and the limits are proposals.** They were not derived from the deployment hardware, which is not chosen yet; see [Concurrency](#concurrency).
 - **No retrieval-only route.**
 
 ## Planned
@@ -541,8 +625,8 @@ This section does not change silently. After it is merged, any change to a shape
 | 4 | Follow-up questions | `POST /ask` gains `conversation_id` | Built; see [`POST /ask`](#post-ask). Evaluated once, unvalidated: [followup-evaluation.md](followup-evaluation.md) |
 | 5 | Follow-up evaluation | none | Planned |
 | 6 | Feedback | `PUT`, `DELETE /messages/{id}/feedback`; `GET /admin/feedback` | Built; see [Feedback](#feedback) |
-| 7 | Progress events | `POST /ask/events` | Built; see [`POST /ask/events`](#post-askevents). `queued` waits for item 8 |
-| 8 | Queue and rate limit | changes `busy`; adds `rate_limited`, `question_in_progress` | Planned |
+| 7 | Progress events | `POST /ask/events` | Built; see [`POST /ask/events`](#post-askevents) |
+| 8 | Queue and rate limit | changes `busy`; adds `rate_limited`, `question_in_progress` | Built; see [The queue and the limits](#the-queue-and-the-limits) |
 | 9 | Library | `GET /documents` | Planned |
 
 ### Conventions for the planned routes
@@ -586,35 +670,11 @@ Built: see [Feedback](#feedback) under Contract. The shapes are the ones this se
 
 ### Progress events (item 7)
 
-Built: see [`POST /ask/events`](#post-askevents) under Contract. The `queued` event arrives with item 8.
+Built: see [`POST /ask/events`](#post-askevents) under Contract.
 
 ### Queue and rate limit (item 8)
 
-Today a question that arrives when `AIPM_API_MAX_CONCURRENT` questions are being answered is refused with `busy`. Planned: it waits in a queue instead.
-
-- `POST /ask` waits in the queue and then answers; the response is the same, later. The position is not visible on this route.
-- `POST /ask/events` reports the position with `queued` events.
-- `busy` (503, with `Retry-After`) stays, and now means the queue is full.
-- A user may have one question waiting or being answered at a time. Another is refused with `question_in_progress`. This also keeps the turns of a conversation in order.
-- Each user may ask a limited number of questions in a period. One over the limit is refused with `rate_limited`.
-
-| Status | `code` | Meaning | Retry? |
-|---|---|---|---|
-| 503 | `busy` | The queue is full. Has a `Retry-After` header in seconds. | Yes |
-| 409 | `question_in_progress` | This user already has a question waiting or being answered, or, for `DELETE /conversations/{id}`, the conversation has one. | When that question has finished |
-| 429 | `rate_limited` | This user has asked too many questions. Has a `Retry-After` header in seconds, after which one more is accepted. | Yes, after that time |
-
-Only `POST /ask` and `POST /ask/events` count towards the limit and the queue. A question refused with any 4xx status or with `busy` does not count.
-
-Abandoning `POST /ask` does not end the question: the user's next one is refused with `question_in_progress` until it has finished. Use `POST /ask/events` to be able to leave the queue.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `AIPM_API_MAX_QUEUE` | `8` | Questions that may wait. `0` restores the immediate refusal. |
-| `AIPM_API_RATE_LIMIT` | `20` | Questions a user may ask per period. `0` turns the limit off. |
-| `AIPM_API_RATE_PERIOD_S` | `3600` | The period, in seconds. |
-
-The defaults are proposals; the pull request that builds this item sets them from the load test and records them here. How `AIPM_API_MAX_CONCURRENT` relates to Ollama's `OLLAMA_NUM_PARALLEL` and to memory is documented there too.
+Built: see [The queue and the limits](#the-queue-and-the-limits) under Contract, and [Concurrency](#concurrency) for how the settings relate to Ollama's.
 
 ### Library (item 9)
 
@@ -672,6 +732,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-10 | Queue and limits built as specified; `queued` is now sent. Made explicit, not changed: the order of the checks; a question that leaves the queue does not count; with sign-in disabled the per-user rules are off; `DELETE /conversations/{id}` returns `question_in_progress` only for the caller's own question. The defaults (8, 20, 3600) are unchanged and still proposals: the deployment hardware is not chosen. | the queue pull request |
 | 2026-12-10 | Progress events built as specified, without `queued`, which needs the queue of item 8. Made explicit, not changed: `searching` is sent when work starts and covers the rewrite of a follow-up; `writing` is the model's first piece of output; a client that leaves does not stop a question that has started. | the progress events pull request |
 | 2026-12-10 | Feedback built as specified. Made explicit, not changed: a reason is stored trimmed; rating again keeps `created_at`; the admin list is ordered by `created_at`; an admin cannot rate a student's answer. | the feedback pull request |
 | 2026-12-10 | Follow-ups built as specified. Added, not changed: the stored `answer` of a message is the full response body, so it includes `conversation_id`, `message_id` and `retrieval_query`; and `conversation_not_found` is also returned when a conversation is deleted while its question is being answered. | the follow-up pull request |
