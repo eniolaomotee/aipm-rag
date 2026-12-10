@@ -100,3 +100,13 @@ def test_the_backup_script_knows_both_databases_and_no_other(name):
     script = (DEPLOY / "backup.sh").read_text()
 
     assert name in script and "Unknown database" in script and "umask 077" in script
+
+
+def test_the_linux_install_brings_no_gpu_libraries():
+    """The server runs its two retrieval models on CPU. The lock file must
+    keep choosing PyTorch's CPU-only build on Linux."""
+
+    lock = (ROOT / "uv.lock").read_text()
+
+    assert 'name = "nvidia-' not in lock
+    assert "download.pytorch.org/whl/cpu" in lock
