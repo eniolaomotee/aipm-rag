@@ -4,7 +4,7 @@ Every route of the API except `GET /health` and the three sign-in routes require
 
 The contract (routes, shapes, status codes) is in [api.md](api.md#sign-in). The reasoning, including why the session is a bearer token and not a cookie, is in [auth-threat-model.md](auth-threat-model.md).
 
-Status: built, and tested end to end against the application test database with the email replaced by an outbox. **No email has been sent through a real mail server**: the provider, its credentials and the sender address are the owner's to choose; see [Open decisions](auth-threat-model.md#open-decisions). Microsoft Entra sign-in, which this replaced on 2026-12-10, is removed: its code, its settings and its dependency.
+Status: built, and tested end to end against the application test database with the email replaced by an outbox. On 2026-12-10 the owner also ran `scripts.sign_in_check` on the real application database with a link sent through Gmail's SMTP server (port 587, STARTTLS, an app password): the email arrived and every check passed. That is one address on one machine; the pages have not been opened in a browser against the backend. Microsoft Entra sign-in, which this replaced on 2026-12-10, is removed: its code, its settings and its dependency.
 
 ## How it works
 
@@ -63,6 +63,16 @@ AIPM_AUTH_MODE=disabled uv run python -m scripts.serve
 
 Every request then acts as one fixed local user, `developer@localhost`, with the role `admin`; `/docs` and `/openapi.json` are served; the three `/auth` routes answer 404; and no email setting is needed. `scripts.serve` logs a warning at every start, refuses any `--host` other than this machine, and refuses to start at all when `AIPM_ENV=production`.
 
+### If no email arrives
+
+Asking for a link always answers 202, so the place to look is the server log.
+
+- **A line with `not delivered`**: the email could not be sent. The line before it names the type of the failure. `SMTPAuthenticationError` is a wrong account or password. `SMTPServerDisconnected` or a timeout, some 15 seconds after the request, usually means the network blocks outgoing mail: many campus, hotel and mobile networks filter ports 25, 465 and 587. This was seen on 2026-12-10: the same settings failed on one network and worked on another. Use a network that allows the port, or a provider that offers another one (some accept mail on 2525, set with `AIPM_SMTP_PORT`).
+- **No such line**: the address is neither invited nor on the admin list, so nothing was sent, by design.
+- **Neither, and still no email**: it was accepted by the mail server. Look in the spam folder.
+
+For Gmail: `AIPM_SMTP_HOST=smtp.gmail.com`, the account as `AIPM_SMTP_USER` and `AIPM_EMAIL_FROM`, and an app password (which needs 2-Step Verification) as `AIPM_SMTP_PASSWORD`. An app password gives access to that account's mail, so use an account made for the assistant.
+
 ## Scripts
 
 ```
@@ -115,7 +125,7 @@ The tests of conversations, feedback and the other features sign their users in 
 
 ## Known limits
 
-- **No real mail server has been used.** The SMTP sender is tested against a stand-in for `smtplib`. Whether mail from the chosen sender reaches students' inboxes depends on the provider and the domain's SPF and DKIM setup.
+- **One real email has been sent, to one inbox.** The automated tests use a stand-in for `smtplib`. Whether mail reaches every student's inbox, and not the spam folder, depends on the provider and, for a sender on one's own domain, its SPF and DKIM setup. The server must run on a network that allows outgoing mail; see [If no email arrives](#if-no-email-arrives).
 - **Email is the proof of identity.** Whoever can read an invited mailbox can sign in as it. There is no second factor.
 - **An address that changes hands takes its conversations with it.** The user is the address. Before an address is given to another person, its data has to be removed by the operator; revoking the invite ends access but deletes nothing.
 - **A stolen session token works until it ends**, up to the session length. An admin can end it by revoking the invite; a user by signing out.

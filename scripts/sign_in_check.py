@@ -16,7 +16,8 @@ the email, or from the server log when the server runs with
 With `--token` the link or its token is taken from the command line instead
 of being asked for. The address must be invited (`python -m scripts.invite
 add ...`) or be one of `AIPM_AUTH_ADMIN_EMAILS`; for any other address step
-2 still passes, which is the point of it, and no link ever arrives.
+2 still passes, which is the point of it, and no link ever arrives. The
+same is true when the email cannot be sent: the server log says which.
 
 Nothing is printed that would let someone else sign in: neither the link
 nor the session token. The session made here is ended at step 6.
@@ -34,6 +35,14 @@ import urllib.request
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_UNREACHABLE = 2
+
+
+NO_LINK = """No link given. If no email arrived, look at the server log:
+  - a line with "not delivered": the email could not be sent. The cause is
+    named in the line before it; a timeout or a dropped connection usually
+    means this network blocks outgoing mail (see docs/sign-in.md).
+  - no such line: the address is not invited, so nothing was sent.
+    python -m scripts.invite add <address>"""
 
 
 class Unreachable(Exception):
@@ -121,8 +130,7 @@ def run(url: str, email: str, read_link, out=sys.stdout) -> int:
 
     pasted = read_link()
     if not pasted:
-        print("No link given. If none arrived, the address is not invited: "
-              "python -m scripts.invite add <address>", file=out)
+        print(NO_LINK, file=out)
         return EXIT_FAILED
     link_token = token_of(pasted)
 

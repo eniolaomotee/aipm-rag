@@ -1,6 +1,6 @@
 # Threat model: sign-in, stored conversations and the public API
 
-Status: rewritten on 2026-12-10 for invite-only email links, which replace Microsoft sign-in. The sign-in design below (threats 1 to 15) is built, with the contract in [api.md](api.md#sign-in) and the details in [sign-in.md](sign-in.md); it has not sent email through a real mail server. The rest is built too: the application database and its role check, conversations, follow-up questions, feedback, progress events, the queue and limits, and the library. Each pull request that builds a part updates this page if what it built differs.
+Status: rewritten on 2026-12-10 for invite-only email links, which replace Microsoft sign-in. The sign-in design below (threats 1 to 15) is built, with the contract in [api.md](api.md#sign-in) and the details in [sign-in.md](sign-in.md); it has sent a real sign-in link once, through Gmail, on 2026-12-10. The rest is built too: the application database and its role check, conversations, follow-up questions, feedback, progress events, the queue and limits, and the library. Each pull request that builds a part updates this page if what it built differs.
 
 ## What is being protected
 
