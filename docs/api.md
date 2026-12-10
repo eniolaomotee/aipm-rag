@@ -352,6 +352,12 @@ The list is ordered by when a rating was first given, so changing a rating does 
 
 Errors: `invalid_request`, `forbidden`, `storage_unavailable`, and those of sign-in.
 
+### `GET /admin/metrics`
+
+Admins only; a student gets 403 `forbidden`. Counts and timings since the server process started, the queue right now, the answer cache and the rating totals. Status 200. The shape and how to read it are in [monitoring.md](monitoring.md). New keys may be added to this object; a client must ignore keys it does not know. Nothing in it identifies a user or repeats a question, an answer or a feedback reason.
+
+Errors: those of sign-in. It does not fail when the application database is down: `feedback` is then `null`.
+
 ### `POST /ask`
 
 Request:
@@ -831,6 +837,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-10 | Added `GET /admin/metrics` (admins only): counts, timings, queue, cache and rating totals. No existing route, shape, status or code changes. | #97 |
 | 2026-12-10 | Answer cache. No route, shape, status or code changes. Made explicit: an identical first question may be answered from a kept answer; on `POST /ask/events` its stream is `searching` then `answer` with no other stage; it does not count towards the per-user limits and is not refused as `busy`. | #95 |
 | 2026-12-10 | Limits for open sign-in. No route, shape, status or code changes. Made explicit: `rate_limited` from the question routes can now carry a `Retry-After` of up to 24 hours (a daily limit per user beside the hourly one); the server sends a bounded number of sign-in emails a day, and when that is reached `POST /auth/links` still answers 202 and no email is sent. | #89 |
 | 2026-12-10 | **Who may sign in changed after it was built: anyone with an email address, not only invited addresses.** No route, shape, status or code changes. `POST /auth/links` now sends a link to any well-formed address that has not been shut out; a revoked invite shuts its address out; an invite is no longer needed to sign in. Invitation only remains a server setting. | #85 |

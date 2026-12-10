@@ -814,6 +814,7 @@ def test_the_api_has_no_route_that_changes_the_documents(pipeline):
         ("PUT", "/messages/{message_id}/feedback"),
         ("DELETE", "/messages/{message_id}/feedback"),
         ("GET", "/admin/feedback"),
+        ("GET", "/admin/metrics"),
         # Who is invited, in the application database. Sign-in is disabled
         # in these tests, so the three /auth routes do not exist here.
         ("POST", "/admin/invites"),

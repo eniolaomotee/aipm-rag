@@ -121,6 +121,7 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 - [Sign-in by emailed link](docs/sign-in.md)
 - [Which model answers](docs/model-provider.md)
 - [Answers kept for identical questions](docs/answer-cache.md)
+- [Monitoring](docs/monitoring.md)
 - [Application database](docs/app-database.md)
 - [Sign-in and stored data: threat model](docs/auth-threat-model.md)
 - [Benchmark](docs/benchmark.md)
