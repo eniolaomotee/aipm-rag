@@ -205,7 +205,7 @@ See [workers.md](workers.md) for when that helps and what it costs.
 ## Known limits
 
 - **Never run.** See Status above.
-- **The API image is large.** On an x86 server the retrieval libraries pull in GPU builds of PyTorch by default (several gigabytes), which the API does not use. A CPU-only build would shrink it; not done, because it changes the project's locked dependencies.
+- **The API image installs PyTorch's CPU-only build on Linux.** The server runs its two retrieval models on CPU, so the GPU libraries are left out (`[tool.uv.sources]` in `pyproject.toml`). A server with a GPU would not use it for retrieval.
 - **One server, no redundancy.** If it is down, the assistant is down.
 - **Certificates need the name to resolve to the server.** For a trial without a name, set `SITE_ADDRESS=localhost`: Caddy then uses a certificate browsers will warn about, and emailed links point at `https://localhost`.
 - **The retrieval models are downloaded from Hugging Face on first start** into the `models` volume, so the first start needs internet access and takes a few minutes.
