@@ -621,7 +621,15 @@ def test_a_conversation_deleted_while_the_model_was_writing_stores_nothing(serve
 
     class DeletesMeanwhile(FakeClient):
         def complete_json(inner, messages, schema, config):
-            served.http.delete(f"/conversations/{conversation}", headers=ALICE)
+            # Through the API this is refused while the question is in
+            # progress (see test_queue). The store must still cope with a
+            # conversation that has gone, however it went.
+            refused = served.http.delete(f"/conversations/{conversation}", headers=ALICE)
+            assert refused.status_code == 409
+
+            with served.sessions.begin() as session:
+                session.query(ConversationDB).delete()
+
             return super().complete_json(messages, schema, config)
 
     served.http.app.state.pipeline  # the app is built; swap the scripted model's behaviour

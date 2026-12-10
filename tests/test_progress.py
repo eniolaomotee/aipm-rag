@@ -231,6 +231,7 @@ def test_an_invalid_request_gets_an_ordinary_json_error_and_no_stream(pipeline, 
 
 def test_a_full_server_refuses_with_busy_as_json(pipeline, charter, monkeypatch):
     monkeypatch.setenv("AIPM_API_MAX_CONCURRENT", "1")
+    monkeypatch.setenv("AIPM_API_MAX_QUEUE", "0")
     client = WaitingClient(cited(charter.chunk_id))
     http = serve_with(pipeline, client)
 
