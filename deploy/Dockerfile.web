@@ -1,0 +1,19 @@
+# The web page, built and served by Caddy, which also provides HTTPS and
+# forwards /api/... to the API.
+# Build from the repository root:  docker build -f deploy/Dockerfile.web -t aipm-web .
+FROM node:22-slim AS build
+
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend ./
+# The real backend, reached at /api on the page's own address.
+ENV VITE_API_MODE=http \
+    VITE_API_BASE_URL=
+RUN npm run build
+
+FROM caddy:2.8-alpine
+
+COPY deploy/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /frontend/dist /srv

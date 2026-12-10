@@ -1,0 +1,32 @@
+# SITE_ADDRESS is the public name, for example assistant.example.edu.
+# With a real name Caddy obtains and renews a certificate by itself; ports 80
+# and 443 must reach this server and the name must point at it.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		# A sign-in link's token is in the fragment, which is never sent; this
+		# also keeps the page's address out of requests to other sites.
+		Referrer-Policy "no-referrer"
+	}
+
+	# /api/ask -> api:8000/ask. The prefix is removed, as in development.
+	handle_path /api/* {
+		reverse_proxy api:8000 {
+			# Progress events must reach the browser as they are written.
+			flush_interval -1
+		}
+	}
+
+	# Everything else is the page. An address that is not a file, such as
+	# /sign-in/verify from an emailed link, gets index.html and the page
+	# routes it.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
