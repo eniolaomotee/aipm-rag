@@ -312,6 +312,7 @@ def append_turn(
     answer_text: str,
     retrieval_query: str,
     response: Callable[[uuid.UUID], dict],
+    cache_key: str | None = None,
 ) -> uuid.UUID:
     """Store a question and its answer as the next turn of this user's
     conversation, in one transaction. Returns the answer message's ID.
@@ -359,6 +360,7 @@ def append_turn(
                         content=answer_text,
                         answer=response(message_id),
                         retrieval_query=retrieval_query,
+                        cache_key=cache_key,
                     ),
                 ]
             )
@@ -450,6 +452,18 @@ def set_feedback(
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
+
+
+def answer_cache_key(SessionLocal: sessionmaker | None, message_id: uuid.UUID) -> str | None:
+    """The answer-cache entry this answer is or came from, if any."""
+
+    try:
+        with _sessions(SessionLocal)() as session:
+            return session.execute(
+                select(MessageDB.cache_key).where(MessageDB.id == message_id)
+            ).scalar_one_or_none()
+    except SQLAlchemyError as error:
+        raise StorageUnavailable() from error
 
 
 def delete_feedback(SessionLocal: sessionmaker | None, user_id: uuid.UUID, message_id: uuid.UUID) -> None:

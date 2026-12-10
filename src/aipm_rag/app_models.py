@@ -28,11 +28,12 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # The migration a running server expects. A test fails if this is not the
 # head of alembic_app/versions.
-APP_SCHEMA_REVISION = "b2e1d4c3f5a6"
+APP_SCHEMA_REVISION = "c3a7e9f1b2d4"
 
 APP_TABLES = (
     "users", "conversations", "messages", "feedback",
     "invites", "sign_in_links", "sessions",
+    "answer_cache",
 )
 
 # SHA-256, in hexadecimal.
@@ -127,6 +128,9 @@ class MessageDB(AppBase):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     answer: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     retrieval_query: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # For an answer that is, or came from, an entry of the answer cache: the
+    # entry's key, so that a thumbs-down can remove it. Never returned.
+    cache_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = _created_at()
 
     conversation: Mapped[ConversationDB] = relationship(back_populates="messages")
@@ -225,3 +229,24 @@ class SessionDB(AppBase):
     token_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH), nullable=False)
     created_at: Mapped[datetime] = _created_at()
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+# --- Answers kept for identical questions --------------------------------------------
+
+
+class AnswerCacheDB(AppBase):
+    """An answer to a first question, kept to be given again.
+
+    The key is a SHA-256 over the question and everything the answer
+    depends on (`answer_cache.cache_key`); the question itself is not
+    stored, and neither is who asked. See docs/answer-cache.md.
+    """
+
+    __tablename__ = "answer_cache"
+    __table_args__ = (Index("ix_answer_cache_expires", "expires_at"),)
+
+    key: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH), primary_key=True)
+    answer: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    hits: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
