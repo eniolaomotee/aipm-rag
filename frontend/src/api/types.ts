@@ -329,6 +329,8 @@ export interface WorkspaceClient extends AssistantClient {
   clearFeedback(messageId: string, signal?: AbortSignal): Promise<void>;
   /** Admins only. */
   listAdminFeedback(options?: PageOptions & { rating?: Rating }): Promise<Page<AdminFeedback>>;
+  /** How the server is doing since it started. Admins only. */
+  getAdminMetrics(signal?: AbortSignal): Promise<AdminMetrics>;
 
   listDocuments(options?: PageOptions & { collection?: 'school' | 'general' }): Promise<Page<LibraryDocument>>;
 }
@@ -344,3 +346,42 @@ export function looksLikeEmail(text: string): boolean {
   return value.length <= MAX_EMAIL_CHARS && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 export const MAX_FEEDBACK_REASON_CHARS = 1000;
+
+/** How long one stage of answering took, over the answers the server still remembers. */
+export interface TimingSummary {
+  count: number;
+  median_ms: number;
+  p95_ms: number;
+  max_ms: number;
+}
+
+export interface RatingTotals {
+  up: number;
+  down: number;
+  /** Thumbs-down as a share of all ratings, 0 to 1. Null until there is a rating. */
+  down_share: number | null;
+}
+
+/**
+ * `GET /admin/metrics`: counts and timings since the server process started,
+ * the queue right now, the answer cache and the rating totals.
+ *
+ * The backend may add keys, and a part it could not work out is left out or
+ * null. So every part is optional here: null means "not reported", which is
+ * not the same as zero and must not be shown as zero.
+ */
+export interface AdminMetrics {
+  uptime_s: number | null;
+  answers: { total: number; declined: number; follow_ups: number } | null;
+  cache: { hit: number; miss: number; off: number; entries: number | null; given_from_entries: number | null } | null;
+  /** How many requests ended in each error code. Empty when none did. */
+  errors: Record<string, number>;
+  /** What the model provider did wrong, by kind of error. */
+  model_failures: Record<string, number>;
+  left_the_queue: number | null;
+  /** By stage: total, queue, search, generate, from_cache, and any the backend adds. */
+  timings: Record<string, TimingSummary>;
+  queue: { answering: number; waiting: number; max_concurrent: number | null; max_waiting: number | null } | null;
+  /** Null when the application database could not be read. */
+  feedback: (RatingTotals & { last_7_days: RatingTotals | null }) | null;
+}

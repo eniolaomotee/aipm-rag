@@ -207,3 +207,35 @@ export function formatWhen(iso: string): string {
   const time = Date.parse(iso);
   return Number.isNaN(time) ? iso : WHEN.format(time);
 }
+
+const ONE_DECIMAL = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
+
+/** A duration measured in milliseconds, in the unit a person would use: "12 ms", "0.9 s", "38.2 s", "1 min 30 s". */
+export function formatDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${ONE_DECIMAL.format(seconds)} s`;
+
+  const whole = Math.round(seconds);
+  const rest = whole % 60;
+  return rest === 0 ? `${Math.floor(whole / 60)} min` : `${Math.floor(whole / 60)} min ${rest} s`;
+}
+
+/** How long something has been running: "40 seconds", "25 minutes", "1 h 30 min", "3 days 4 h". */
+export function formatUptime(seconds: number): string {
+  if (seconds < 60) return plural(Math.floor(seconds), 'second', 'seconds');
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return plural(minutes, 'minute', 'minutes');
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`;
+
+  const days = Math.floor(hours / 24);
+  return hours % 24 === 0 ? plural(days, 'day', 'days') : `${plural(days, 'day', 'days')} ${hours % 24} h`;
+}
+
+/** A share between 0 and 1 as a percentage: "10%", and "under 1%" for a share that would round to nothing. */
+export function formatShare(share: number): string {
+  if (share > 0 && share < 0.005) return 'under 1%';
+  return `${Math.round(share * 100)}%`;
+}
