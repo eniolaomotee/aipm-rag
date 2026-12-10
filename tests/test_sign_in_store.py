@@ -533,3 +533,17 @@ def test_a_database_outage_is_storage_unavailable_without_the_drivers_words(app_
     finally:
         # The fixture needs the database again to clean up.
         event.remove(engine, "do_connect", refuse)
+
+
+# --- Open sign-in ---------------------------------------------------------------------
+
+
+def test_with_open_sign_up_an_address_needs_no_invite_and_without_it_does():
+    """The rule on its own: (invite in force, invite revoked, open) -> allowed."""
+
+    from aipm_rag.sign_in_store import _lets_in
+
+    assert [_lets_in(*case) for case in (
+        (False, False, False), (True, False, False), (False, True, False), (True, True, False),
+        (False, False, True), (True, False, True), (False, True, True), (True, True, True),
+    )] == [False, True, False, True, True, True, False, True]

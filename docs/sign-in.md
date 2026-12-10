@@ -1,6 +1,13 @@
-# Sign-in by invitation
+# Sign-in by emailed link
 
-Every route of the API except `GET /health` and the three sign-in routes requires a session. A session is obtained with a link sent by email, and a link is only sent to an address that has been invited. There is no password and nothing for a user to register.
+Every route of the API except `GET /health` and the three sign-in routes requires a session. A session is obtained with a link sent by email. There is no password and nothing for a user to register.
+
+**Who may sign in** is one setting, `AIPM_AUTH_MODE`:
+
+- `open`, the default since 2026-12-10 by the owner's decision: anyone who can read an email address can sign in with it. No invite is needed. An admin keeps a particular address out by revoking its invite (`python -m scripts.invite block <address>`, or invite and revoke on the admin page).
+- `invite`: only addresses an admin has invited.
+
+In both, the addresses in `AIPM_AUTH_ADMIN_EMAILS` are admins and can always sign in. Below, "invited" means "allowed to sign in" under the mode in force.
 
 The contract (routes, shapes, status codes) is in [api.md](api.md#sign-in). The reasoning, including why the session is a bearer token and not a cookie, is in [auth-threat-model.md](auth-threat-model.md).
 
@@ -8,7 +15,7 @@ Status: built, and tested end to end against the application test database with 
 
 ## How it works
 
-1. An admin invites an address: `POST /admin/invites`, or `python -m scripts.invite add`.
+1. With `invite` only: an admin invites the address, by `POST /admin/invites` or `python -m scripts.invite add`. With `open` this step does not exist.
 2. The person enters their address on the sign-in page, which calls `POST /auth/links`. The answer is always 202 with an empty body.
 3. If the address is invited, an email arrives with a link: `<AIPM_AUTH_LINK_BASE_URL>#token=<link token>`.
 4. The page reads the token from the fragment and calls `POST /auth/sessions`, which returns a session token, when it expires, and the user.
@@ -20,7 +27,7 @@ No value for any of these is committed, and none has a default that lets anyone 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AIPM_AUTH_MODE` | `invite` | `invite` or `disabled`. Any other value is refused. There is no other sign-in method. |
+| `AIPM_AUTH_MODE` | `open` | `open` (anyone with an email address), `invite` (invited addresses only) or `disabled`. Any other value is refused. There is no other sign-in method. |
 | `AIPM_AUTH_ADMIN_EMAILS` | none, required | Comma-separated addresses that are admins. They count as invited, which is how the first admin signs in on a fresh install. |
 | `AIPM_AUTH_LINK_BASE_URL` | none, required | The address of the page that handles the link, for example `https://assistant.example.edu/sign-in/verify`. Must be `https`, or `http` for `localhost`; no query, fragment or account in it. |
 | `AIPM_AUTH_SESSION_HOURS` | `168` | How long a session lasts, 1 to 720. Fixed from sign-in; not extended by use. |
@@ -35,7 +42,7 @@ With `invite`, the server does not start unless the admin list and the link addr
 
 `AIPM_AUTH_TENANT_ID`, `AIPM_AUTH_AUDIENCE`, `AIPM_AUTH_ALLOWED_EMAILS` and `AIPM_AUTH_ALLOWED_DOMAINS` belonged to Microsoft sign-in. They do nothing now and let nobody in; the server logs a warning naming any that are still set.
 
-Addresses are compared in lower case, exactly. There is no domain rule and no wildcard: to let a class in, invite each address.
+Addresses are compared in lower case, exactly. There is no domain rule and no wildcard: with `invite`, to let a class in, invite each address; with `open`, there is no way to admit only one school's addresses.
 
 ### Development
 
@@ -79,6 +86,7 @@ For Gmail: `AIPM_SMTP_HOST=smtp.gmail.com`, the account as `AIPM_SMTP_USER` and 
 python -m scripts.invite add student1@example.edu student2@example.edu
 python -m scripts.invite list
 python -m scripts.invite revoke student1@example.edu
+python -m scripts.invite block someone@example.com
 python -m scripts.invite purge
 python -m scripts.sign_in_check --url http://127.0.0.1:8000 --email you@example.edu
 ```
@@ -91,7 +99,7 @@ On every request, before the route is looked up, except for `GET /health` and th
 
 1. The `Authorization` header is `Bearer <token>`. A token anywhere else (query string, cookie) is not read, and the API sets no cookie.
 2. The SHA-256 hash of the token is the hash of a stored session that has not expired.
-3. The session's address is still invited: it has an invite in force, or it is on the admin list.
+3. The session's address may still sign in: it is on the admin list; or, with `invite`, it has an invite in force; or, with `open`, it has not been shut out by a revoked invite.
 
 Any failure of 1 to 3 gives the same 401 with the same message. Then, from configuration:
 
@@ -126,7 +134,9 @@ The tests of conversations, feedback and the other features sign their users in 
 ## Known limits
 
 - **One real email has been sent, to one inbox.** The automated tests use a stand-in for `smtplib`. Whether mail reaches every student's inbox, and not the spam folder, depends on the provider and, for a sender on one's own domain, its SPF and DKIM setup. The server must run on a network that allows outgoing mail; see [If no email arrives](#if-no-email-arrives).
-- **Email is the proof of identity.** Whoever can read an invited mailbox can sign in as it. There is no second factor.
+- **Email is the proof of identity.** Whoever can read a mailbox can sign in as it. There is no second factor.
+- **With open sign-in, anyone on the internet who reaches the server can use the model**, with as many addresses as they can read. What bounds them is the per-user limits and the queue, not who they are. Shutting an address out does not stop the same person using another address.
+- **With open sign-in, the server will email any address it is given**, up to 3 links per address and 10 per client in 15 minutes. Someone can use that to send unwanted sign-in emails to other people, and to use up the mail provider's daily allowance (about 500 a day for a Gmail account), after which nobody receives a link until it resets.
 - **An address that changes hands takes its conversations with it.** The user is the address. Before an address is given to another person, its data has to be removed by the operator; revoking the invite ends access but deletes nothing.
 - **A stolen session token works until it ends**, up to the session length. An admin can end it by revoking the invite; a user by signing out.
 - **Limits are in one process's memory** and reset on restart.

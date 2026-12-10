@@ -64,6 +64,41 @@ def test_revoke_of_an_address_with_no_invite_changes_nothing(app_sessions, capsy
     assert "no invite in force" in capsys.readouterr().err
 
 
+def test_block_shuts_out_an_address_that_was_never_invited(app_sessions, capsys):
+    """With open sign-in: the address signs in without an invite, is
+    blocked, and from then on has no session and gets no link."""
+
+    new = exchange_link(
+        app_sessions, create_link(app_sessions, ALICE, now=NOON, open_sign_up=True),
+        timedelta(hours=1), now=NOON, open_sign_up=True,
+    )
+    assert session_user(app_sessions, new.token, now=NOON, open_sign_up=True) is not None
+
+    assert run(app_sessions, "block", "Alice@School.Example") == 0
+
+    assert capsys.readouterr().out.strip() == f"blocked: {ALICE}"
+    assert session_user(app_sessions, new.token, now=NOON, open_sign_up=True) is None
+    assert create_link(app_sessions, ALICE, now=NOON, open_sign_up=True) is None
+    assert count(app_sessions, SessionDB) == 0
+
+    # Again changes nothing; `add` lets the address back in.
+    assert run(app_sessions, "block", ALICE) == 0
+    assert capsys.readouterr().out.strip() == f"already blocked: {ALICE}"
+    assert run(app_sessions, "add", ALICE) == 0
+    assert create_link(app_sessions, ALICE, now=NOON, open_sign_up=True) is not None
+
+
+def test_block_revokes_an_invite_in_force_and_refuses_what_is_not_an_address(app_sessions, capsys):
+    create_invite(app_sessions, ALICE)
+
+    assert run(app_sessions, "block", ALICE, "not-an-address") == 1
+
+    captured = capsys.readouterr()
+    assert captured.out.strip() == f"blocked: {ALICE}" and "not an email address" in captured.err
+    assert create_link(app_sessions, ALICE, now=NOON, open_sign_up=True) is None
+    assert create_link(app_sessions, ALICE, now=NOON) is None
+
+
 def test_purge_reports_what_it_deleted(app_sessions, capsys):
     create_invite(app_sessions, ALICE)
     create_link(app_sessions, ALICE, now=NOON - timedelta(hours=1))

@@ -41,8 +41,9 @@ NO_LINK = """No link given. If no email arrived, look at the server log:
   - a line with "not delivered": the email could not be sent. The cause is
     named in the line before it; a timeout or a dropped connection usually
     means this network blocks outgoing mail (see docs/sign-in.md).
-  - no such line: the address is not invited, so nothing was sent.
-    python -m scripts.invite add <address>"""
+  - no such line: the address is not allowed in, so nothing was sent. With
+    sign-in by invitation it is not invited; with open sign-in it was
+    blocked. Either way: python -m scripts.invite add <address>"""
 
 
 class Unreachable(Exception):

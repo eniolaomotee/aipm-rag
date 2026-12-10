@@ -3,6 +3,7 @@
     python -m scripts.invite add student@example.edu [more@example.edu ...]
     python -m scripts.invite list
     python -m scripts.invite revoke student@example.edu
+    python -m scripts.invite block someone@example.com
     python -m scripts.invite purge
 
 The same operations as the admin routes of the API, done directly in the
@@ -11,6 +12,12 @@ before any admin can sign in, and for inviting a class at once.
 
 `revoke` ends the address's sessions and cancels its unused links. `purge`
 deletes expired links and sessions; the API also does that as it goes.
+
+With open sign-in (`AIPM_AUTH_MODE=open`, the default) nobody needs an
+invite, and an address is kept out by a revoked invite. `block` arranges
+that whether or not the address was ever invited: it revokes the invite in
+force, or records an invite and revokes it at once. `add` lets the address
+back in.
 
 Addresses in `AIPM_AUTH_ADMIN_EMAILS` are invited by configuration and need
 no invite. No email is sent by this script: a person asks for their link on
@@ -118,6 +125,36 @@ def revoke(storage, addresses: list[str]) -> int:
     return code
 
 
+def block(storage, addresses: list[str]) -> int:
+    """Shut addresses out of open sign-in, and end their sessions."""
+
+    code = EXIT_OK
+
+    for raw in addresses:
+        email = normalise_email(raw)
+
+        if email is None:
+            print(f"not an email address: {raw}", file=sys.stderr)
+            code = EXIT_NOT_DONE
+            continue
+
+        with storage() as session:
+            rows = session.execute(
+                select(InviteDB.id, InviteDB.revoked_at).where(InviteDB.email == email)
+            ).all()
+
+        in_force = [identifier for identifier, revoked_at in rows if revoked_at is None]
+
+        if rows and not in_force:
+            print(f"already blocked: {email}")
+            continue
+
+        revoke_invite(storage, in_force[0] if in_force else create_invite(storage, email).id)
+        print(f"blocked: {email}")
+
+    return code
+
+
 def purge(storage) -> int:
     links, sessions = purge_expired(storage)
     print(f"deleted {links} expired link{'s' if links != 1 else ''} and "
@@ -132,6 +169,9 @@ def main(argv: list[str] | None = None, storage=None) -> int:
     commands.add_parser("add", help="invite addresses").add_argument("email", nargs="+")
     commands.add_parser("list", help="list invites, newest first")
     commands.add_parser("revoke", help="revoke invites and end their sessions").add_argument("email", nargs="+")
+    commands.add_parser(
+        "block", help="keep addresses out of open sign-in and end their sessions"
+    ).add_argument("email", nargs="+")
     commands.add_parser("purge", help="delete expired links and sessions")
     arguments = parser.parse_args(argv)
 
@@ -145,6 +185,8 @@ def main(argv: list[str] | None = None, storage=None) -> int:
             return show(storage)
         if arguments.command == "revoke":
             return revoke(storage, arguments.email)
+        if arguments.command == "block":
+            return block(storage, arguments.email)
 
         return purge(storage)
     except AppDatabaseConfigurationError as error:

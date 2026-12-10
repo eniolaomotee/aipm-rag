@@ -69,7 +69,7 @@ def test_an_uninvited_address_gets_its_202_and_then_no_link(running):
     assert code == 1
     assert "ok    asking for a link answers 202" in out.getvalue()
     # The script cannot know why no link came, and says so: the server log does.
-    assert "the address is not invited" in out.getvalue()
+    assert "the address is not allowed in" in out.getvalue()
     assert '"not delivered": the email could not be sent' in out.getvalue()
     assert "docs/sign-in.md" in out.getvalue()
 

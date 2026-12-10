@@ -124,7 +124,32 @@ def test_sign_in_is_enforced_by_default_and_unset_settings_stop_startup():
         AuthSettings.from_env()
 
     assert "AIPM_AUTH_ADMIN_EMAILS and AIPM_AUTH_LINK_BASE_URL are not set" in str(raised.value)
-    assert AuthSettings().mode == "invite" and AuthSettings().enforced
+    # Open by the owner's decision: anyone with an email address may sign in.
+    assert AuthSettings().mode == "open" and AuthSettings().enforced and AuthSettings().open_sign_up
+
+
+def test_the_mode_is_open_unless_invite_is_asked_for(monkeypatch):
+    configure(monkeypatch)
+    assert AuthSettings.from_env().mode == "open" and AuthSettings.from_env().open_sign_up
+
+    configure(monkeypatch, AIPM_AUTH_MODE="open")
+    assert AuthSettings.from_env().open_sign_up
+
+    configure(monkeypatch, AIPM_AUTH_MODE="invite")
+    by_invitation = AuthSettings.from_env()
+    assert by_invitation.mode == "invite" and by_invitation.enforced and not by_invitation.open_sign_up
+
+
+def test_open_sign_in_makes_nobody_an_admin(monkeypatch):
+    configure(monkeypatch, AIPM_AUTH_MODE="open")
+
+    settings = AuthSettings.from_env()
+
+    assert settings.role_of(STRANGER) == "student" and settings.role_of(ADMIN) == "admin"
+    # And an admin is still required for the server to start.
+    configure(monkeypatch, AIPM_AUTH_MODE="open", AIPM_AUTH_ADMIN_EMAILS=None)
+    with pytest.raises(AuthConfigurationError, match="AIPM_AUTH_ADMIN_EMAILS is not set"):
+        AuthSettings.from_env()
 
 
 def test_without_an_admin_nobody_could_ever_be_invited(monkeypatch):
@@ -215,11 +240,11 @@ def test_the_link_carries_the_token_in_the_fragment():
     assert SETTINGS.link("abc-123") == PAGE + "#token=abc-123"
 
 
-@pytest.mark.parametrize("mode", ["off", "none", "disable", "entra", "invites", "microsoft"])
+@pytest.mark.parametrize("mode", ["off", "none", "disable", "entra", "invites", "microsoft", "opened", "public", "*"])
 def test_a_misspelt_or_removed_mode_is_refused(monkeypatch, mode):
     configure(monkeypatch, AIPM_AUTH_MODE=mode)
 
-    with pytest.raises(AuthConfigurationError, match="must be 'invite' or 'disabled'"):
+    with pytest.raises(AuthConfigurationError, match="must be 'open', 'invite' or 'disabled'"):
         AuthSettings.from_env()
 
 

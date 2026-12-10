@@ -19,6 +19,7 @@ for development on the local machine. See docs/auth-threat-model.md.
 
 import logging
 import os
+from functools import partial
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -39,7 +40,8 @@ REMOVED_SETTINGS = (
     "AIPM_AUTH_ALLOWED_DOMAINS",
 )
 
-INVITE = "invite"
+OPEN = "open"       # anyone with an email address may sign in
+INVITE = "invite"   # only invited addresses and the configured admins
 DISABLED = "disabled"
 
 STUDENT = "student"
@@ -108,7 +110,7 @@ def _listed(name: str) -> frozenset[str]:
 
 @dataclass(frozen=True)
 class AuthSettings:
-    mode: str = INVITE
+    mode: str = OPEN
     admin_emails: frozenset[str] = frozenset()
     # The page a sign-in link opens. The link is this plus `#token=...`.
     link_base_url: str = ""
@@ -116,24 +118,34 @@ class AuthSettings:
 
     @property
     def enforced(self) -> bool:
-        return self.mode == INVITE
+        return self.mode in (OPEN, INVITE)
+
+    @property
+    def open_sign_up(self) -> bool:
+        """Whether an address needs no invite to sign in."""
+
+        return self.mode == OPEN
 
     @classmethod
     def from_env(cls) -> "AuthSettings":
         """Read and check the settings. Raises AuthConfigurationError, naming
         settings and never their values.
 
-        Nothing here has a default that grants access: with sign-in enforced
-        and no admin, nobody could ever be invited, and the server does not
-        start.
+        By the owner's decision the default lets anyone who can read an
+        email address sign in with it (`open`). Nothing here has a default
+        that skips sign-in or makes anyone an admin, and without an admin
+        the server does not start.
         """
 
-        mode = os.environ.get(MODE_SETTING, "").strip().lower() or INVITE
+        mode = os.environ.get(MODE_SETTING, "").strip().lower() or OPEN
 
-        if mode not in (INVITE, DISABLED):
+        if mode not in (OPEN, INVITE, DISABLED):
             # A misspelt "disabled" must not become something else quietly,
-            # and a misspelt "invite" must not turn sign-in off.
-            raise AuthConfigurationError(f"{MODE_SETTING} must be '{INVITE}' or '{DISABLED}'.")
+            # and a misspelt "invite" must not open sign-in to everyone or
+            # turn it off.
+            raise AuthConfigurationError(
+                f"{MODE_SETTING} must be '{OPEN}', '{INVITE}' or '{DISABLED}'."
+            )
 
         leftover = [name for name in REMOVED_SETTINGS if os.environ.get(name, "").strip()]
 
@@ -141,7 +153,7 @@ class AuthSettings:
             # Not an error: nothing they once allowed is allowed now.
             logger.warning(
                 "auth: %s %s set but no longer used. Microsoft sign-in was removed; "
-                "people are let in by invitation. See docs/sign-in.md.",
+                "people sign in with a link sent by email. See docs/sign-in.md.",
                 ", ".join(leftover), "is" if len(leftover) == 1 else "are",
             )
 
@@ -162,7 +174,7 @@ class AuthSettings:
             )
 
         settings = cls(
-            mode=INVITE,
+            mode=mode,
             admin_emails=_listed(ADMIN_EMAILS_SETTING),
             link_base_url=os.environ.get(LINK_BASE_URL_SETTING, "").strip(),
             session_lifetime=timedelta(hours=hours),
@@ -247,12 +259,14 @@ def bearer_token(header: str | None) -> str:
 SessionLookup = Callable[[object, str, frozenset[str]], str | None]
 
 
-def stored_session(storage, token: str, admin_emails: frozenset[str]) -> str | None:
+def stored_session(
+    storage, token: str, admin_emails: frozenset[str], open_sign_up: bool = False
+) -> str | None:
     """The real lookup: the application database."""
 
     from aipm_rag.sign_in_store import session_user
 
-    user = session_user(storage, token, admin_emails)
+    user = session_user(storage, token, admin_emails, open_sign_up=open_sign_up)
 
     return None if user is None else user.email
 
@@ -262,7 +276,7 @@ class Authenticator:
 
     def __init__(self, settings: AuthSettings, sessions: SessionLookup | None = None):
         self.settings = settings
-        self._sessions = sessions or stored_session
+        self._sessions = sessions or partial(stored_session, open_sign_up=settings.open_sign_up)
 
     @property
     def enforced(self) -> bool:
