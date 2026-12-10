@@ -1,5 +1,6 @@
 import {
   parseAdminFeedbackPage,
+  parseAdminMetrics,
   parseAnswer,
   parseConversation,
   parseConversationDetail,
@@ -53,6 +54,7 @@ export const ROUTES = {
   conversation: (id: string) => `/conversations/${encodeURIComponent(id)}`,
   feedback: (messageId: string) => `/messages/${encodeURIComponent(messageId)}/feedback`,
   adminFeedback: '/admin/feedback',
+  adminMetrics: '/admin/metrics',
   documents: '/documents',
 };
 
@@ -611,6 +613,8 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
       const path = ROUTES.adminFeedback + pageQuery(page, { rating: page.rating });
       return call('GET', path, parseAdminFeedbackPage, { signal: page.signal });
     },
+
+    getAdminMetrics: (signal) => call('GET', ROUTES.adminMetrics, parseAdminMetrics, { signal }),
 
     async listDocuments(page = {}) {
       const path = ROUTES.documents + pageQuery(page, { collection: page.collection });

@@ -5,6 +5,7 @@ import {
   MAX_TITLE_CHARS,
   looksLikeEmail,
   type AdminFeedback,
+  type AdminMetrics,
   type ApiErrorCode,
   type AssistantAnswer,
   type Conversation,
@@ -19,6 +20,7 @@ import {
   type Stage,
   type User,
   type WorkspaceClient,
+  type TimingSummary,
 } from '../types';
 
 import { declinedAnswer, followUpAnswer, libraryDocuments, partialAnswer, sufficientAnswer } from './fixtures';
@@ -153,6 +155,9 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** The mock's clock starts here, so that what it stores has stable times. */
+const MOCK_STARTED = Date.parse('2026-12-09T21:00:00Z');
+
 export function createMockClient(
   options: {
     delayMs?: number;
@@ -183,7 +188,7 @@ export function createMockClient(
   // Everything "stored" lives here and is lost on reload.
   const conversations = new Map<string, StoredConversation>();
   let nextId = 1;
-  let clock = Date.parse('2026-12-09T21:00:00Z');
+  let clock = MOCK_STARTED;
 
   const newId = (prefix: string) => `mock-${prefix}-${String(nextId++).padStart(4, '0')}`;
   /** A new time for each stored thing, so that "most recent first" has an order. */
@@ -592,6 +597,46 @@ export function createMockClient(
 
       all.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
       return page(all, pageOptions);
+    },
+
+    async getAdminMetrics(signal): Promise<AdminMetrics> {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      requireAdmin();
+
+      // Counted from what the mock holds; the timings are invented, since
+      // the mock does no work that takes time.
+      const answers = [...conversations.values()].flatMap((conversation) =>
+        conversation.messages.filter((message) => message.answer).map((message, turn) => ({ message, turn })),
+      );
+      const up = answers.filter(({ message }) => message.feedback?.rating === 'up').length;
+      const down = answers.filter(({ message }) => message.feedback?.rating === 'down').length;
+      const totals = { up, down, down_share: up + down === 0 ? null : down / (up + down) };
+      const timing = (median_ms: number, p95_ms: number, max_ms: number) => ({ count: answers.length, median_ms, p95_ms, max_ms });
+
+      return {
+        uptime_s: Math.round((clock - MOCK_STARTED) / 1000) + 5400,
+        answers: {
+          total: answers.length,
+          declined: answers.filter(({ message }) => message.answer?.insufficient_context).length,
+          follow_ups: answers.filter(({ turn }) => turn > 0).length,
+        },
+        cache: { hit: 0, miss: answers.length, off: 0, entries: answers.length, given_from_entries: 0 },
+        errors: {},
+        model_failures: {},
+        left_the_queue: 0,
+        timings:
+          answers.length === 0
+            ? ({} as Record<string, TimingSummary>)
+            : {
+                total: timing(38200, 71400, 90300),
+                queue: timing(0, 21000, 44000),
+                search: timing(900, 2100, 4800),
+                generate: timing(36800, 52000, 61000),
+              },
+        queue: { answering: 0, waiting: 0, max_concurrent: 2, max_waiting: 8 },
+        feedback: { ...totals, last_7_days: totals },
+      };
     },
 
     async listDocuments(pageOptions = {}) {

@@ -137,6 +137,22 @@ await check('GET /conversations lists the caller’s conversations', async () =>
   if (reply.status !== 200 || !Array.isArray(reply.json?.conversations)) return { fail: `status ${reply.status} ${code(reply) ?? ''}` };
 });
 
+await check('GET /admin/metrics reports figures to an admin, and refuses a student', async () => {
+  const skipped = needsSignIn();
+  if (skipped) return skipped;
+
+  const reply = await call('GET', '/admin/metrics');
+  if (reply.status === 403 && code(reply) === 'forbidden') return { note: 'refused: this session is a student' };
+  if (reply.status === 404) return { skip: 'no such route on this server' };
+  if (reply.status !== 200) return { fail: `status ${reply.status} ${code(reply) ?? ''}` };
+
+  const { answers, queue, timings } = reply.json ?? {};
+  if (typeof answers?.total !== 'number') return { fail: 'no answers.total' };
+  if (typeof queue?.answering !== 'number' || typeof queue?.waiting !== 'number') return { fail: 'no queue.answering or queue.waiting' };
+  if (typeof timings !== 'object' || timings === null) return { fail: 'no timings' };
+  return { note: `${answers.total} answers since the server started` };
+});
+
 await check('A question is answered in a conversation, rated, and the conversation deleted', async () => {
   if (!withAsk) return { skip: 'pass --ask to run it; it calls the model' };
   const skipped = needsSignIn();

@@ -1,3 +1,4 @@
+import { AdminMetricsPanel } from './AdminMetrics';
 import { type FormEvent, useCallback, useId, useState } from 'react';
 import {
   AssistantApiError,
@@ -352,6 +353,7 @@ function FeedbackList({ client }: { client: WorkspaceClient }) {
 export function AdminPage({ client }: { client: WorkspaceClient }) {
   return (
     <main className="main">
+      <AdminMetricsPanel client={client} />
       <Invites client={client} />
       <FeedbackList client={client} />
     </main>
