@@ -1,6 +1,6 @@
-# Sign-in by emailed link
+# Sign-in by emailed link, with an optional password
 
-Every route of the API except `GET /health` and the three sign-in routes requires a session. A session is obtained with a link sent by email. There is no password and nothing for a user to register.
+Every route of the API except `GET /health` and the sign-in routes requires a session. A session is obtained with a link sent by email, or, for someone who has chosen one, with a password ([Passwords](#passwords) below; added on 2026-12-11 by the owner's decision). The link works for every account and is the way back in when a password is forgotten.
 
 **Who may sign in** is one setting, `AIPM_AUTH_MODE`:
 
@@ -83,6 +83,27 @@ Asking for a link always answers 202, so the place to look is the server log.
 
 For Gmail: `AIPM_SMTP_HOST=smtp.gmail.com`, the account as `AIPM_SMTP_USER` and `AIPM_EMAIL_FROM`, and an app password (which needs 2-Step Verification) as `AIPM_SMTP_PASSWORD`. An app password gives access to that account's mail, so use an account made for the assistant.
 
+## Passwords
+
+A person may have a password as well as their address. Nothing about who may sign in changes: the same rule is asked whichever way they come in.
+
+1. **Creating an account.** The page calls `POST /auth/register` with the address and a password of 10 to 128 characters. The answer is always 202 with an empty body, and the work happens afterwards, as for a link. The password is stored as pending and one email goes out. Opening its link confirms the address, makes the password count, and signs the person in.
+2. **Signing in.** `POST /auth/password-sessions` with the address and password returns the same session as a link does. Every failure is 401 `invalid_credentials` with one message.
+3. **Setting or changing one.** `PUT /me/password`, signed in. The current password is required when there is one, unless the session was started by an emailed link. Changing it ends the account's other sessions.
+4. **Forgetting one.** The person asks for a sign-in link as always, and sets a new password from that session.
+
+What makes this safe to offer beside the link:
+
+- **Only the link emailed for a registration confirms its password.** If someone registers another person's address, the owner's own sign-in links do not turn that pending password into a real one.
+- **Registering an address that already has an account changes nothing.** The owner is sent an ordinary sign-in link, and the caller is told the same 202.
+- **A pending password that is not confirmed in 15 minutes is deleted** the next time anyone registers.
+- **Stored as a salted scrypt hash** (`aipm_rag.passwords`: N=2^15, r=8, p=3, from Python's standard library), never the password. The parameters are stored with each hash, so they can be raised later without breaking old ones. Passwords are not logged.
+- **Guessing is limited**: 10 attempts per address and 20 per client in 15 minutes for signing in, 10 per user for the current password, counted whether or not they succeed. There is no lockout beyond that.
+- **Every attempt costs one hash, whether or not the address has an account**, so the time to answer does not say which. A hash needs about 32 MB, and a process computes two at a time; others wait.
+- **Registering counts as asking for a link**: the same per-address and per-client limits and the same daily caps on emails.
+
+The email a registration sends is the ordinary sign-in email, with the same text: the link signs the person in either way.
+
 ## Scripts
 
 ```
@@ -92,13 +113,14 @@ python -m scripts.invite revoke student1@example.edu
 python -m scripts.invite block someone@example.com
 python -m scripts.invite purge
 python -m scripts.sign_in_check --url http://127.0.0.1:8000 --email you@example.edu
+python -m scripts.password_check --url http://127.0.0.1:8000 --email you@example.edu
 ```
 
-`scripts.invite` does what the admin routes do, directly in the application database. `scripts.sign_in_check` runs the whole exchange against a running server: it asks for a link, waits for you to paste it (from the email or the log), and checks that the link gives a session, works once only, and that signing out ends the session. It prints neither the link nor the session token.
+`scripts.invite` does what the admin routes do, directly in the application database. `scripts.sign_in_check` runs the whole exchange against a running server: it asks for a link, waits for you to paste it (from the email or the log), and checks that the link gives a session, works once only, and that signing out ends the session. It prints neither the link nor the session token. `scripts.password_check` does the same for an account that already has a password: it asks for the password without showing it, checks that a made-up one is refused and the real one gives a session, and signs out again. It changes nothing about the account, and its made-up guess counts as one of the ten allowed in 15 minutes.
 
 ## What is checked
 
-On every request, before the route is looked up, except for `GET /health` and the exact paths `/auth/links`, `/auth/sessions` and `/auth/sessions/current`:
+On every request, before the route is looked up, except for `GET /health` and the exact paths `/auth/links`, `/auth/sessions`, `/auth/sessions/current`, `/auth/register` and `/auth/password-sessions`:
 
 1. The `Authorization` header is `Bearer <token>`. A token anywhere else (query string, cookie) is not read, and the API sets no cookie.
 2. The SHA-256 hash of the token is the hash of a stored session that has not expired.
@@ -141,13 +163,17 @@ The per-client limits use the address the request came from. Behind a reverse pr
 ## Tests
 
 - `tests/test_sign_in_api.py`: the routes, with real invites, links and sessions. A link works once only; an expired link fails; every way a link can be wrong gets the same answer; an uninvited address gets no link, no email and a response equal to an invited one's in status, body and headers; over a real connection, the response arrives while the email is still being sent; a revoked invite ends its sessions at once and nobody else's; one user's session cannot read another's conversations or rate their answers; an admin route refuses a student before anything is read; the limits; sign-out; and that no token or address is logged.
-- `tests/test_auth.py`: the settings and what they refuse; that every route except `/health` and the three sign-in paths refuses a request without a session, before the route is looked up; `GET /me`; CORS; and the `scripts.serve` rules.
+- `tests/test_passwords.py`: hashing (a hash checks only its own password, differs each time, never contains it, and a malformed or absurd stored hash matches nothing); registering, confirming and signing in; that the answer to registering is the same for a new, an existing and a shut-out address; that someone else's registration is not confirmed by the owner's own link and that registering an existing account does not touch its password; that every failed sign-in looks the same and hashes once; the limits; that a shut-out address is refused with the right password; setting, changing and replacing a forgotten password, and that a change ends the other sessions; that no password reaches the log or the database. `tests/test_password_check.py`: the script.
+- `tests/test_auth.py`: the settings and what they refuse; that every route except `/health` and the sign-in paths refuses a request without a session, before the route is looked up; `GET /me`; CORS; and the `scripts.serve` rules.
 - `tests/test_sign_in_store.py`, `tests/test_sign_in_email.py`, `tests/test_invite_script.py`, `tests/test_sign_in_check.py`: the store, the email sender and the two scripts.
 
 The tests of conversations, feedback and the other features sign their users in with a stand-in (`stand_in_sessions` in `tests/test_auth.py`) instead of the whole exchange.
 
 ## Known limits
 
+- **Passwords have only been tested automatically.** No account with a password has been made on a real server, and the page for it has not been used against this backend.
+- **A password is as strong as the one its owner picked.** Only its length is checked: there is no check against leaked-password lists, no second factor, and no email when a password is set or changed. Guessing from many addresses at once is slowed per address only.
+- **A registration email says the same as a sign-in email.** It does not say that a password was registered.
 - **One real email has been sent, to one inbox.** The automated tests use a stand-in for `smtplib`. Whether mail reaches every student's inbox, and not the spam folder, depends on the provider and, for a sender on one's own domain, its SPF and DKIM setup. The server must run on a network that allows outgoing mail; see [If no email arrives](#if-no-email-arrives).
 - **Email is the proof of identity.** Whoever can read a mailbox can sign in as it. There is no second factor.
 - **With open sign-in, anyone on the internet who reaches the server can use the model**, with as many addresses as they can read. What bounds them is the per-user limits and the queue, not who they are. Shutting an address out does not stop the same person using another address.

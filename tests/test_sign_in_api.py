@@ -117,7 +117,9 @@ def test_the_first_admin_signs_in_on_a_fresh_install_and_invites_a_student(servi
 
     alice = service.sign_in(ALICE)
     me = service.http.get("/me", headers=alice).json()
-    assert me == {"id": me["id"], "email": ALICE, "name": None, "role": "student"}
+    assert me == {
+        "id": me["id"], "email": ALICE, "name": None, "role": "student", "has_password": False,
+    }
 
     asked = service.http.post("/ask", json={"question": CHARTER_QUESTION}, headers=alice)
     assert asked.status_code == 200 and asked.json()["sources"]
@@ -132,7 +134,7 @@ def test_exchanging_a_link_returns_the_session_its_expiry_and_the_user(service):
     assert response.status_code == 200
     body = response.json()
     assert set(body) == {"token", "expires_at", "user"}
-    assert set(body["user"]) == {"id", "email", "name", "role"}
+    assert set(body["user"]) == {"id", "email", "name", "role", "has_password"}
     assert body["user"] == service.http.get("/me", headers={"Authorization": f"Bearer {body['token']}"}).json()
     expires = datetime.strptime(body["expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     assert timedelta(days=7) - timedelta(minutes=1) < expires - before <= timedelta(days=7, seconds=1)

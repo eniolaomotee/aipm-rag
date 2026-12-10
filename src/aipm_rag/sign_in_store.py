@@ -36,7 +36,15 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
-from aipm_rag.app_models import EMAIL_MAX_LENGTH, InviteDB, SessionDB, SignInLinkDB, UserDB
+from aipm_rag.app_models import (
+    EMAIL_MAX_LENGTH,
+    SESSION_BY_LINK,
+    InviteDB,
+    PasswordDB,
+    SessionDB,
+    SignInLinkDB,
+    UserDB,
+)
 from aipm_rag.app_store import InvalidCursor, StorageUnavailable, StoredUser
 from aipm_rag.auth import Identity
 
@@ -76,6 +84,8 @@ class NewSession:
     token: str
     expires_at: datetime
     user: StoredUser
+    # Whether the address has a confirmed password.
+    has_password: bool = False
 
 
 # --- Addresses and tokens ---------------------------------------------------------
@@ -336,6 +346,58 @@ def create_link(
         raise StorageUnavailable() from error
 
 
+def password_confirmed(session, email: str) -> bool:
+    return session.execute(
+        select(exists().where(PasswordDB.email == email, PasswordDB.confirmed_at.is_not(None)))
+    ).scalar_one()
+
+
+def open_session(session, email: str, now: datetime, session_lifetime: timedelta, started_by: str):
+    """Inside a transaction, for an address already found to be allowed:
+    store its user if this is the first sign-in, and start a session.
+    Returns the session token, when it expires, and the user's row."""
+
+    identity = identity_of(email)
+    user = session.execute(
+        insert(UserDB)
+        .values(
+            id=uuid.uuid4(),
+            tenant_id=identity.tenant_id,
+            object_id=identity.object_id,
+            email=email,
+            name=None,
+        )
+        .on_conflict_do_update(
+            constraint="uq_users_identity",
+            set_={"email": email, "last_seen_at": func.now()},
+        )
+        .returning(UserDB.id, UserDB.email, UserDB.name)
+    ).one()
+
+    # One sign-in uses up every link that was sent to the address.
+    session.execute(delete(SignInLinkDB).where(SignInLinkDB.email == email))
+    session.execute(delete(SessionDB).where(SessionDB.expires_at <= now))
+    session.execute(
+        update(InviteDB)
+        .where(InviteDB.email == email, InviteDB.revoked_at.is_(None))
+        .values(last_sign_in_at=now)
+    )
+
+    session_token = new_token()
+    expires_at = now + session_lifetime
+    session.add(
+        SessionDB(
+            id=uuid.uuid4(),
+            user_id=user.id,
+            token_hash=token_hash(session_token),
+            expires_at=expires_at,
+            started_by=started_by,
+        )
+    )
+
+    return session_token, expires_at, user
+
+
 def exchange_link(
     SessionLocal: sessionmaker | None,
     token: str,
@@ -367,42 +429,22 @@ def exchange_link(
                 # committed, and refuse afterwards.
                 refused = True
             else:
-                identity = identity_of(email)
-                user = session.execute(
-                    insert(UserDB)
-                    .values(
-                        id=uuid.uuid4(),
-                        tenant_id=identity.tenant_id,
-                        object_id=identity.object_id,
-                        email=email,
-                        name=None,
-                    )
-                    .on_conflict_do_update(
-                        constraint="uq_users_identity",
-                        set_={"email": email, "last_seen_at": func.now()},
-                    )
-                    .returning(UserDB.id, UserDB.email, UserDB.name)
-                ).one()
-
-                # One sign-in uses up every link that was sent to the address.
-                session.execute(delete(SignInLinkDB).where(SignInLinkDB.email == email))
-                session.execute(delete(SessionDB).where(SessionDB.expires_at <= now))
+                link_hash = token_hash(token)
+                # A password registered with this very link is now confirmed.
+                # Any other link leaves a pending password pending.
                 session.execute(
-                    update(InviteDB)
-                    .where(InviteDB.email == email, InviteDB.revoked_at.is_(None))
-                    .values(last_sign_in_at=now)
-                )
-
-                session_token = new_token()
-                expires_at = now + session_lifetime
-                session.add(
-                    SessionDB(
-                        id=uuid.uuid4(),
-                        user_id=user.id,
-                        token_hash=token_hash(session_token),
-                        expires_at=expires_at,
+                    update(PasswordDB)
+                    .where(
+                        PasswordDB.email == email,
+                        PasswordDB.confirmed_at.is_(None),
+                        PasswordDB.confirm_token_hash == link_hash,
                     )
+                    .values(confirmed_at=now, confirm_token_hash=None)
                 )
+                session_token, expires_at, user = open_session(
+                    session, email, now, session_lifetime, SESSION_BY_LINK
+                )
+                has_password = password_confirmed(session, email)
     except SQLAlchemyError as error:
         raise StorageUnavailable() from error
 
@@ -413,6 +455,7 @@ def exchange_link(
         token=session_token,
         expires_at=expires_at,
         user=StoredUser(id=user.id, email=user.email, name=user.name),
+        has_password=has_password,
     )
 
 
