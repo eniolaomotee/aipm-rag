@@ -3077,3 +3077,36 @@ button.cite[aria-expanded='true'] .cite__n {
   font-size: var(--text-sm);
   font-weight: 600;
 }
+
+/* --- The assistant's side, named: the counterpart of "You asked" ------------------------- */
+
+.speaker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.speaker .mark {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+.speaker .mark__disc {
+  fill: var(--accent);
+}
+
+.speaker .mark__rays {
+  stroke: var(--on-side);
+}
+
+.speaker__name {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.speaker--working .mark__rays {
+  animation: turn 2.4s linear infinite;
+}

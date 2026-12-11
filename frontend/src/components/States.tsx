@@ -3,6 +3,7 @@ import type { AssistantApiError, HealthProblem, Progress } from '../api/types';
 import { errorCopy, healthCopy, plural } from '../lib/format';
 import { Icon } from './Icon';
 import { ProgressSteps } from './ProgressSteps';
+import { AssistantLabel } from './Speaker';
 
 export const EXAMPLE_QUESTIONS = [
   'What does a project charter contain?',
@@ -68,6 +69,8 @@ export function LoadingState({ question, onCancel, progress = null }: LoadingSta
     <section className="loading" role="status" aria-live="polite">
       <p className="eyebrow">You asked</p>
       <h2 className="result__question">{question}</h2>
+
+      <AssistantLabel working />
 
       <div className="loading__bar" aria-hidden="true" />
 
