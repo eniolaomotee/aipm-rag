@@ -124,7 +124,7 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 - [Monitoring](docs/monitoring.md)
 - [Running several workers](docs/workers.md)
 - [Deploying on one server](docs/deployment.md)
-- [Continuous integration](docs/ci.md)
+- [Deploying on Railway](docs/deployment-railway.md)
 - [Prompt size and token limits](docs/prompt-size.md)
 - [Application database](docs/app-database.md)
 - [Sign-in and stored data: threat model](docs/auth-threat-model.md)

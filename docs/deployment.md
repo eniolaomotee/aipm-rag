@@ -2,7 +2,9 @@
 
 How to run the assistant for other people: one server with Docker, running the database, the API and the page behind HTTPS. The files are in `deploy/`.
 
-Status: **written, not yet run.** The Compose file parses (`docker compose config`) and the backup script passes a syntax check, and a test keeps the files consistent with each other. The images have not been built and the stack has not been started anywhere: Docker was not running on the development machine. Expect to fix small things on the first real deployment, and record them here.
+Status: **run once as a trial on a development machine (10 December 2026), not yet on a server.** Both images build; the database, the two roles, the API and the proxy start as described below; sign-in, a question with progress events, a repeated question from the cache, the page and an emailed-link address all worked through the HTTPS proxy with a self-signed certificate on `localhost`. In that trial the model was an Ollama on the host, not the `ollama` service, and no email was sent. Not tried: a real name and certificate, real email, the `ollama` service, backups and restore, several workers, and any hosted model provider.
+
+Measured in that trial: the API image is 2.9 GB; the API used about 500 MB of memory idle and 560 MB after answering; the database and the proxy about 60 MB each. The first start took about a minute, most of it downloading and loading the two retrieval models.
 
 ## What runs
 
@@ -49,7 +51,7 @@ Fill it in. Generate each password with `openssl rand -base64 30`. `deploy/.env`
 ### 2. Start the database and create the two databases
 
 ```
-dc up -d db
+dc up -d --wait db                  # --wait: the database restarts once while it initialises
 dc exec db sh -c 'createdb -U "$POSTGRES_USER" aipm_rag_knowledge && createdb -U "$POSTGRES_USER" aipm_rag_app'
 ```
 
@@ -101,7 +103,7 @@ GRANT CONNECT ON DATABASE aipm_rag_app TO aipm_app;
 GRANT USAGE ON SCHEMA public TO aipm_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON users, conversations, messages, feedback,
-       invites, sign_in_links, sessions, answer_cache,
+       invites, sign_in_links, sessions, passwords, answer_cache,
        queue_tickets, limit_events TO aipm_app;
 GRANT SELECT ON alembic_version TO aipm_app;
 ```
@@ -132,8 +134,9 @@ Then check, from anywhere:
 
 ```
 curl https://<name>/api/health      # {"status":"ok"}
-curl https://<name>/api/ready       # every check "ok"
 ```
+
+`/api/ready` needs a signed-in user, so it cannot be checked with a bare `curl`. The page calls it after sign-in and says so if the assistant is not ready.
 
 Open `https://<name>`, sign in with an admin address, ask a question, and open History, Library and Admin. `uv run python -m scripts.sign_in_check` from a development machine can run the sign-in checks against it.
 
@@ -204,7 +207,7 @@ See [workers.md](workers.md) for when that helps and what it costs.
 
 ## Known limits
 
-- **Never run.** See Status above.
+- **Not yet run on a server.** See Status above.
 - **The API image installs PyTorch's CPU-only build on Linux.** The server runs its two retrieval models on CPU, so the GPU libraries are left out (`[tool.uv.sources]` in `pyproject.toml`). A server with a GPU would not use it for retrieval.
 - **One server, no redundancy.** If it is down, the assistant is down.
 - **Certificates need the name to resolve to the server.** For a trial without a name, set `SITE_ADDRESS=localhost`: Caddy then uses a certificate browsers will warn about, and emailed links point at `https://localhost`.

@@ -1,5 +1,5 @@
-"""The sign-in routes: ask for a link, exchange it, sign out, and, for an
-admin, manage invites.
+"""The sign-in routes: ask for a link, exchange it, sign out, register and
+sign in with a password, set a password, and, for an admin, manage invites.
 
 `POST /auth/links` takes an email address and must not reveal whether it is
 invited. So it does nothing that depends on the answer before it responds:
@@ -8,7 +8,12 @@ alone, the response is always the same 202, and looking the address up,
 storing a link and sending the email all happen afterwards, in the
 background. A failure there is logged by type and reported to nobody.
 
-The three `/auth` routes are the only ones besides `/health` that need no
+`POST /auth/register` follows the same rule: the same 202 for everyone,
+and the work afterwards. `POST /auth/password-sessions` cannot answer
+before it knows, so it has one failure, `invalid_credentials`, and does the
+same amount of hashing whoever asks.
+
+The `/auth` routes are the only ones besides `/health` that need no
 session; the sign-in middleware lets their paths through.
 """
 
@@ -27,7 +32,12 @@ from aipm_rag.api_feedback import require_admin
 from aipm_rag.api_queue import RateLimited
 from aipm_rag.app_models import EMAIL_MAX_LENGTH
 from aipm_rag.app_store import StorageUnavailable, as_uuid
-from aipm_rag.auth import Authenticator, Unauthenticated, bearer_token
+from aipm_rag.auth import Authenticator, Principal, Unauthenticated, bearer_token
+from aipm_rag.password_store import InvalidCredentials
+from aipm_rag.password_store import register as register_password
+from aipm_rag.password_store import set_password, sign_in
+from aipm_rag.passwords import MAX_LENGTH as PASSWORD_MAX_LENGTH
+from aipm_rag.passwords import WeakPassword, check_strength
 from aipm_rag.sign_in_email import EmailNotSent, EmailSender
 from aipm_rag.sign_in_store import (
     InviteNotFound,
@@ -47,8 +57,13 @@ logger = logging.getLogger(__name__)
 LINKS_PATH = "/auth/links"
 SESSIONS_PATH = "/auth/sessions"
 CURRENT_SESSION_PATH = "/auth/sessions/current"
+REGISTER_PATH = "/auth/register"
+PASSWORD_SESSIONS_PATH = "/auth/password-sessions"
+PASSWORD_PATH = "/me/password"
 # Reached without a session. Paths, whatever the method.
-PUBLIC_PATHS = frozenset({LINKS_PATH, SESSIONS_PATH, CURRENT_SESSION_PATH})
+PUBLIC_PATHS = frozenset({
+    LINKS_PATH, SESSIONS_PATH, CURRENT_SESSION_PATH, REGISTER_PATH, PASSWORD_SESSIONS_PATH,
+})
 
 # In any period of this many seconds:
 ATTEMPT_PERIOD_S = 15 * 60
@@ -58,6 +73,11 @@ LINKS_PER_ADDRESS = 3
 LINKS_PER_CLIENT = 10
 # and links one client may try to exchange.
 EXCHANGES_PER_CLIENT = 20
+# Passwords tried for one address, by one client whatever the addresses,
+# and current passwords tried by one signed-in user.
+PASSWORDS_PER_ADDRESS = 10
+PASSWORDS_PER_CLIENT = 20
+PASSWORD_CHANGES_PER_USER = 10
 
 DAY_S = 24 * 60 * 60
 # The one key of a limiter that counts everybody together.
@@ -157,6 +177,32 @@ class SessionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     token: str = Field(min_length=1, max_length=TOKEN_MAX_LENGTH)
+
+
+# Longer than any accepted password, so that one of the wrong length gets
+# the password's own answer and only an absurd one is a malformed request.
+PASSWORD_FIELD_MAX = PASSWORD_MAX_LENGTH * 8
+
+
+class RegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    email: str = Field(max_length=EMAIL_MAX_LENGTH + 64)
+    password: str = Field(max_length=PASSWORD_FIELD_MAX)
+
+
+class PasswordSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    email: str = Field(max_length=EMAIL_MAX_LENGTH + 64)
+    password: str = Field(max_length=PASSWORD_FIELD_MAX)
+
+
+class PasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    password: str = Field(max_length=PASSWORD_FIELD_MAX)
+    current_password: str | None = Field(default=None, max_length=PASSWORD_FIELD_MAX)
 
 
 class InviteRequest(BaseModel):
@@ -279,15 +325,23 @@ def register(app: FastAPI, auth: Authenticator, sender: EmailSender | None, limi
 
         return True
 
-    def deliver(email: str, request_id: str) -> None:
+    def deliver(email: str, request_id: str, password: str | None = None) -> None:
         """After the response: make a link if the address may sign in, and
-        send it. Whatever happens here, the caller is not told."""
+        send it. With a password, the link is the one that confirms it, or
+        an ordinary one if the address already has an account. Whatever
+        happens here, the caller is not told."""
 
         try:
-            token = create_link(
-                app.state.storage, email, settings.admin_emails,
-                open_sign_up=settings.open_sign_up,
-            )
+            if password is None:
+                token = create_link(
+                    app.state.storage, email, settings.admin_emails,
+                    open_sign_up=settings.open_sign_up,
+                )
+            else:
+                token = register_password(
+                    app.state.storage, email, password, settings.admin_emails,
+                    open_sign_up=settings.open_sign_up,
+                )
 
             if token is None:
                 return
@@ -319,17 +373,9 @@ def register(app: FastAPI, auth: Authenticator, sender: EmailSender | None, limi
 
         return JSONResponse({}, status_code=202, headers={"Cache-Control": "no-store"})
 
-    @app.post(SESSIONS_PATH)
-    def start_session(body: SessionRequest, request: Request):
-        """Exchange the token of an emailed link for a session."""
-
-        admit((exchange_limit, client_of(request)))
-        new = exchange_link(
-            request.app.state.storage, body.token, settings.session_lifetime, settings.admin_emails,
-            open_sign_up=settings.open_sign_up,
-        )
+    def session_body(new, request: Request, by: str) -> JSONResponse:
         # The user's own identifier, never the address.
-        logger.info("sign-in request_id=%s user=%s", request.state.request_id, new.user.id)
+        logger.info("sign-in request_id=%s user=%s by=%s", request.state.request_id, new.user.id, by)
 
         return JSONResponse(
             {
@@ -340,10 +386,85 @@ def register(app: FastAPI, auth: Authenticator, sender: EmailSender | None, limi
                     "email": new.user.email,
                     "name": new.user.name,
                     "role": settings.role_of(new.user.email),
+                    "has_password": new.has_password,
                 },
             },
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.post(SESSIONS_PATH)
+    def start_session(body: SessionRequest, request: Request):
+        """Exchange the token of an emailed link for a session."""
+
+        admit((exchange_limit, client_of(request)))
+        new = exchange_link(
+            request.app.state.storage, body.token, settings.session_lifetime, settings.admin_emails,
+            open_sign_up=settings.open_sign_up,
+        )
+
+        return session_body(new, request, "link")
+
+    # --- Passwords ---
+
+    password_limits = (
+        limiter("passwords_client", PASSWORDS_PER_CLIENT, ATTEMPT_PERIOD_S),
+        limiter("passwords_address", PASSWORDS_PER_ADDRESS, ATTEMPT_PERIOD_S),
+    )
+    change_limit = limiter("password_changes_user", PASSWORD_CHANGES_PER_USER, ATTEMPT_PERIOD_S)
+    app.state.sign_in_limits = (*app.state.sign_in_limits, *password_limits, change_limit)
+
+    @app.post(REGISTER_PATH, status_code=202)
+    def register_account(body: RegisterRequest, request: Request, background: BackgroundTasks):
+        """Register a password. The answer is the same for every address;
+        hashing, storing and the email all happen after it."""
+
+        email = address_of(body.email)
+        check_strength(body.password)
+        by_client, by_address = link_limits
+        admit((by_client, client_of(request)), (by_address, email))
+        background.add_task(deliver, email, request.state.request_id, body.password)
+
+        return JSONResponse({}, status_code=202, headers={"Cache-Control": "no-store"})
+
+    @app.post(PASSWORD_SESSIONS_PATH)
+    def start_password_session(body: PasswordSessionRequest, request: Request):
+        """Sign in with a password."""
+
+        email = address_of(body.email)
+        by_client, by_address = password_limits
+        admit((by_client, client_of(request)), (by_address, email))
+
+        try:
+            check_strength(body.password)
+        except WeakPassword:
+            # No stored password has this length. Still one failure, and
+            # still counted above.
+            raise InvalidCredentials() from None
+
+        new = sign_in(
+            request.app.state.storage, email, body.password, settings.session_lifetime,
+            settings.admin_emails, open_sign_up=settings.open_sign_up,
+        )
+
+        return session_body(new, request, "password")
+
+    @app.put(PASSWORD_PATH, status_code=204)
+    def put_password(body: PasswordRequest, request: Request):
+        """Set a first password or replace one, for the session's account."""
+
+        principal: Principal = request.state.principal
+        check_strength(body.password)
+        admit((change_limit, principal.identity.email))
+        set_password(
+            request.app.state.storage,
+            bearer_token(request.headers.get("Authorization")),
+            principal.identity.email,
+            body.password,
+            body.current_password,
+        )
+        logger.info("password set request_id=%s", request.state.request_id)
+
+        return Response(status_code=204)
 
     @app.delete(CURRENT_SESSION_PATH, status_code=204)
     def sign_out(request: Request):

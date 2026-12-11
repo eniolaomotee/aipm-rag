@@ -356,7 +356,10 @@ def test_the_real_lookup_reads_stored_sessions(app_sessions):
 
 # --- Over HTTP: every route except /health and the sign-in routes -----------------
 
-SIGN_IN_ROUTES = {"/auth/links", "/auth/sessions", "/auth/sessions/current"}
+SIGN_IN_ROUTES = {
+    "/auth/links", "/auth/sessions", "/auth/sessions/current",
+    "/auth/register", "/auth/password-sessions",
+}
 
 
 def routes(http) -> list[tuple[str, str]]:
@@ -394,7 +397,7 @@ def test_every_other_route_refuses_a_request_without_a_token(http):
     assert {"/ask", "/ready", "/me", "/admin/invites", "/admin/invites/{invite_id}"} <= set(checked)
 
 
-def test_only_the_three_sign_in_routes_are_open_and_only_by_their_exact_paths(http):
+def test_only_the_sign_in_routes_are_open_and_only_by_their_exact_paths(http):
     open_paths = {
         path for method, path in routes(http)
         if http.request(method, path).status_code != 401
@@ -403,7 +406,8 @@ def test_only_the_three_sign_in_routes_are_open_and_only_by_their_exact_paths(ht
     assert open_paths == {"/health", *SIGN_IN_ROUTES}
 
     for path in ("/auth", "/auth/", "/auth/links/", "/auth/links/x", "/auth/sessions/other",
-                 "//auth/links", "/auth/invites", "/AUTH/LINKS"):
+                 "//auth/links", "/auth/invites", "/AUTH/LINKS", "/auth/register/",
+                 "/auth/password-sessions/x", "/auth/password"):
         assert http.post(path, json={"email": STUDENT}).status_code == 401, path
 
 
@@ -566,7 +570,8 @@ def test_me_says_who_the_session_belongs_to(http):
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"id", "email", "name", "role"}
+    assert set(body) == {"id", "email", "name", "role", "has_password"}
+    assert body["has_password"] is False
     assert body["email"] == STUDENT
     assert body["name"] is None
     assert body["role"] == "student"

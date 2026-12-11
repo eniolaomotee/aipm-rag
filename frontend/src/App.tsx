@@ -5,7 +5,7 @@ import { AnswerView } from './components/AnswerView';
 import { Composer } from './components/Composer';
 import { MockNotice } from './components/MockNotice';
 import { PageFrame } from './components/PageFrame';
-import { BackendBanner, EmptyState, ErrorState, LoadingState, PreparingBanner } from './components/States';
+import { BackendBanner, EmptyState, ErrorState, LoadingState } from './components/States';
 import { useAssistant, type Entry } from './hooks/useAssistant';
 import { useBackendHealth } from './hooks/useBackendHealth';
 
@@ -32,7 +32,7 @@ export function App({ client, account, resume, onConversation }: AppProps) {
   useEffect(() => {
     onConversation?.(conversationId);
   }, [conversationId, answered, onConversation]);
-  const { health, problem, detail, checking, alive, check } = useBackendHealth(client);
+  const { health, problem, detail, checking, check } = useBackendHealth(client);
   const [draft, setDraft] = useState('');
   const resultHeading = useRef<HTMLHeadingElement>(null);
 
@@ -81,7 +81,6 @@ export function App({ client, account, resume, onConversation }: AppProps) {
       {/* Up, and loading its model: a wait, said neutrally. Not a failure.
           On the first check or a later one; while the failure banner is up,
           that banner's own "Checking…" says a check is running. */}
-      {checking && alive && health !== 'unavailable' && <PreparingBanner />}
       {health === 'unavailable' && (
         <BackendBanner problem={problem} detail={detail} checking={checking} onCheck={() => void check()} />
       )}

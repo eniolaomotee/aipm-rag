@@ -1,6 +1,7 @@
 import {
   AssistantApiError,
   type AdminFeedback,
+  type AdminMetrics,
   type AssistantAnswer,
   type Conversation,
   type ConversationDetail,
@@ -12,10 +13,12 @@ import {
   type Page,
   type Progress,
   type Rating,
+  type RatingTotals,
   type Role,
   type Session,
   type Source,
   type Stage,
+  type TimingSummary,
   type User,
 } from './types';
 
@@ -303,4 +306,98 @@ export function parseProgress(event: string, data: unknown): Progress | null {
   // `attempt` starts at 1; a backend that leaves it out means the first.
   const attempt = value.attempt === undefined ? 1 : whole(value, 'attempt');
   return { kind: 'stage', stage: value.stage as Stage, attempt };
+}
+
+// ---------------------------------------------------------------------------
+// Admin metrics
+// ---------------------------------------------------------------------------
+
+/** A count or a duration: a finite number that is not negative. Anything else is "not reported". */
+function amount(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/** The numeric entries of an object of counts; the rest are dropped. */
+function counts(value: unknown): Record<string, number> {
+  const found: Record<string, number> = {};
+  if (!isRecord(value)) return found;
+
+  for (const [key, entry] of Object.entries(value)) {
+    const count = amount(entry);
+    if (count !== null) found[key] = count;
+  }
+  return found;
+}
+
+function ratingTotals(value: unknown): RatingTotals | null {
+  if (!isRecord(value)) return null;
+  const up = amount(value.up);
+  const down = amount(value.down);
+  if (up === null || down === null) return null;
+
+  const share = amount(value.down_share);
+  return { up, down, down_share: share !== null && share <= 1 ? share : null };
+}
+
+/**
+ * Read `GET /admin/metrics`. Lenient on purpose: the backend says it may add
+ * keys and leaves out what it could not work out, and a page of figures that
+ * shows what it has is more use than one that refuses over a missing part.
+ * A part that is absent or malformed becomes null or empty, never zero.
+ */
+export function parseAdminMetrics(value: unknown): AdminMetrics {
+  const body = record(value, 'The metrics');
+
+  const answers = isRecord(body.answers) ? body.answers : null;
+  const total = amount(answers?.total);
+
+  const cache = isRecord(body.cache) ? body.cache : null;
+  const hit = amount(cache?.hit);
+  const miss = amount(cache?.miss);
+
+  const queue = isRecord(body.queue) ? body.queue : null;
+  const answering = amount(queue?.answering);
+  const waiting = amount(queue?.waiting);
+
+  const timings: Record<string, TimingSummary> = {};
+  if (isRecord(body.timings)) {
+    for (const [stage, entry] of Object.entries(body.timings)) {
+      if (!isRecord(entry)) continue;
+      const count = amount(entry.count);
+      const median = amount(entry.median_ms);
+      const p95 = amount(entry.p95_ms);
+      const max = amount(entry.max_ms);
+      if (count === null || median === null || p95 === null || max === null) continue;
+      timings[stage] = { count, median_ms: median, p95_ms: p95, max_ms: max };
+    }
+  }
+
+  const feedback = ratingTotals(body.feedback);
+
+  return {
+    uptime_s: amount(body.uptime_s),
+    answers:
+      total === null
+        ? null
+        : { total, declined: amount(answers?.declined) ?? 0, follow_ups: amount(answers?.follow_ups) ?? 0 },
+    cache:
+      hit === null || miss === null
+        ? null
+        : {
+            hit,
+            miss,
+            off: amount(cache?.off) ?? 0,
+            entries: amount(cache?.entries),
+            given_from_entries: amount(cache?.given_from_entries),
+          },
+    errors: counts(body.errors),
+    model_failures: counts(body.model_failures),
+    left_the_queue: amount(body.left_the_queue),
+    timings,
+    queue:
+      answering === null || waiting === null
+        ? null
+        : { answering, waiting, max_concurrent: amount(queue?.max_concurrent), max_waiting: amount(queue?.max_waiting) },
+    feedback: feedback && { ...feedback, last_7_days: ratingTotals((body.feedback as Record<string, unknown>).last_7_days) },
+  };
 }

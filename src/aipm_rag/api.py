@@ -93,6 +93,10 @@ from aipm_rag.auth import (
     Unauthenticated,
 )
 from aipm_rag.sign_in_email import EmailSender, sender_from_env
+from aipm_rag.password_store import InvalidCredentials, has_password
+from aipm_rag.passwords import MAX_LENGTH as PASSWORD_MAX_LENGTH
+from aipm_rag.passwords import MIN_LENGTH as PASSWORD_MIN_LENGTH
+from aipm_rag.passwords import WeakPassword
 from aipm_rag.sign_in_store import InvalidLink, InviteExists, InviteNotFound
 from aipm_rag.database import create_session_factory
 from aipm_rag.followup import Turn, answer_in_conversation, check_before_answering
@@ -185,6 +189,7 @@ class MeResponse(BaseModel):
     email: str
     name: str | None
     role: str
+    has_password: bool
 
 
 class ErrorDetail(BaseModel):
@@ -212,6 +217,9 @@ _FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
     # accepted is not the caller's to know.
     (Unauthenticated, 401, "unauthenticated", "Sign in to use the assistant."),
     (InvalidLink, 401, "invalid_link", "This sign-in link cannot be used. Ask for a new one."),
+    (InvalidCredentials, 401, "invalid_credentials", "The email address or password is not right."),
+    (WeakPassword, 422, "weak_password",
+     f"password: use {PASSWORD_MIN_LENGTH} to {PASSWORD_MAX_LENGTH} characters"),
     (Forbidden, 403, "forbidden", "This account may not do this."),
     (InviteExists, 409, "invite_exists", "This address is already invited."),
     (InviteNotFound, 404, "invite_not_found", "No such invite."),
@@ -282,7 +290,7 @@ def _error_response(
     if code == "unauthenticated":
         headers["WWW-Authenticate"] = "Bearer"
 
-    if code == "invalid_link":
+    if code in ("invalid_link", "invalid_credentials"):
         # A refused link must not be remembered by anything in between.
         headers["Cache-Control"] = "no-store"
 
@@ -742,6 +750,8 @@ def create_app(
     @app.exception_handler(InvalidCursor)
     @app.exception_handler(RetrievalError)
     @app.exception_handler(InvalidLink)
+    @app.exception_handler(InvalidCredentials)
+    @app.exception_handler(WeakPassword)
     @app.exception_handler(InviteExists)
     @app.exception_handler(InviteNotFound)
     @app.exception_handler(InvalidEmail)
@@ -1135,6 +1145,8 @@ def create_app(
 
         try:
             user = remember_user(request.app.state.storage, principal.identity)
+            # With sign-in disabled there are no passwords to have.
+            password = auth.enforced and has_password(request.app.state.storage, user.email)
         except StorageUnavailable as error:
             status, code, message = describe_failure(error)
             logger.warning(
@@ -1143,7 +1155,10 @@ def create_app(
             )
             return _error_response(request, status, code, message)
 
-        return {"id": str(user.id), "email": user.email, "name": user.name, "role": principal.role}
+        return {
+            "id": str(user.id), "email": user.email, "name": user.name, "role": principal.role,
+            "has_password": password,
+        }
 
     @app.get("/health")
     def health():
