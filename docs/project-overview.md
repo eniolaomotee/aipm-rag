@@ -16,7 +16,7 @@ The team task board mentions `PM_Assistant.py`, Streamlit and a local Ollama mod
 |---|---|
 | `PM_Assistant.py` | the API in `src/aipm_rag/` |
 | a Streamlit view | a page in `frontend/` (React) |
-| Ollama tool calling with `gemma4:e4b` | tool calling through the model provider in `src/aipm_rag/model_provider.py` (see open decision 1) |
+| Ollama tool calling with `gemma4:e4b` | tool calling through the model provider in `src/aipm_rag/model_provider.py`, served by Azure OpenAI (see Decisions made) |
 | "the existing Google Calendar tool" | does not exist here; it would be a new connector |
 
 ## What exists today
@@ -71,15 +71,21 @@ These are what keep six people's work fitting together. The working method (bran
 6. **Document answers keep their sources.** Tools add abilities; they do not replace the checked citations.
 7. **No real service in tests.** CI has no credentials. Every connector has a fake.
 
+## Decisions made
+
+| Date | Decision |
+|---|---|
+| 2026-12-11 | **The demo model is Azure OpenAI**, paid from the owner's Azure for Students credit, through the existing OpenAI-style provider. Not connected or tested yet: it needs a model deployment in the owner's Azure account, and one real question and one real tool call must pass before anyone relies on it. Until then, build and test against fakes. Nobody else needs a key. |
+| 2026-12-11 | Hosting stays on Railway. |
+
 ## Open decisions
 
 Nobody should build around these until the owner has decided. Each will be recorded here.
 
-1. **Which model serves the demo.** Tool calling needs a hosted model that does it reliably; a small local model does not, and nothing is connected now. Candidates: Claude (worked on 11 December; paid), Azure OpenAI on the student credit (untried). This blocks tasks 1 to 3 and 7 to 8 from being tried for real.
-2. **Hermes Agent or our own scheduler.** The three automations can be scheduled jobs in our own API. Hermes is unproven for us. Proposal: try Hermes for one day; if it is not running by then, build the jobs in the API.
-3. **Where a user's Jira token comes from.** A personal API token pasted into an account page (simple, enough for a demo) or OAuth (proper, slower to build). Proposal: API token.
-4. **The second connector.** GitHub issues or Google Calendar.
-5. **Who else is on the team.** Two members have no task yet.
+1. **Hermes Agent or our own scheduler.** The three automations can be scheduled jobs in our own API. Hermes is unproven for us. Proposal: try Hermes for one day; if it is not running by then, build the jobs in the API.
+2. **Where a user's Jira token comes from.** A personal API token pasted into an account page (simple, enough for a demo) or OAuth (proper, slower to build). Proposal: API token.
+3. **The second connector.** GitHub issues or Google Calendar.
+4. **Who else is on the team.** Two members have no task yet.
 
 ## Not in scope for the demo
 
