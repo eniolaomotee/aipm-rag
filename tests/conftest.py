@@ -92,6 +92,9 @@ def development_environment(monkeypatch, request):
         if name.startswith("AIPM_MODEL_"):
             monkeypatch.delenv(name, raising=False)
 
+    # General answers are off unless a test switches them on.
+    monkeypatch.delenv("AIPM_GENERAL_ANSWERS", raising=False)
+
     # The application database is always the test one, as the project's user.
     if request.module.__name__ != "test_app_role":
         monkeypatch.delenv("APP_DB_NAME", raising=False)

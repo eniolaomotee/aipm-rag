@@ -26,7 +26,9 @@ from aipm_generation import (
     generate_answer,
     is_valid_response,
 )
+from aipm_generation.clients import default_client
 from aipm_generation.prompt import context_budget_tokens, validate_question
+from aipm_rag import general_answer as general_answers
 from aipm_rag.retrieval.chunks import RetrievedChunk
 from aipm_rag.retrieval.pipeline import FROZEN_BASELINE, RetrievalPipeline
 from aipm_rag.serving import build_knowledge_pipeline
@@ -106,6 +108,10 @@ class AssistantAnswer:
     # References the model gave that match no retrieved chunk. Generation
     # discards them; they are listed so that it is visible when it happens.
     rejected_citations: tuple[str, ...] = ()
+    # What the answer rests on: "documents", "general_knowledge" (the
+    # documents did not cover the question and the model answered from what
+    # it knows, unchecked) or "none" (the fixed sentence).
+    basis: str = general_answers.BASIS_DOCUMENTS
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -259,8 +265,13 @@ def answer(
     config: GenerationConfig | None = None,
     client=None,
     generate: Callable[..., dict] = generate_answer,
+    general: bool | None = None,
 ) -> AssistantAnswer:
     """Answer `question` from the documents `pipeline` retrieves.
+
+    general:  whether a question the documents do not cover is answered from
+              the model's general knowledge, labelled as such. By default
+              read from `AIPM_GENERAL_ANSWERS`, which is off unless set.
 
     pipeline: anything with `retrieve(question, k)` returning ranked
               `RetrievedChunk` records; normally from `build_pm_assistant()`.
@@ -287,6 +298,12 @@ def answer(
 
     _require_approved_only(pipeline)
     config = _generation_config(config, question)
+
+    if general is None:
+        try:
+            general = general_answers.enabled()
+        except general_answers.GeneralAnswersConfigurationError as error:
+            raise AssistantConfigurationError(str(error)) from error
 
     # The question's length limit is a generation setting, so it is checked
     # once the settings are known to be valid. Still before retrieval.
@@ -328,15 +345,44 @@ def answer(
         )
 
     cited = _cited_ids(result, chunks_by_id)
+    retrieved = tuple(chunk.chunk_id for chunk in chunks)
+
+    declined, why = result["answer"], result["abstention_reason"]
+
+    if result["insufficient_evidence"] and general:
+        try:
+            own = general_answers.general_answer(question, config, client or default_client(config))
+        except general_answers.OutOfScope:
+            # Outside the assistant's subject: say what it is for.
+            # Nothing about the documents is said: that is not why.
+            own, declined, why = None, general_answers.OUT_OF_SCOPE, None
+
+        if own is not None:
+            # Not from the documents, and it says so: no sources, a fixed
+            # notice, and a basis a client can show differently.
+            return AssistantAnswer(
+                answer=own,
+                sources=(),
+                insufficient_context=True,
+                evidence_level=result["evidence_level"],
+                limitation=general_answers.NOTICE,
+                retrieved_chunk_ids=retrieved,
+                basis=general_answers.BASIS_GENERAL,
+            )
 
     return AssistantAnswer(
-        answer=result["answer"],
+        answer=declined,
         sources=tuple(to_source(chunks_by_id[chunk_id]) for chunk_id in cited),
         insufficient_context=result["insufficient_evidence"],
         evidence_level=result["evidence_level"],
-        limitation=result["abstention_reason"],
-        retrieved_chunk_ids=tuple(chunk.chunk_id for chunk in chunks),
+        limitation=why,
+        retrieved_chunk_ids=retrieved,
         rejected_citations=tuple(
             str(reference) for reference in result["meta"].get("dropped_citations", [])
+        ),
+        basis=(
+            general_answers.BASIS_NONE
+            if result["insufficient_evidence"]
+            else general_answers.BASIS_DOCUMENTS
         ),
     )

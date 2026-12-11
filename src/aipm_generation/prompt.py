@@ -34,6 +34,8 @@ Rules:
 8. The answer and abstention_reason are read by a student who cannot see the context. In them, never
    mention a chunk, a chunk id, a tag or "the context", and never put an id in brackets. Say "the documents"
    instead. The ids go in citations and nowhere else.
+9. Write in answer only what the documents do support, and start with it. Do not open by saying what the
+   documents lack ("The documents do not state ..."). What is not covered goes in abstention_reason only.
 
 Output format: reply with ONE JSON object and nothing else:
 {"evidence_level": "sufficient" | "partial" | "none",
