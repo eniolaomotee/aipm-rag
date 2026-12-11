@@ -2694,6 +2694,82 @@ a:hover {
   letter-spacing: -0.03em;
 }
 
+/* The headline changes every few seconds. Every line sits in the same cell, so the
+   block is as tall as the tallest and nothing below it moves. */
+.headline {
+  display: grid;
+}
+
+.headline__line {
+  grid-area: 1 / 1;
+  text-wrap: balance;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 260ms ease-out,
+    visibility 0s 260ms;
+}
+
+.headline__line.is-on {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0s;
+}
+
+.headline__word {
+  display: inline-block;
+  white-space: pre;
+}
+
+.headline__line.is-on .headline__word {
+  animation: word 700ms var(--ease-expo) both;
+}
+
+/* The panel's text arrives in order on load. */
+.gate__brand,
+.gate__lede,
+.gate__points li {
+  animation: rise 700ms var(--ease-expo) both;
+}
+
+.gate__lede {
+  animation-delay: 420ms;
+}
+
+.gate__points li:nth-child(1) {
+  animation-delay: 520ms;
+}
+
+.gate__points li:nth-child(2) {
+  animation-delay: 600ms;
+}
+
+.gate__points li:nth-child(3) {
+  animation-delay: 680ms;
+}
+
+/* The point that goes with the headline now showing. */
+.gate__points li {
+  transition: color 400ms ease-out;
+}
+
+.gate__points .icon {
+  transition:
+    background-color 400ms ease-out,
+    color 400ms ease-out,
+    transform 400ms var(--ease-expo);
+}
+
+.gate__points li.is-on {
+  color: var(--on-side);
+}
+
+.gate__points li.is-on .icon {
+  background: var(--on-side);
+  color: var(--side);
+  transform: scale(1.12);
+}
+
 .gate__lede {
   max-width: 32rem;
   font-size: var(--text-md);
