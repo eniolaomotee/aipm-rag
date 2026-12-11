@@ -252,3 +252,93 @@ def test_echoed_delimiters_are_normalised(chunks, ref):
 def test_prompt_does_not_show_a_tag_as_citation_example():
     from aipm_generation.prompt import SYSTEM_PROMPT
     assert '"citations": ["<chunk id>"' not in SYSTEM_PROMPT
+
+
+# --- no chunk bookkeeping in what a student reads -------------------------------------------
+
+import re  # noqa: E402
+
+from aipm_generation.wording import mentions_chunks, without_chunk_mentions  # noqa: E402
+
+WRITTEN_BY_MODELS = [
+    "A charter authorises the project (chunk 1).",
+    "A charter authorises the project [chunk 1] and lists risks [Chunk 2, chunk 1].",
+    "According to chunk 1, the sponsor signs. Chunk 2 states that risks are listed.",
+    "Chunks 1 and 2 describe this; see chunk id=1 and chunk_id: 2.",
+    "The register lists risks [1][2], with owners [1, 2].",
+    'As <chunk id="1"> says, risks have owners </chunk>.',
+    "It is covered (see chunks 1, 2 and 2), and elsewhere (source: chunk #1).",
+    "Stakeholders are listed (chunk 1, chunk 2); risks follow (chunks 1-2).",
+    "This comes from chunk 1's table and from the chunk IDs 1 and 2.",
+    "CHUNK 1 says nothing about cost【2】.",
+    "Per chunk 1 and chunk 2, the charter is signed.",
+    "The charter is signed.\n\n- Sponsor (chunk 1)\n- Risks (chunk 2)",
+    "Le registre liste les risques (chunk 2).",
+]
+
+
+@pytest.mark.parametrize("written", WRITTEN_BY_MODELS)
+def test_no_reference_to_a_chunk_survives_in_the_text(written):
+    cleaned, removed = without_chunk_mentions(written, ["1", "2"])
+
+    assert removed > 0
+    assert not mentions_chunks(cleaned)
+    assert "chunk" not in cleaned.lower()
+    assert not re.search(r"[\[【]\s*\d", cleaned) and "()" not in cleaned and "  " not in cleaned
+    assert not re.search(r"\s[,.;:]", cleaned)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "Break the work into chunks of two weeks.",
+        "In 2024 [3] projects were reviewed.",          # 3 is not a passage that was supplied
+        "The sponsor signs the charter (see section 2).",
+        "Risk = probability [1-5] x impact.",
+    ],
+)
+def test_text_that_only_looks_similar_is_left_alone(written):
+    assert without_chunk_mentions(written, ["1", "2"]) == (written, 0)
+
+
+def test_the_words_around_a_removed_reference_still_read(chunks):
+    cleaned, _ = without_chunk_mentions(
+        "According to chunk 1, the sponsor signs. Chunks 1 and 2 agree. The provided chunks say no more.", ["1", "2"]
+    )
+
+    assert cleaned == (
+        "According to one of the documents, the sponsor signs. The documents agree. "
+        "The provided passages say no more."
+    )
+
+
+def test_an_answer_never_reaches_the_student_with_a_chunk_reference(chunks):
+    client = FakeClient(model_reply(answer="A charter authorises a project (chunk 1). See also [1]."))
+    result = ask(client, chunks)
+
+    assert result["answer"] == "A charter authorises a project. See also."
+    assert [c["chunk_id"] for c in result["citations"]] == [1]      # the source is still shown
+    assert result["meta"]["chunk_mentions_removed"] == 2
+
+
+def test_the_limitation_text_is_cleaned_too(chunks):
+    client = FakeClient(model_reply("partial", "A charter authorises a project.", reason="Chunk 2 does not cover budgets."))
+
+    assert ask(client, chunks)["abstention_reason"] == "One of the documents does not cover budgets."
+
+    client = FakeClient(model_reply("none", "", citations=(), reason="Nothing in chunks 1 and 2 covers this."))
+
+    assert ask(client, chunks)["abstention_reason"] == "Nothing in the documents covers this."
+
+
+def test_an_answer_that_is_only_references_is_asked_for_again(chunks):
+    client = FakeClient(model_reply(answer="(chunk 1)"), model_reply(answer="A charter authorises a project."))
+
+    assert ask(client, chunks)["answer"] == "A charter authorises a project."
+    assert len(client.calls) == 2
+
+
+def test_the_prompt_tells_the_model_to_keep_chunks_out_of_the_answer():
+    from aipm_generation.prompt import SYSTEM_PROMPT
+
+    assert "never\n   mention a chunk" in SYSTEM_PROMPT

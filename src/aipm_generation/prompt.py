@@ -31,6 +31,9 @@ Rules:
 6. Separate what the documents state directly from your own interpretation. Mark interpretation clearly
    (for example "This suggests ...").
 7. Be clear, concise and accurate. Answer in the language of the question.
+8. The answer and abstention_reason are read by a student who cannot see the context. In them, never
+   mention a chunk, a chunk id, a tag or "the context", and never put an id in brackets. Say "the documents"
+   instead. The ids go in citations and nowhere else.
 
 Output format: reply with ONE JSON object and nothing else:
 {"evidence_level": "sufficient" | "partial" | "none",

@@ -10,6 +10,7 @@ from .parsing import OutputError, ParsedOutput, parse_model_output
 from .prompt import (build_messages, context_budget_tokens, normalize_context, retry_feedback, select_context,
                      validate_question)
 from .schema import MODEL_OUTPUT_SCHEMA
+from .wording import without_chunk_mentions
 
 PARTIAL_DEFAULT_REASON = "Part of the question is not covered by the available documents."
 
@@ -104,14 +105,26 @@ def _finalize(parsed: ParsedOutput, used: list, config: GenerationConfig, meta: 
     """Enforce the contract on a parsed model output: citations must be real, abstentions must be clean."""
     supplied = {chunk.key: chunk for chunk in used}
 
+    # A student never sees a chunk: whatever the model wrote, its references
+    # to them leave the text. The sources come from `citations`, checked below.
+    answer, in_answer = without_chunk_mentions(parsed.answer, supplied)
+    said_reason, in_reason = without_chunk_mentions(parsed.reason, supplied)
+
+    if in_answer or in_reason:
+        meta["chunk_mentions_removed"] = in_answer + in_reason
+        meta["warnings"].append(f"{in_answer + in_reason} reference(s) to chunks removed from the text")
+
     if parsed.evidence_level == "none":
         # Never pass through whatever the model wrote: it may be an answer from general knowledge.
         meta["abstention_code"] = "model_abstained"
-        reason = parsed.reason or "The documents do not contain the information needed."
+        reason = said_reason or "The documents do not contain the information needed."
         return _abstention(config, reason, meta)
 
     if not parsed.answer:
         raise OutputError("the answer is empty while evidence_level is not 'none'")
+
+    if not answer:
+        raise OutputError("the answer is only references to chunks: write the answer itself in `answer`")
 
     cited, dropped = [], []
     for reference in parsed.citations:
@@ -127,12 +140,12 @@ def _finalize(parsed: ParsedOutput, used: list, config: GenerationConfig, meta: 
 
     reason = None
     if parsed.evidence_level == "partial":
-        reason = parsed.reason or PARTIAL_DEFAULT_REASON
-        if not parsed.reason:
+        reason = said_reason or PARTIAL_DEFAULT_REASON
+        if not said_reason:
             meta["warnings"].append("partial answer without an explanation; a default one was added")
 
     return {
-        "answer": parsed.answer,
+        "answer": answer,
         "citations": [{"chunk_id": chunk.original_id} for chunk in cited],
         "insufficient_evidence": False,
         "evidence_level": parsed.evidence_level,

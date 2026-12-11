@@ -179,6 +179,17 @@ What this guarantees is that a source is a real chunk that was retrieved for thi
 
 Chunk IDs belong to one ingestion of the corpus. A stored answer's `chunk_id` values stop being meaningful if the corpus is ingested again; `document_id`, `page` and `chunk_index` remain.
 
+### No chunk references in the text
+
+The model is given passages as numbered chunks and cites them by id in a separate field. A student never sees a chunk, so a reference to one in the answer ("(chunk 11)", "According to chunk 11, ...", "[11]") is noise. Two things keep them out:
+
+- The system prompt tells the model not to mention chunks, ids, tags or "the context" in the answer or the limitation, and to say "the documents".
+- Whatever the model writes, `aipm_generation.wording.without_chunk_mentions` removes such references from the answer and the limitation before anything is returned, stored or cached. Bracketed and parenthesised references are deleted; a reference used as a noun becomes "the documents" or "one of the documents". A bare bracketed number is removed only when it is the id of a passage that was supplied. An answer that is nothing but references is asked for again. The number removed is logged in the answer's `meta`.
+
+The sources shown with an answer come from the checked citations and are not affected.
+
+This is pattern matching, so it has limits: a phrasing it does not know could get through, the sentence left behind can read a little oddly, and an answer that legitimately needed the words "chunk 3" would lose them. The system prompt changed for this, so its hash differs from the one in earlier evaluation runs, and cached answers from before are no longer served.
+
 ## When there is not enough evidence
 
 | Situation | Result |
