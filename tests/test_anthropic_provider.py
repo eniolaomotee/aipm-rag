@@ -200,6 +200,26 @@ def test_the_request_carries_the_system_text_the_question_and_the_answer_schema(
     assert (reply.text, reply.prompt_tokens, reply.output_tokens) == (REPLY, 812, 64)
 
 
+def test_a_schema_that_leaves_objects_open_is_closed_for_claude_and_not_changed(sdk, key):
+    # The step that rewrites a follow-up question sends this schema. Anthropic
+    # answers 400 unless every object sets additionalProperties to false.
+    from aipm_rag.followup import REWRITE_SCHEMA
+
+    before = repr(REWRITE_SCHEMA)
+    assert "additionalProperties" not in REWRITE_SCHEMA
+
+    nested = {"type": "object", "properties": {"rows": {"type": "array", "items": {"type": "object", "properties": {}}}}}
+
+    for schema in (REWRITE_SCHEMA, nested):
+        client_for(sdk, key).complete_json(MESSAGES, schema, GenerationConfig())
+
+    sent, sent_nested = (request["output_config"]["format"]["schema"] for request in sdk.requests)
+    assert sent == {**REWRITE_SCHEMA, "additionalProperties": False}
+    assert sent_nested["additionalProperties"] is False
+    assert sent_nested["properties"]["rows"]["items"]["additionalProperties"] is False
+    assert repr(REWRITE_SCHEMA) == before
+
+
 def test_no_sampling_setting_is_sent_because_claude_refuses_them(sdk, key):
     client_for(sdk, key).complete_json(MESSAGES, MODEL_OUTPUT_SCHEMA, GenerationConfig(seed=7))
 
