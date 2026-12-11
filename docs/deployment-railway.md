@@ -69,7 +69,7 @@ On `api`:
 | `AIPM_API_SHARED_STATE` | `database` |
 | `PORT` | `8000`: where Railway's health check calls the API. The API listens on 8000 whatever this says |
 | `FORWARDED_ALLOW_IPS` | `*`: the API has no public address, so only the `web` service can reach it |
-| `AIPM_MODEL_*` | the hosted provider ([model-provider.md](model-provider.md)); until they are set, questions answer `model_unavailable` |
+| `AIPM_MODEL_PROVIDER`, `AIPM_MODEL_NAME`, `AIPM_MODEL_API_KEY`, `AIPM_MODEL_ALLOW_EXTERNAL` | the hosted provider ([model-provider.md](model-provider.md)), for example `anthropic`, `claude-haiku-5-5`, the key and `yes`. Until they are set, questions answer `model_unavailable` |
 
 On `web`:
 

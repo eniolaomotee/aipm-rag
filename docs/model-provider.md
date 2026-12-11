@@ -2,14 +2,28 @@
 
 The model is a setting. The answer path is the same whichever model is behind it: the same prompt, the same answer schema, the same citation check and the same rule for declining, all of which run in this backend and not at the provider.
 
-Status: built and tested against a stand-in provider on the test machine that speaks the same HTTP API. **No hosted provider has been called**, and the generation evaluation has only been run on Gemma through Ollama. Before a hosted model answers students, run the evaluation against it (below) and compare.
+Status: the OpenAI-compatible client is built and tested against a stand-in provider on the test machine. **Claude through the Anthropic API has answered real questions**: on 2026-12-11, on a development machine with `claude-haiku-5-5`, a question the documents cover was answered in about 7 seconds with four checked sources, and a question they do not cover was declined. That is two questions, not an evaluation: the generation evaluation has only been run on Gemma through Ollama. Before relying on a hosted model's answers, run the evaluation against it (below) and compare.
 
-## The two providers
+## The three providers
 
 | `AIPM_MODEL_PROVIDER` | What answers |
 |---|---|
 | `ollama` (default) | A model served by Ollama, on this machine or one beside it. Unchanged: `AIPM_GEN_MODEL`, `AIPM_GEN_HOST` and the rest of `AIPM_GEN_*`. |
+| `anthropic` | Claude, through the Anthropic API and Anthropic's own SDK. |
 | `openai` | Any service with an OpenAI-compatible chat API (`POST <base>/chat/completions`). Most hosted model services offer one, and so do self-hosted servers such as vLLM and llama.cpp, so changing provider is a change of the settings below. |
+
+## Settings for `anthropic`
+
+| Variable | Meaning |
+|---|---|
+| `AIPM_MODEL_NAME` | The Claude model, for example `claude-haiku-5-5`. Required. |
+| `AIPM_MODEL_API_KEY` | The Anthropic API key. Required. Never logged, never in an error. |
+| `AIPM_MODEL_EFFORT` | `low`, `medium` (default), `high`, `xhigh` or `max`: how much Claude works on an answer. More costs more and takes longer. |
+| `AIPM_MODEL_ALLOW_EXTERNAL` | Must be `yes`. See below. |
+
+There is no address to set. The system part of the prompt is sent as the request's system text, and the answer schema as a structured output format, so the reply is JSON that follows it. Current Claude models refuse `temperature`, `top_p` and a seed, so none of the sampling settings is sent, and answers cannot be made repeatable with a seed. Claude's reasoning counts towards its reply limit, so the request allows 8,000 tokens and not `max_output_tokens`; the answer's length is governed by the prompt. A reply that Claude declined or that was cut short is treated as the model being unavailable, never passed on as an answer.
+
+`/ready` looks the model up, which costs nothing. It shows that the key and the model name are right, not that the account has credit.
 
 ## Settings for `openai`
 
@@ -31,7 +45,7 @@ Optional. When the first provider cannot answer, the same request goes to the se
 
 | Variable | Meaning |
 |---|---|
-| `AIPM_MODEL_FALLBACK_PROVIDER` | `openai` or `ollama`. Unset (the default) means no fallback, whatever else is set. |
+| `AIPM_MODEL_FALLBACK_PROVIDER` | `openai`, `anthropic` or `ollama`. Unset (the default) means no fallback, whatever else is set. |
 | `AIPM_MODEL_FALLBACK_BASE_URL`, `AIPM_MODEL_FALLBACK_NAME`, `AIPM_MODEL_FALLBACK_API_KEY`, `AIPM_MODEL_FALLBACK_JSON_MODE` | As for the first provider. For an `ollama` fallback only the name is used, and it is optional: without it the fallback is `AIPM_GEN_MODEL`. |
 | `AIPM_MODEL_FALLBACK_COOLDOWN_S` | Default `60`. How long the first provider is left alone after it failed. |
 
@@ -70,7 +84,8 @@ The run file records the model's name and the provider's host. Unlike an Ollama 
 
 ## Known limits
 
-- **No hosted provider has been called.** Providers differ in how strictly they follow the API: whether `json_schema` is supported, whether `seed` is honoured, whether usage is reported in a stream. `AIPM_MODEL_JSON_MODE=object` is the first thing to try if a provider rejects the request.
+- **Claude has answered two real questions and has not been evaluated.** See Status.
+- **No OpenAI-compatible hosted provider has answered a question.** Two were tried on 2026-12-11 and both refused before answering: one for an account without API credit, one for an upstream rate limit on a free model. Providers differ in how strictly they follow the API: whether `json_schema` is supported, whether `seed` is honoured, whether usage is reported in a stream. `AIPM_MODEL_JSON_MODE=object` is the first thing to try if a provider rejects the request.
 - **Token counts are the provider's**, when it reports them, and the prompt budget is still estimated from characters.
 - **Which provider answered a given question is in the log, not in the answer** or the stored conversation.
 - **The rest period is in one process's memory.** With several workers ([workers.md](workers.md)) each learns separately that a provider is down.
