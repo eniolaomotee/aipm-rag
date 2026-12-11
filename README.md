@@ -110,6 +110,10 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_gemma.py -v -s   # opt-in: needs
 
 The evaluation dataset labels chunks of one specific book by database ID, so the benchmark only reproduces with that book ingested first into an empty database.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). `main` is protected: every change is a pull request that passes CI and is approved by the owner, because merging to `main` deploys to the live site.
+
 ## Documentation
 
 **Start with [docs/project-overview.md](docs/project-overview.md)**: what exists, what the team is building for the demo, and the decisions still open.
