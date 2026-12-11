@@ -67,6 +67,7 @@ On `api`:
 | `AIPM_EMAIL_MODE` | `brevo` |
 | `AIPM_BREVO_API_KEY`, `AIPM_EMAIL_FROM` | the Brevo key, and a sender verified in Brevo |
 | `AIPM_API_SHARED_STATE` | `database` |
+| `PORT` | `8000`: where Railway's health check calls the API. The API listens on 8000 whatever this says |
 | `FORWARDED_ALLOW_IPS` | `*`: the API has no public address, so only the `web` service can reach it |
 | `AIPM_MODEL_*` | the hosted provider ([model-provider.md](model-provider.md)); until they are set, questions answer `model_unavailable` |
 
@@ -81,6 +82,12 @@ On `web`:
 
 Set secrets with `railway variable set NAME --stdin` so that they are not on the command line.
 
+## Health check on the API
+
+Set the `api` service's health check path to `/health` with a timeout of 300 seconds (service Settings, Deploy, Healthcheck Path). The API downloads its retrieval models at each start, which takes about a minute. Without the check Railway sends requests to the new copy before it listens, and every deployment gives about a minute of 502 answers; this was seen on 2026-12-11. With it, the old copy serves until the new one answers: a redeployment watched every two seconds showed no failed request.
+
+`railway environment edit --service-config … deploy.healthcheckPath` reported "No changes to apply" with CLI 5.58.0; the dashboard, or the `serviceInstanceUpdate` mutation of Railway's API, sets it.
+
 ## Deploying
 
 ```
@@ -94,6 +101,7 @@ Then open the address, create an account or ask for a link, and check History, L
 ## Known limits
 
 - **Deployed once, by hand.** See Status for what was and was not checked. In the first deployment the API service is named `aipm-rag`, not `api`; `API_UPSTREAM` names whichever it is.
+- **Both services are connected to the repository and redeploy on every push to `main`**, the API included when only the page changed. Connect one with `railway service source connect --repo <owner>/<repo> --branch main --service <name>`.
 - **A push to `main` redeploys a service that is connected to the repository.** `main` must contain the Brevo sender and these files before that happens, or the new deployment cannot start with `AIPM_EMAIL_MODE=brevo`.
 - **The caller's address is believed from `X-Real-IP`.** That is right only while the `web` service is reachable through Railway's edge alone, and while the edge sets that header itself. If either changed, the per-client sign-in limits could be evaded or shared.
 - **The retrieval models are downloaded at every start**, about a minute, because no volume is attached: a Railway volume is mounted for root and the API does not run as root.
