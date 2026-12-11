@@ -1,0 +1,99 @@
+# Deploying on Railway
+
+Status: **written, not yet run.** The page image builds with the Railway proxy configuration and serves the page locally. No Railway project exists yet: creating one was refused on 2026-12-11 because the account's trial had expired and no plan was chosen. Everything below "Services" is therefore untested on Railway itself. Expect corrections on the first deployment, and record them here.
+
+The single-server way, with Docker Compose, is in [deployment.md](deployment.md). The images are the same ones.
+
+## What is different on Railway
+
+| | One server (Compose) | Railway |
+|---|---|---|
+| HTTPS | Caddy obtains the certificate | Railway terminates HTTPS; Caddy serves plain HTTP on `PORT` |
+| The API's address | `api:8000` | `api.railway.internal:8000`, on the project's private network |
+| The caller's address | Caddy sees it | Railway's edge passes it in `X-Real-IP` |
+| Sign-in email | SMTP | Brevo's HTTPS API: Railway allows SMTP only on its Pro plan |
+| The database | The `db` service | Railway's Postgres, which includes pgvector |
+| The model | `ollama` service or a provider | A hosted provider only |
+
+`deploy/Caddyfile.railway` holds the proxy's part of that. The API image is unchanged.
+
+## Plan and limits
+
+The API needs about 560 MB of memory (measured), so a plan that allows at least 1 GB per service: the 30-day trial or Hobby. The permanent Free plan allows 0.5 GB and is too small. The API image is 2.9 GB; the trial and Free plans allow 4 GB.
+
+## Services
+
+One project with three services:
+
+| Service | Built from | Public? |
+|---|---|---|
+| `Postgres` | Railway's database | No (a temporary public address while loading data) |
+| `api` | `deploy/Dockerfile.api` | No |
+| `web` | `deploy/Dockerfile.web` with `CADDYFILE=deploy/Caddyfile.railway` | Yes: the only public address |
+
+```
+railway init --name aipm-rag
+railway add --database postgres
+railway add --service api
+railway add --service web
+```
+
+## The database
+
+Railway's Postgres has one database and one all-powerful user. As on a single server, the API is given two least-privileged roles instead of that user, and two databases.
+
+1. Give the database a temporary public address (Settings, Networking, Public Access), and connect with `psql "$DATABASE_PUBLIC_URL"`.
+2. Create `aipm_rag_knowledge` and `aipm_rag_app`, and run `CREATE EXTENSION vector;` in `aipm_rag_knowledge`.
+3. Load the documents from a dump of the development machine's knowledge database, as in [deployment.md](deployment.md#3-load-the-documents): `pg_restore --no-owner -d <public address of aipm_rag_knowledge> knowledge.dump`.
+4. Create the application tables from a development machine, pointing the owner settings at the public address: `DB_HOST=… DB_PORT=… DB_USER=… DB_PASSWORD=… uv run alembic -c alembic_app.ini upgrade head`.
+5. Create the roles `aipm_serving` and `aipm_app` and their grants with the SQL of [deployment.md, step 5](deployment.md#5-create-the-apis-two-database-roles).
+6. Remove the public address again.
+
+## Variables
+
+On `api`:
+
+| Variable | Value |
+|---|---|
+| `RAILWAY_DOCKERFILE_PATH` | `deploy/Dockerfile.api` |
+| `AIPM_ENV` | `production` |
+| `DB_HOST`, `DB_PORT` | `${{Postgres.PGHOST}}`, `${{Postgres.PGPORT}}` |
+| `DB_NAME` | `aipm_rag_knowledge` |
+| `SERVING_DB_USER`, `SERVING_DB_PASSWORD` | the serving role |
+| `APP_DB_USER`, `APP_DB_PASSWORD` | the application role |
+| `AIPM_AUTH_MODE` | `open` or `invite` |
+| `AIPM_AUTH_ADMIN_EMAILS` | the admins' addresses |
+| `AIPM_AUTH_LINK_BASE_URL` | `https://<the web service's public address>/sign-in/verify` |
+| `AIPM_EMAIL_MODE` | `brevo` |
+| `AIPM_BREVO_API_KEY`, `AIPM_EMAIL_FROM` | the Brevo key, and a sender verified in Brevo |
+| `AIPM_API_SHARED_STATE` | `database` |
+| `FORWARDED_ALLOW_IPS` | `*`: the API has no public address, so only the `web` service can reach it |
+| `AIPM_MODEL_*` | the hosted provider ([model-provider.md](model-provider.md)); until they are set, questions answer `model_unavailable` |
+
+On `web`:
+
+| Variable | Value |
+|---|---|
+| `RAILWAY_DOCKERFILE_PATH` | `deploy/Dockerfile.web` |
+| `CADDYFILE` | `deploy/Caddyfile.railway` |
+| `API_UPSTREAM` | `${{api.RAILWAY_PRIVATE_DOMAIN}}:8000` |
+
+Set secrets with `railway variable set NAME --stdin` so that they are not on the command line.
+
+## Deploying
+
+```
+railway up --service api --detach
+railway up --service web --detach
+railway domain --service web
+```
+
+Then open the address, create an account or ask for a link, and check History, Library and Admin. `scripts.sign_in_check` and `scripts.password_check` run against it with `--url https://<address>/api`.
+
+## Known limits
+
+- **Not yet run.** See Status.
+- **The caller's address is believed from `X-Real-IP`.** That is right only while the `web` service is reachable through Railway's edge alone, and while the edge sets that header itself. If either changed, the per-client sign-in limits could be evaded or shared.
+- **The retrieval models are downloaded at every start**, about a minute, because no volume is attached: a Railway volume is mounted for root and the API does not run as root.
+- **No backups are set up.** `deploy/backup.sh` is written for the Compose stack.
+- **One API process.** More need the shared state that is already switched on, and more memory.
