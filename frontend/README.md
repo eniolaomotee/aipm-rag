@@ -42,7 +42,7 @@ Other commands:
 - **Answer.** The answer text, with a mark for the evidence level: supported, partly covered, or not in the documents.
 - **Partial answers.** What the documents do not cover is shown in a note under the answer.
 - **Not enough evidence.** Shown as a normal result, not as an error, with the reason and no sources.
-- **Sources.** One numbered citation per cited passage: document title, chunk ID, page, version, source type, collection, attribution and terms of use. Each field is shown only when the backend provides it.
+- **Sources.** One numbered citation per cited passage, kept discreet: the document title, and the page when there is one. Attribution and terms of use are folded behind "Attribution and terms", because some documents may only be used if their reference is kept. Chunk IDs, versions and collections are not shown.
 - **How the answer was found.** The retrieved chunk IDs, which of them were cited, and any reference the backend discarded.
 - **Loading.** Says the model can take minutes once ten seconds have passed.
 - **Errors.** A separate message for each kind of failure, with "Ask again" where repeating can help. A failure is never shown as "the documents do not cover this": only a 2xx response is ever read as an answer.

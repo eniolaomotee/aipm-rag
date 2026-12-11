@@ -14,43 +14,38 @@ function renderCitation(source: Parameters<typeof Citation>[0]['source']) {
 }
 
 describe('Citation', () => {
-  it('shows title, chunk ID, source type, page and version when all are provided', () => {
+  it('shows the title and the page, and none of the record-keeping', () => {
     const item = renderCitation(sufficientAnswer.sources[0]);
 
     expect(item).toHaveTextContent('Sample Charter Guide (mock data)');
-    expect(item).toHaveTextContent('chunk 9001');
-    expect(item).toHaveTextContent('General reference');
     expect(item).toHaveTextContent('Page/sheet 4');
-    expect(item).toHaveTextContent('version 2');
-  });
-
-  it('shows only the title and chunk ID when nothing else is provided', () => {
-    const item = renderCitation({ chunk_id: 12, document_title: 'A bare source' });
-
-    expect(item).toHaveTextContent('A bare source');
-    expect(item).toHaveTextContent('Reference: chunk 12');
+    expect(item).not.toHaveTextContent('chunk');
+    expect(item).not.toHaveTextContent('Reference');
     expect(item).not.toHaveTextContent('version');
-    expect(item).not.toHaveTextContent('Page');
-    expect(item).not.toHaveTextContent('Attribution');
-    expect(item).not.toHaveTextContent('None recorded');
-    expect(item).not.toHaveTextContent('undefined');
+    expect(item).not.toHaveTextContent('passage');
+    expect(item).not.toHaveTextContent('General reference');
   });
 
-  it('tells a missing page (null) apart from a page that was not sent', () => {
-    expect(renderCitation({ chunk_id: 1, document_title: 'Word file', page: null })).toHaveTextContent(
-      'No page reference',
-    );
+  it.each([
+    ['nothing else is provided', { chunk_id: 12, document_title: 'A bare source' }],
+    ['the document has no pages', { chunk_id: 13, document_title: 'A bare source', page: null }],
+  ])('shows only the title when %s', (_case, source) => {
+    expect(renderCitation(source)).toHaveTextContent(/^A bare source$/);
   });
 
-  it('says so when attribution is sent as empty, and shows an unknown source type as it is', () => {
-    const item = renderCitation({
-      chunk_id: 1,
-      document_title: 'Title',
-      source_type: 'something_new',
-      attribution: null,
-    });
+  it('keeps attribution and terms of use, folded away until asked for', () => {
+    const item = renderCitation(sufficientAnswer.sources[0]);
+    const more = item.querySelector('details')!;
 
-    expect(item).toHaveTextContent('something_new');
+    expect(more).not.toHaveAttribute('open');
+    expect(more.querySelector('summary')).toHaveTextContent('Attribution and terms');
+    expect(more).toHaveTextContent('Attribution');
+    expect(more).toHaveTextContent('Terms of use');
+  });
+
+  it('says so when attribution is sent as empty, and leaves out terms that were not sent', () => {
+    const item = renderCitation({ chunk_id: 1, document_title: 'Title', attribution: null });
+
     expect(item).toHaveTextContent('AttributionNone recorded');
     expect(item).not.toHaveTextContent('Terms of use');
   });

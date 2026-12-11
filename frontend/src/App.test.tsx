@@ -109,15 +109,13 @@ describe('asking', () => {
     const first = within(sources[0]);
     expect(first.getByRole('heading', { name: 'Sample Charter Guide (mock data)' })).toBeInTheDocument();
     expect(first.getByText(/Page\/sheet 4/)).toBeInTheDocument();
-    expect(first.getByText(/version 2/)).toBeInTheDocument();
-    expect(first.getByText(/General reference/)).toBeInTheDocument();
     expect(first.getByText(/© Example Institute, 2024/)).toBeInTheDocument();
     expect(first.getByText(/Free to share for teaching/)).toBeInTheDocument();
-    expect(first.getByText(/mock-charter-guide, chunk 9001/)).toBeInTheDocument();
+    expect(first.queryByText(/chunk 9001/)).not.toBeInTheDocument();
 
-    // A Word source has no page, and missing attribution is stated, not hidden.
+    // A Word source has no page, so none is shown; missing attribution is stated, not hidden.
     const second = within(sources[1]);
-    expect(second.getByText(/No page reference/)).toBeInTheDocument();
+    expect(second.queryByText(/page/i)).not.toBeInTheDocument();
     expect(second.getAllByText('None recorded')).toHaveLength(2);
   });
 
