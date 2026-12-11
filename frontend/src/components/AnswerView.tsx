@@ -1,4 +1,4 @@
-import { useRef, useState, useId } from 'react';
+import { useId } from 'react';
 import type { AssistantAnswer, EvidenceLevel, Feedback, Rating } from '../api/types';
 import type { RatingState } from '../hooks/useAssistant';
 import { EVIDENCE_LABELS, plural } from '../lib/format';
@@ -11,58 +11,6 @@ function EvidenceBadge({ level }: { level: EvidenceLevel }) {
       <span className="evidence__mark" aria-hidden="true" />
       {EVIDENCE_LABELS[level]}
     </p>
-  );
-}
-
-interface RetrievalDetailsProps {
-  question: string;
-  answer: AssistantAnswer;
-  onShowSource: (chunkId: number) => void;
-}
-
-function RetrievalDetails({ question, answer, onShowSource }: RetrievalDetailsProps) {
-  const cited = new Set(answer.sources.map((source) => source.chunk_id));
-  // For a follow-up the backend searches for a question that stands on its own.
-  const rewritten = answer.retrieval_query !== undefined && answer.retrieval_query.trim() !== question.trim();
-
-  return (
-    <details className="details">
-      <summary>How this answer was found</summary>
-
-      {rewritten && (
-        <p>
-          Your question was read together with the earlier ones in this conversation. The documents were searched for:{' '}
-          <q>{answer.retrieval_query}</q>
-        </p>
-      )}
-
-      <p>
-        {plural(answer.retrieved_chunk_ids.length, 'passage was', 'passages were')} retrieved from approved documents
-        and shown to the model; {answer.insufficient_context ? 'none were cited' : `${cited.size} cited`}.
-      </p>
-
-      {answer.retrieved_chunk_ids.length > 0 && (
-        <ul className="chunk-ids" aria-label="Retrieved passages, best match first">
-          {answer.retrieved_chunk_ids.map((id) => (
-            <li key={id}>
-              {cited.has(id) ? (
-                <button type="button" className="chunk-id chunk-id--cited" onClick={() => onShowSource(id)}>
-                  {id}
-                  <span className="visually-hidden"> (cited; show this source)</span>
-                </button>
-              ) : (
-                <span className="chunk-id">{id}</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <p className="muted">
-        A source is a passage that was retrieved for this question and shown to the model. Whether it supports each
-        sentence that relies on it is not checked automatically.
-      </p>
-    </details>
   );
 }
 
@@ -98,16 +46,6 @@ export function AnswerView({
 }: AnswerViewProps) {
   const sourcesId = useId();
   const declined = answer.insufficient_context;
-  const sourceList = useRef<HTMLOListElement>(null);
-  const [shown, setShown] = useState<number | null>(null);
-
-  /** Bring a cited passage's source into view and mark it. */
-  function showSource(chunkId: number) {
-    setShown(chunkId);
-    const card = sourceList.current?.querySelector<HTMLElement>(`[data-chunk-id="${chunkId}"]`);
-    card?.focus();
-    card?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
-  }
 
   const paragraphs = answer.answer.split(/\n{2,}/).filter((paragraph) => paragraph.trim());
 
@@ -165,10 +103,10 @@ export function AnswerView({
               type="button"
               className="result__open"
               // Named with its question, so that one turn's button can be told from another's.
-              aria-label={`Rate, copy or inspect this answer: ${question}`}
+              aria-label={`Rate or copy this answer: ${question}`}
               onClick={onOpen}
             >
-              Rate, copy or inspect this answer
+              Rate or copy this answer
             </button>
           )
         ) : (
@@ -181,8 +119,6 @@ export function AnswerView({
               // Only an answer stored in a conversation has a message to rate.
               onRate={answer.message_id ? onRate : undefined}
             />
-
-            <RetrievalDetails question={question} answer={answer} onShowSource={showSource} />
           </>
         )}
       </div>
@@ -192,9 +128,9 @@ export function AnswerView({
           <h3 id={sourcesId} className="eyebrow">
             {plural(answer.sources.length, 'source', 'sources')}
           </h3>
-          <ol className="sources" ref={sourceList}>
+          <ol className="sources">
             {answer.sources.map((source) => (
-              <Citation key={source.chunk_id} source={source} highlighted={shown === source.chunk_id} />
+              <Citation key={source.chunk_id} source={source} />
             ))}
           </ol>
         </aside>
