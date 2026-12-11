@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { declinedAnswer, partialAnswer, sufficientAnswer } from './api/mock/fixtures';
+import { declinedAnswer, generalAnswer, partialAnswer, sufficientAnswer } from './api/mock/fixtures';
 import {
   AssistantApiError,
   MAX_QUESTION_CHARS,
@@ -120,6 +120,31 @@ describe('asking', () => {
     expect(sources.getByText(/Free to share for teaching/)).toBeInTheDocument();
   });
 
+  it('shows the model’s own answer as an answer, with the notice that it is not from the documents', async () => {
+    const { client, answer } = controlledClient();
+    render(<App client={client} />);
+
+    await askQuestion('What is a stand-up meeting?');
+    answer(generalAnswer);
+
+    expect(await screen.findByText(/A stand-up is a short daily meeting/)).toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'This is general guidance. It does not come from your course documents, so check it against them.',
+    );
+    expect(screen.queryByRole('region', { name: 'Sources' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/chunk/i)).not.toBeInTheDocument();
+  });
+
+  it('still shows the notice when a general answer arrives without one', async () => {
+    const { client, answer } = controlledClient();
+    render(<App client={client} />);
+
+    await askQuestion('What is a stand-up meeting?');
+    answer({ ...generalAnswer, limitation: null });
+
+    expect(await screen.findByRole('note')).toHaveTextContent('This is general guidance.');
+  });
+
   it('moves focus to the question heading when the answer arrives', async () => {
     const { client, answer } = controlledClient();
     render(<App client={client} />);
@@ -168,7 +193,7 @@ describe('asking', () => {
     await askQuestion('What is the capital of Australia?');
     answer(declinedAnswer);
 
-    expect(await screen.findByRole('heading', { name: 'The documents don’t answer this' })).toBeInTheDocument();
+    expect(await screen.findByText(/do not contain enough information/)).toBeInTheDocument();
     expect(screen.queryByText('Not in the documents')).not.toBeInTheDocument();
     expect(screen.queryByText(declinedAnswer.limitation!)).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Sources' })).not.toBeInTheDocument();
@@ -203,7 +228,7 @@ describe('asking', () => {
     await user.clear(screen.getByLabelText('Your question'));
     await askQuestion('Second question');
     answer(declinedAnswer);
-    await screen.findByRole('heading', { name: 'The documents don’t answer this' });
+    await screen.findByText(/do not contain enough information/);
 
     // Both turns are on the page; the earlier one is taken in hand again.
     await user.click(screen.getByRole('button', { name: 'Rate or copy this answer: First question' }));
@@ -232,7 +257,7 @@ describe('failures', () => {
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByRole('heading', { name: title })).toBeInTheDocument();
     // A failure is never presented as "the documents do not cover this".
-    expect(screen.queryByRole('heading', { name: 'The documents don’t answer this' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/do not contain enough information/)).not.toBeInTheDocument();
 
     await user.click(within(alert).getByRole('button', { name: 'Ask again' }));
     expect(client.ask).toHaveBeenCalledTimes(2);
@@ -268,7 +293,7 @@ describe('failures', () => {
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByRole('heading', { name: title })).toBeInTheDocument();
     expect(within(alert).queryByRole('button', { name: /Ask again/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'The documents don’t answer this' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/do not contain enough information/)).not.toBeInTheDocument();
 
     // The backend's text is for whoever maintains the page: kept, but under
     // "Technical detail", not presented as something the asker should fix.

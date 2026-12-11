@@ -80,6 +80,20 @@ export const declinedAnswer: AssistantAnswer = {
   rejected_citations: [],
 };
 
+/** The model's own answer when the documents do not cover a project-management question. Unchecked. */
+export const generalAnswer: AssistantAnswer = {
+  basis: 'general_knowledge',
+  answer:
+    'A stand-up is a short daily meeting, usually fifteen minutes, where each person says what they finished, ' +
+    'what they will do next and what is in their way.\n\nIt is for keeping the team in step, not for solving problems on the spot.',
+  sources: [],
+  insufficient_context: true,
+  evidence_level: 'none',
+  limitation: 'This is general guidance. It does not come from your course documents, so check it against them.',
+  retrieved_chunk_ids: [9020, 9021],
+  rejected_citations: [],
+};
+
 /** What the mock answers to a follow-up, so a second turn reads differently from the first. */
 export const followUpAnswer: AssistantAnswer = {
   answer:

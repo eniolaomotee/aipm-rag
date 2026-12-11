@@ -28,7 +28,20 @@ export interface Source {
   usage_conditions?: string | null;
 }
 
+/** What an answer rests on: the documents, the model's own knowledge (unchecked), or nothing. */
+export type AnswerBasis = 'documents' | 'general_knowledge' | 'none';
+
+export const GENERAL_GUIDANCE_NOTICE =
+  'This is general guidance. It does not come from your course documents, so check it against them.';
+
+/** An answer stored before `basis` existed has none: then it declined, or it came from the documents. */
+export function basisOf(answer: Pick<AssistantAnswer, 'basis' | 'insufficient_context'>): AnswerBasis {
+  return answer.basis ?? (answer.insufficient_context ? 'none' : 'documents');
+}
+
 export interface AssistantAnswer {
+  /** Left out by older backends and older stored answers; read it with `basisOf`. */
+  basis?: AnswerBasis;
   /** The answer, or a fixed sentence when the assistant declines. */
   answer: string;
   /** Cited passages in citation order. Empty when declining. */

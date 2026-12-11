@@ -1,11 +1,20 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { MAX_FEEDBACK_REASON_CHARS, type AssistantAnswer, type Feedback, type Rating } from '../api/types';
+import {
+  basisOf,
+  GENERAL_GUIDANCE_NOTICE,
+  MAX_FEEDBACK_REASON_CHARS,
+  type AssistantAnswer,
+  type Feedback,
+  type Rating,
+} from '../api/types';
 import type { RatingState } from '../hooks/useAssistant';
 import { errorCopy, locatorLabel } from '../lib/format';
 
 /** The answer as plain text with its sources, for pasting into notes. */
 export function answerAsText(question: string, answer: AssistantAnswer): string {
   const lines = [question, '', answer.answer];
+  // A copy of the model's own answer carries the same warning as the page.
+  if (basisOf(answer) === 'general_knowledge') lines.push('', answer.limitation ?? GENERAL_GUIDANCE_NOTICE);
 
 
   if (answer.sources.length > 0) {
@@ -46,7 +55,7 @@ function CopyButton({ question, answer }: { question: string; answer: AssistantA
   return (
     <>
       <button type="button" className="button button--quiet button--small" onClick={() => void copy()}>
-        Copy with sources
+        {answer.sources.length > 0 ? 'Copy with sources' : 'Copy answer'}
       </button>
       <span className="muted" role="status">
         {state === 'copied' && 'Copied.'}
