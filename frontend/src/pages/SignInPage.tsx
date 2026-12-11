@@ -119,6 +119,7 @@ export function SignInPage({ client, reason, onSignIn }: SignInPageProps) {
   const sending = sent.status === 'sending';
   const withPassword = mode === 'password' || mode === 'register';
   // Signing in takes whatever was set; only a new password is held to the rule.
+  const typed = passwordLength(password);
   const passwordProblem =
     mode === 'register' && passwordLength(password) < MIN_PASSWORD_CHARS
       ? `Use at least ${MIN_PASSWORD_CHARS} characters.`
@@ -308,26 +309,31 @@ export function SignInPage({ client, reason, onSignIn }: SignInPageProps) {
             </button>
           </section>
         ) : (
-          <form className="sign-in__panel" onSubmit={(event) => void submit(event)} noValidate>
-            <h2 className="sign-in__title">{TITLES[mode]}</h2>
-            <p>{INTROS[mode]}</p>
+          <form key={mode} className="sign-in__panel" onSubmit={(event) => void submit(event)} noValidate>
+            <header className="sign-in__head">
+              <h2 className="sign-in__title">{TITLES[mode]}</h2>
+              <p>{INTROS[mode]}</p>
+            </header>
 
             <label className="composer__label" htmlFor={fieldId}>
               Email address
             </label>
-            <input
-              id={fieldId}
-              className="sign-in__field"
-              type="email"
-              name="email"
-              autoComplete={mode === 'password' ? 'username' : 'email'}
-              inputMode="email"
-              value={email}
-              aria-describedby={helpId}
-              aria-invalid={(touched && !valid) || undefined}
-              onChange={(event) => setEmail(event.target.value)}
-              onBlur={() => setTouched((was) => was || email !== '')}
-            />
+            <div className="field">
+              <Icon name="mail" />
+              <input
+                id={fieldId}
+                className="sign-in__field"
+                type="email"
+                name="email"
+                autoComplete={mode === 'password' ? 'username' : 'email'}
+                inputMode="email"
+                value={email}
+                aria-describedby={helpId}
+                aria-invalid={(touched && !valid) || undefined}
+                onChange={(event) => setEmail(event.target.value)}
+                onBlur={() => setTouched((was) => was || email !== '')}
+              />
+            </div>
             <p id={helpId} className={touched && !valid ? 'composer__help composer__help--error' : 'composer__help'}>
               {touched && !valid
                 ? 'Enter an email address, such as name@example.edu.'
@@ -342,28 +348,46 @@ export function SignInPage({ client, reason, onSignIn }: SignInPageProps) {
                   <label className="composer__label" htmlFor={passwordId}>
                     Password
                   </label>
+                  {mode === 'password' && !linkOnly && (
+                    <button type="button" className="sign-in__switch" onClick={() => change('forgot')}>
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="field">
+                  <Icon name="lock" />
+                  <input
+                    id={passwordId}
+                    className="sign-in__field"
+                    type={shown ? 'text' : 'password'}
+                    name="password"
+                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                    maxLength={MAX_PASSWORD_CHARS}
+                    value={password}
+                    aria-describedby={passwordHelpId}
+                    aria-invalid={(touched && passwordProblem !== null) || undefined}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
                   <button
                     type="button"
-                    className="sign-in__switch"
+                    className="field__toggle"
                     aria-pressed={shown}
                     onClick={() => setShown((was) => !was)}
                   >
-                    {shown ? 'Hide' : 'Show'}
-                    <span className="visually-hidden"> password</span>
+                    <Icon name={shown ? 'eyeOff' : 'eye'} />
+                    <span className="visually-hidden">{shown ? 'Hide' : 'Show'} password</span>
                   </button>
                 </div>
-                <input
-                  id={passwordId}
-                  className="sign-in__field"
-                  type={shown ? 'text' : 'password'}
-                  name="password"
-                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                  maxLength={MAX_PASSWORD_CHARS}
-                  value={password}
-                  aria-describedby={passwordHelpId}
-                  aria-invalid={(touched && passwordProblem !== null) || undefined}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
+                {mode === 'register' && (
+                  <div className="meter" aria-hidden="true">
+                    <span
+                      className={typed >= MIN_PASSWORD_CHARS ? 'meter__fill is-full' : 'meter__fill'}
+                      style={{
+                        transform: `scaleX(${Math.min(typed / MIN_PASSWORD_CHARS, 1)})`,
+                      }}
+                    />
+                  </div>
+                )}
                 <p
                   id={passwordHelpId}
                   className={touched && passwordProblem ? 'composer__help composer__help--error' : 'composer__help'}
@@ -371,7 +395,11 @@ export function SignInPage({ client, reason, onSignIn }: SignInPageProps) {
                   {touched && passwordProblem
                     ? passwordProblem
                     : mode === 'register'
-                      ? `At least ${MIN_PASSWORD_CHARS} characters. A few unrelated words work well.`
+                      ? typed === 0
+                        ? `At least ${MIN_PASSWORD_CHARS} characters. A few unrelated words work well.`
+                        : typed < MIN_PASSWORD_CHARS
+                          ? `${typed} of ${MIN_PASSWORD_CHARS} characters so far.`
+                          : 'Long enough.'
                       : ' '}
                 </p>
               </>
@@ -386,8 +414,9 @@ export function SignInPage({ client, reason, onSignIn }: SignInPageProps) {
               </div>
             )}
 
-            <button type="submit" className="button button--primary button--large" disabled={sending}>
-              {SUBMIT[mode][sending ? 1 : 0]}
+            <button type="submit" className="button button--primary button--large sign-in__submit" disabled={sending}>
+              <span>{SUBMIT[mode][sending ? 1 : 0]}</span>
+              {sending ? <span className="spinner" aria-hidden="true" /> : <Icon name="arrow" />}
             </button>
 
             {linkOnly ? (
@@ -397,36 +426,40 @@ export function SignInPage({ client, reason, onSignIn }: SignInPageProps) {
                 </p>
               )
             ) : (
-              <ul className="sign-in__ways" aria-label="Other ways in">
-                {mode !== 'password' && (
-                  <li>
-                    <button type="button" className="sign-in__switch" onClick={() => change('password')}>
-                      {mode === 'register' ? 'I already have an account' : 'Sign in with a password'}
-                    </button>
-                  </li>
-                )}
+              <div className="sign-in__ways" role="group" aria-label="Other ways in">
                 {mode !== 'link' && mode !== 'register' && (
-                  <li>
-                    <button type="button" className="sign-in__switch" onClick={() => change('link')}>
+                  <>
+                    <p className="sign-in__or" aria-hidden="true">
+                      <span>or</span>
+                    </p>
+                    <button type="button" className="button button--quiet sign-in__alt" onClick={() => change('link')}>
+                      <Icon name="mail" />
                       Email me a link instead
                     </button>
-                  </li>
+                  </>
                 )}
-                {mode === 'password' && (
-                  <li>
-                    <button type="button" className="sign-in__switch" onClick={() => change('forgot')}>
-                      Forgot password?
+                <p className="sign-in__turn">
+                  {mode === 'register' ? (
+                    <button type="button" className="sign-in__switch" onClick={() => change('password')}>
+                      I already have an account
                     </button>
-                  </li>
-                )}
-                {mode !== 'register' && (
-                  <li>
-                    <button type="button" className="sign-in__switch" onClick={() => change('register')}>
-                      Create an account
-                    </button>
-                  </li>
-                )}
-              </ul>
+                  ) : (
+                    <>
+                      {mode !== 'password' && (
+                        <button type="button" className="sign-in__switch" onClick={() => change('password')}>
+                          Sign in with a password
+                        </button>
+                      )}
+                      <span>
+                        New here?{' '}
+                        <button type="button" className="sign-in__switch" onClick={() => change('register')}>
+                          Create an account
+                        </button>
+                      </span>
+                    </>
+                  )}
+                </p>
+              </div>
             )}
           </form>
         )}

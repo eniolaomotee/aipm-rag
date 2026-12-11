@@ -93,6 +93,29 @@ describe('signing in with a password', () => {
     expect(alert).toHaveTextContent('Wait about 5 minutes and try again.');
   });
 
+  it('counts a new password up to the length it needs', async () => {
+    const { user } = await open(signedOut());
+    await user.click(button('Create an account'));
+    expect(screen.getByText(/At least 10 characters/)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Password'), 'seven ch');
+    expect(screen.getByText('8 of 10 characters so far.')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Password'), 'ars');
+    expect(screen.getByText('Long enough.')).toBeInTheDocument();
+  });
+
+  it('offers the other ways in from the form: a link, a reset, and a new account', async () => {
+    const { user } = await open(signedOut());
+    const ways = screen.getByRole('group', { name: 'Other ways in' });
+    expect(within(ways).getByRole('button', { name: 'Email me a link instead' })).toBeInTheDocument();
+    expect(within(ways).getByRole('button', { name: 'Create an account' })).toBeInTheDocument();
+
+    await user.click(button('Forgot password?'));
+    expect(screen.getByRole('heading', { name: 'Reset your password' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument();
+  });
+
   it('shows and hides the password on request', async () => {
     const { user } = await open(signedOut());
     await fill(user, MOCK_STUDENT_EMAIL, PASSWORD);
