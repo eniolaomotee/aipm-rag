@@ -5,7 +5,7 @@ import { sufficientAnswer } from './api/mock/fixtures';
 import { createMockClient, type MockClient } from './api/mock/mockClient';
 import { AssistantApiError, type Progress } from './api/types';
 import { App } from './App';
-import { answerAsText } from './components/AnswerActions';
+import { answerAsText, THANKS_MS } from './components/AnswerActions';
 import { ProgressSteps } from './components/ProgressSteps';
 
 /**
@@ -219,16 +219,22 @@ describe('rating an answer', () => {
     return user;
   }
 
-  it('saves a rating and shows it as chosen', async () => {
+  it('saves "helpful", thanks briefly, and then takes the rating off the page', async () => {
     const client = createMockClient({ delayMs: 0 });
     const setSpy = vi.spyOn(client, 'setFeedback');
     const user = await answered(client);
 
     await user.click(screen.getByRole('button', { name: 'Helpful' }));
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Helpful' })).toHaveAttribute('aria-pressed', 'true'));
-    expect(screen.getByText('Thank you. Your rating is saved.')).toBeInTheDocument();
+    expect(await screen.findByText('Thanks for your feedback.')).toBeInTheDocument();
+    expect(screen.queryByText('Was this answer helpful?')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Helpful' })).not.toBeInTheDocument();
     expect(setSpy).toHaveBeenCalledWith(expect.stringContaining('mock-message'), 'up', undefined);
+
+    await waitFor(() => expect(screen.queryByText('Thanks for your feedback.')).not.toBeInTheDocument(), {
+      timeout: THANKS_MS + 1500,
+    });
+    expect(screen.getByRole('button', { name: 'Copy with sources' })).toBeInTheDocument();
   });
 
   it('asks why after "not helpful" and saves the reason with the rating', async () => {
@@ -240,20 +246,21 @@ describe('rating an answer', () => {
     await user.type(await screen.findByLabelText('What was wrong with it? (optional)'), 'It left out the stakeholders.');
     await user.click(screen.getByRole('button', { name: 'Save reason' }));
 
-    expect(await screen.findByText('Thank you. Your reason is saved.')).toBeInTheDocument();
+    expect(await screen.findByText('Thanks for your feedback.')).toBeInTheDocument();
+    expect(screen.queryByText('Was this answer helpful?')).not.toBeInTheDocument();
     expect(setSpy).toHaveBeenLastCalledWith(expect.any(String), 'down', 'It left out the stakeholders.');
   });
 
-  it('removes the rating when the chosen one is pressed again', async () => {
+  it('removes "not helpful" when it is pressed again', async () => {
     const client = createMockClient({ delayMs: 0 });
     const clearSpy = vi.spyOn(client, 'clearFeedback');
     const user = await answered(client);
 
-    await user.click(screen.getByRole('button', { name: 'Helpful' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Helpful' })).toHaveAttribute('aria-pressed', 'true'));
-    await user.click(screen.getByRole('button', { name: 'Helpful' }));
+    await user.click(screen.getByRole('button', { name: 'Not helpful' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Not helpful' })).toHaveAttribute('aria-pressed', 'true'));
+    await user.click(screen.getByRole('button', { name: 'Not helpful' }));
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Helpful' })).toHaveAttribute('aria-pressed', 'false'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Not helpful' })).toHaveAttribute('aria-pressed', 'false'));
     expect(clearSpy).toHaveBeenCalledTimes(1);
   });
 
