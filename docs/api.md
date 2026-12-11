@@ -439,16 +439,29 @@ Response, status 200. These are the fields of `AssistantAnswer`, unchanged, and 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `answer` | string | The answer. A fixed English sentence when the assistant declines. |
+| `answer` | string | The answer. When `basis` is `none`, a fixed English sentence. |
+| `basis` | string | What the answer rests on: `"documents"`, `"general_knowledge"` or `"none"`. See [What an answer is based on](#what-an-answer-is-based-on). |
 | `sources` | array of Source | The cited chunks, in citation order, without duplicates. Empty when declining. |
-| `insufficient_context` | boolean | `true` when the assistant declined. |
+| `insufficient_context` | boolean | `true` when the documents did not support an answer. The answer is then general knowledge or the fixed sentence; `basis` says which. |
 | `evidence_level` | string | `"sufficient"`, `"partial"` or `"none"`. |
-| `limitation` | string or null | Partial: what the documents do not cover. None: why there is no answer. Otherwise null. |
+| `limitation` | string or null | Partial: what the documents do not cover. `basis` `general_knowledge`: the fixed notice that the answer does not come from the course documents. `basis` `none`: why there is no answer. Otherwise null. |
 | `retrieved_chunk_ids` | array of integer | Every chunk retrieved, best first, cited or not. |
 | `rejected_citations` | array of string | References the model gave that match no retrieved chunk. Normally empty. |
 | `conversation_id` | string or null | The conversation the answer was stored in, or null. |
 | `message_id` | string or null | The stored assistant message, or null when nothing was stored. |
 | `retrieval_query` | string | What was searched for. The question itself, or, for a follow-up, the self-contained question it was turned into. Show it: it is how a student sees what a follow-up was understood to mean. |
+
+#### What an answer is based on
+
+| `basis` | When | `answer` | `sources` | `insufficient_context` |
+|---|---|---|---|---|
+| `documents` | The retrieved passages support an answer, fully or in part. | Written from the passages, every citation checked. | The cited passages. | `false` |
+| `general_knowledge` | The documents do not cover the question, general answers are switched on (`AIPM_GENERAL_ANSWERS=on`), and the question is about project management, studying or the assistant itself. | Written by the model from what it knows. **Not checked against anything.** | Always empty. | `true` |
+| `none` | The documents do not cover the question and no general answer was given: the setting is off, the question is outside the assistant's subject, or the model could not be asked. | The fixed sentence. | Always empty. | `true` |
+
+A client must show a `general_knowledge` answer differently from a `documents` answer: at least the `limitation` text, which is then the fixed notice "This is general guidance. It does not come from your course documents, so check it against them." There are never sources to show for it.
+
+`evidence_level` is `"none"` for both `general_knowledge` and `none`. A general answer is stored in the conversation, counted by the limits, and can be given feedback like any other. It is cached like any other.
 
 Source:
 
@@ -916,3 +929,4 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-10 | Follow-ups built as specified. Added, not changed: the stored `answer` of a message is the full response body, so it includes `conversation_id`, `message_id` and `retrieval_query`; and `conversation_not_found` is also returned when a conversation is deleted while its question is being answered. | the follow-up pull request |
 | 2026-12-09 | Conversations built as specified. Made explicit, not changed: identifiers are lower-case UUIDs with hyphens, and times are to the second. `DELETE /conversations/{id}` does not yet return `question_in_progress`; that arrives with item 8. | the conversations pull request |
 | 2026-12-09 | `GET /me` documents `storage_unavailable` among its errors: it stores the user, so it needs the application database. No shape changed. | the sign-in pull request |
+| 2026-12-11 | **Changed, at the owner's decision:** a question the documents do not cover may now be answered from the model's general knowledge. `POST /ask` and the final event of `POST /ask/events` gain `basis` (`documents`, `general_knowledge`, `none`). Before this, `insufficient_context: true` always meant the fixed sentence; it now also covers a general answer, and `limitation` then carries a fixed notice. Off unless `AIPM_GENERAL_ANSWERS=on`. A client that ignores `basis` still shows the answer and the notice. | the general-answers pull request |
