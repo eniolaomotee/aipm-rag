@@ -283,7 +283,8 @@ def test_the_request_carries_the_messages_the_schema_and_the_settings_this_api_h
         "max_tokens": 700,
         "seed": 7,
         "response_format": {"type": "json_schema",
-                            "json_schema": {"name": "answer", "schema": SCHEMA, "strict": True}},
+                            "json_schema": {"name": "answer", "strict": True,
+                                            "schema": {**SCHEMA, "additionalProperties": False}}},
     }
     assert provider.authorizations == [f"Bearer {provider.key}"]
     assert reply.text == provider.reply
@@ -383,6 +384,50 @@ def test_the_readiness_check_lists_models_and_generates_nothing(provider):
         provider.models_status = status
         assert reason in client.problem()
         assert provider.key not in client.problem() and "acct-secret" not in client.problem()
+
+
+def test_a_schema_left_open_is_sent_closed_and_is_not_changed(provider):
+    """A provider following a schema strictly refuses one whose objects do
+    not say `additionalProperties: false`; the follow-up rewrite's does not."""
+
+    from aipm_rag.followup import REWRITE_SCHEMA
+
+    before = json.dumps(REWRITE_SCHEMA, sort_keys=True)
+    client_for(provider).complete_json(MESSAGES, REWRITE_SCHEMA, GenerationConfig())
+
+    (sent,) = provider.requests
+    schema = sent["response_format"]["json_schema"]["schema"]
+
+    assert schema["additionalProperties"] is False
+    assert {key: value for key, value in schema.items() if key != "additionalProperties"} == REWRITE_SCHEMA
+    assert json.dumps(REWRITE_SCHEMA, sort_keys=True) == before  # its text is part of a recorded hash
+
+
+def test_a_deployment_name_is_not_held_against_a_list_of_base_models():
+    """Azure OpenAI lists base models, never the deployment name the account chose."""
+
+    import httpx
+
+    def listing(request):
+        assert request.url.path.endswith("/models") and request.method == "GET"
+        return httpx.Response(listing.status, json={"data": [{"id": "base-model-a"}, {"id": "base-model-b"}]})
+
+    listing.status = 200
+
+    def client(base_url):
+        return OpenAICompatibleClient(
+            ProviderSettings(provider="openai", base_url=base_url, model="our-deployment", api_key=secrets.token_hex(8)),
+            transport=httpx.MockTransport(listing),
+        )
+
+    for host in ("example-resource.openai.azure.com", "example-resource.services.ai.azure.com"):
+        assert client(f"https://{host}/openai/v1").problem() is None
+
+    assert client("https://provider.test/v1").problem() == "the model provider does not have this model"
+    assert client("https://azure.com.provider.test/v1").problem() == "the model provider does not have this model"
+
+    listing.status = 401  # the credentials are still checked on Azure
+    assert "refused the credentials" in client("https://example-resource.openai.azure.com/openai/v1").problem()
 
 
 # --- Through the API -------------------------------------------------------------------------

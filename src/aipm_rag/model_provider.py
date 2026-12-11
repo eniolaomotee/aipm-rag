@@ -228,6 +228,10 @@ class ProviderSettings:
         return settings
 
 
+# Azure OpenAI serves a model under a deployment name the account chooses.
+AZURE_HOST_SUFFIX = ".azure.com"
+
+
 class OpenAICompatibleClient:
     """A model behind an OpenAI-compatible chat API.
 
@@ -271,7 +275,7 @@ class OpenAICompatibleClient:
         if self._settings.json_mode == JSON_SCHEMA:
             body["response_format"] = {
                 "type": "json_schema",
-                "json_schema": {"name": "answer", "schema": schema, "strict": True},
+                "json_schema": {"name": "answer", "schema": _closed(schema), "strict": True},
             }
         else:
             body["response_format"] = {"type": "json_object"}
@@ -391,10 +395,20 @@ class OpenAICompatibleClient:
         except (ValueError, AttributeError, TypeError):
             return None  # reachable, and the list is not in the usual shape
 
+        if self._names_deployments():
+            return None  # the list holds base models; a deployment's name is never in it
+
         if listed and self._settings.model not in listed:
             return "the model provider does not have this model"
 
         return None
+
+    def _names_deployments(self) -> bool:
+        """Whether the model name is a deployment the account chose (Azure
+        OpenAI), which the provider's model list cannot confirm or deny."""
+
+        host = urlsplit(self._settings.base_url or "").hostname or ""
+        return host.endswith(AZURE_HOST_SUFFIX)
 
 
 class AnthropicClient:
@@ -511,7 +525,8 @@ class AnthropicClient:
 
 def _closed(schema):
     """The schema with `additionalProperties: false` on every object that
-    does not say. Anthropic refuses a schema that leaves it open; the
+    does not say. Anthropic refuses a schema that leaves it open, and so does
+    an OpenAI-style provider asked to follow one strictly; the
     schemas used here list all their properties, so nothing is lost. The
     schema passed in is not changed: its text is part of a recorded hash."""
 

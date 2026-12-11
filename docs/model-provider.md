@@ -39,6 +39,22 @@ Of the generation settings, `temperature`, `top_p`, `seed`, `max_output_tokens` 
 
 A setting that is missing or malformed stops the server at startup with a message that names the setting and not its value.
 
+### Azure OpenAI
+
+Azure OpenAI (Microsoft Foundry) is used through this provider; there is no separate one.
+
+| Variable | Value for Azure |
+|---|---|
+| `AIPM_MODEL_BASE_URL` | `https://<resource>.openai.azure.com/openai/v1`. The resource's `services.ai.azure.com` address with `/openai/v1` works too. Not the project address the portal shows (`/api/projects/...`), and nothing after `/v1` such as `/responses` or `?api-version=`. |
+| `AIPM_MODEL_NAME` | The **deployment** name chosen when the model was deployed, not the model's own name. |
+| `AIPM_MODEL_API_KEY` | A key of the resource. |
+
+Azure's model list holds the base models and never a deployment name, so for an address ending in `.azure.com` `GET /ready` checks only that the service answers and accepts the key. A deployment name that is wrong shows up on the first question, as 503 `model_unavailable`.
+
+Checked on 2026-12-12 against a `gpt-4.1-mini` deployment: a plain reply, a reply constrained to a schema, a tool call, and through the API a question answered from the documents with sources, two follow-ups in the same conversation, and one answer from general knowledge. It has not been run on the evaluation set.
+
+A schema is sent with `additionalProperties: false` on every object, because a provider that follows a schema strictly refuses one that leaves it open. The schema itself is not changed.
+
 ## A second provider to fall back on
 
 Optional. When the first provider cannot answer, the same request goes to the second, so a rate limit or an outage at one provider does not become an error for the student.
@@ -67,7 +83,7 @@ Whether that is acceptable is not a technical question. It depends on the terms 
 
 ## Readiness and failures
 
-- `GET /ready` asks the provider for its list of models. Nothing is generated. It reports `the model provider cannot be reached`, `refused the credentials`, `is limiting requests for now` or `does not have this model`, never the address or the provider's own message.
+- `GET /ready` asks the provider for its list of models. Nothing is generated. It reports `the model provider cannot be reached`, `refused the credentials`, `is limiting requests for now` or `does not have this model`, never the address or the provider's own message. On Azure OpenAI the last of these cannot be told from the list; see above.
 - A question that the provider throttles (HTTP 429), refuses or fails gets 503 `model_unavailable`, as when Ollama is down. The provider's message is not passed on: it can name accounts and limits.
 - Progress events are the same, including `writing`: the reply is read as a stream only to notice when it starts.
 
@@ -85,7 +101,7 @@ The run file records the model's name and the provider's host. Unlike an Ollama 
 ## Known limits
 
 - **Claude has answered two real questions and has not been evaluated.** See Status.
-- **No OpenAI-compatible hosted provider has answered a question.** Two were tried on 2026-12-11 and both refused before answering: one for an account without API credit, one for an upstream rate limit on a free model. Providers differ in how strictly they follow the API: whether `json_schema` is supported, whether `seed` is honoured, whether usage is reported in a stream. `AIPM_MODEL_JSON_MODE=object` is the first thing to try if a provider rejects the request.
+- **One OpenAI-compatible hosted provider has answered questions: Azure OpenAI, on 2026-12-12, and it has not been evaluated.** Before that: Two were tried on 2026-12-11 and both refused before answering: one for an account without API credit, one for an upstream rate limit on a free model. Providers differ in how strictly they follow the API: whether `json_schema` is supported, whether `seed` is honoured, whether usage is reported in a stream. `AIPM_MODEL_JSON_MODE=object` is the first thing to try if a provider rejects the request.
 - **Token counts are the provider's**, when it reports them, and the prompt budget is still estimated from characters.
 - **Which provider answered a given question is in the log, not in the answer** or the stored conversation.
 - **The rest period is in one process's memory.** With several workers ([workers.md](workers.md)) each learns separately that a provider is down.
