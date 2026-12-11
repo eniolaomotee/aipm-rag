@@ -73,7 +73,7 @@ def development_environment(monkeypatch, request):
     # server is ignored; an app that enforces sign-in and is given no sender
     # gets the development one, which writes the link to the log.
     for name in list(os.environ):
-        if name.startswith(("AIPM_SMTP_", "AIPM_EMAIL_")):
+        if name.startswith(("AIPM_SMTP_", "AIPM_EMAIL_", "AIPM_BREVO_")):
             monkeypatch.delenv(name, raising=False)
 
     monkeypatch.setenv("AIPM_EMAIL_MODE", "log")
