@@ -1,0 +1,49 @@
+# The page on Railway. Differences from deploy/Caddyfile, and why:
+#
+# - Railway terminates HTTPS and forwards plain HTTP to the port it names in
+#   PORT, so Caddy obtains no certificate here.
+# - The API is another Railway service, reached over the project's private
+#   network at the address in API_UPSTREAM, for example
+#   api.railway.internal:8000. It has no public address of its own.
+# - Railway's edge puts the caller's address in X-Real-IP. This container
+#   can only be reached through that edge, so the header is believed, and
+#   the API is told that one address and nothing the caller sent.
+{
+	auto_https off
+	admin off
+	servers {
+		trusted_proxies static 0.0.0.0/0 ::/0
+		client_ip_headers X-Real-IP
+	}
+}
+
+:{$PORT:8080} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+	}
+
+	# /api/ask -> the API's /ask. The prefix is removed, as in development.
+	handle_path /api/* {
+		reverse_proxy {$API_UPSTREAM} {
+			# Progress events must reach the browser as they are written.
+			flush_interval -1
+			# One address, the one Railway reported; never a list the caller
+			# could have started.
+			header_up X-Forwarded-For {client_ip}
+			header_up -X-Real-IP
+		}
+	}
+
+	# Everything else is the page. An address that is not a file, such as
+	# /sign-in/verify from an emailed link, gets index.html.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

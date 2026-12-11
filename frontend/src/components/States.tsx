@@ -188,37 +188,6 @@ export function ErrorState({ question, error, onRetry, headingRef }: ErrorStateP
   );
 }
 
-// The first check answers at once when the model is already in memory.
-// Say something only when it is clearly waiting for the model to load.
-const PREPARING_AFTER_MS = 2_000;
-
-/**
- * Shown while a readiness check is still running and the backend is known
- * to be up. The backend loads its language model before it answers,
- * so this is a wait, not a fault.
- */
-export function PreparingBanner() {
-  const [seconds, setSeconds] = useState(0);
-
-  useEffect(() => {
-    const started = Date.now();
-    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  if (seconds * 1000 < PREPARING_AFTER_MS) return null;
-
-  return (
-    <div className="banner banner--preparing" role="status">
-      <div>
-        <strong>Getting the assistant ready.</strong> The language model is being loaded, which usually takes under
-        half a minute and can take a few minutes. You can ask now; the first answer will wait for it.
-      </div>
-      <span className="muted">{seconds} seconds so far</span>
-    </div>
-  );
-}
-
 interface BackendBannerProps {
   problem?: HealthProblem;
   /** The backend's own reason, when the problem is one we have no wording for. */

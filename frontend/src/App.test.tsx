@@ -365,7 +365,6 @@ describe('backend availability', () => {
     await waitFor(() => expect(client.health).toHaveBeenCalled());
     await settleHealthCheck();
     expect(screen.queryByText('The assistant is unavailable.')).not.toBeInTheDocument();
-    expect(screen.queryByText('Getting the assistant ready.')).not.toBeInTheDocument();
   });
 
   it.each([
@@ -403,7 +402,7 @@ describe('backend availability', () => {
     expect(banner).not.toHaveTextContent('undefined');
   });
 
-  it('says the model is loading while the first check is slow, and is not an error', async () => {
+  it('says nothing while the model loads: the check waits in the background', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
 
     try {
@@ -416,66 +415,25 @@ describe('backend availability', () => {
       });
       render(<App client={client} />);
 
-      // A loaded model answers at once: nothing is said for the first moments.
-      expect(screen.queryByText('Getting the assistant ready.')).not.toBeInTheDocument();
-
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(13_000);
+        await vi.advanceTimersByTimeAsync(60_000);
       });
 
-      const notice = screen.getByText('Getting the assistant ready.').closest('.banner') as HTMLElement;
-      expect(screen.getByText('13 seconds so far')).toBeInTheDocument();
-      // A neutral notice: not the failure banner, and not an alert.
-      expect(notice).toHaveClass('banner--preparing');
-      expect(notice).not.toHaveClass('banner--down');
-      expect(notice).toHaveAttribute('role', 'status');
+      expect(document.querySelector('.banner')).toBeNull();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-      expect(screen.queryByText('The assistant is unavailable.')).not.toBeInTheDocument();
-      // Asking is still possible; the answer waits for the same load.
+      expect(screen.queryByText(/assistant ready|being loaded/i)).not.toBeInTheDocument();
+      // Asking is possible meanwhile; the answer waits for the same load.
       expect(screen.getByLabelText('Your question')).toBeEnabled();
 
-      await act(async () => finish({ status: 'ok' }));
-
-      expect(screen.queryByText('Getting the assistant ready.')).not.toBeInTheDocument();
-      expect(screen.queryByText('The assistant is unavailable.')).not.toBeInTheDocument();
+      // What the slow check finds is still acted on.
+      await act(async () => finish({ status: 'unavailable', problem: 'model_unreachable' }));
+      expect(await screen.findByText('The assistant is unavailable.')).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('says the model is loading during a later slow check too, as when the model was unloaded', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-
-    try {
-      const { client, fail } = controlledClient();
-      render(<App client={client} />);
-      await settleHealthCheck();
-
-      let finish: (report: HealthReport) => void = () => {};
-      (client.health as ReturnType<typeof vi.fn>).mockImplementation((_signal?: AbortSignal, onAlive?: () => void) => {
-        onAlive?.();
-        return new Promise<HealthReport>((resolve) => (finish = resolve));
-      });
-
-      // A failed question starts a check; the backend is up and loading.
-      await askQuestion('What is a charter?');
-      await act(async () => fail(new AssistantApiError('model_unavailable', 'm', 503)));
-      await screen.findByRole('alert');
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5_000);
-      });
-
-      expect(screen.getByText('Getting the assistant ready.')).toBeInTheDocument();
-      expect(screen.queryByText('The assistant is unavailable.')).not.toBeInTheDocument();
-
-      await act(async () => finish({ status: 'ok' }));
-      expect(screen.queryByText('Getting the assistant ready.')).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('keeps the failure banner, not the neutral notice, while rechecking an unavailable backend', async () => {
+  it('keeps the failure banner while rechecking an unavailable backend', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
 
     try {
@@ -493,28 +451,7 @@ describe('backend availability', () => {
 
       expect(screen.getByText('The assistant is unavailable.')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Checking…' })).toBeDisabled();
-      expect(screen.queryByText('Getting the assistant ready.')).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('does not say the model is loading before the backend is known to be up', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-
-    try {
-      const { client } = controlledClient();
-      // Still waiting for the liveness reply: nothing is known yet.
-      (client.health as ReturnType<typeof vi.fn>).mockImplementation(() => new Promise<HealthReport>(() => {}));
-      render(<App client={client} />);
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(4_000);
-      });
-
-      expect(screen.queryByText('Getting the assistant ready.')).not.toBeInTheDocument();
-      expect(screen.queryByText('The assistant is unavailable.')).not.toBeInTheDocument();
-    } finally {
+      } finally {
       vi.useRealTimers();
     }
   });

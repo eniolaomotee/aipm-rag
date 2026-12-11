@@ -1,5 +1,6 @@
 """Sending the sign-in link: the message, SMTP, the settings and the log."""
 
+import json
 import logging
 import secrets
 import smtplib
@@ -8,6 +9,8 @@ import pytest
 
 from aipm_rag import sign_in_email
 from aipm_rag.sign_in_email import (
+    BrevoSender,
+    BrevoSettings,
     EmailConfigurationError,
     EmailNotSent,
     LogSender,
@@ -26,7 +29,8 @@ ACCOUNT = "mailer-" + secrets.token_hex(4)
 ACCOUNT_KEY = secrets.token_urlsafe(18)
 
 SETTINGS = ("AIPM_EMAIL_MODE", "AIPM_EMAIL_FROM", "AIPM_SMTP_HOST", "AIPM_SMTP_PORT",
-            "AIPM_SMTP_USER", "AIPM_SMTP_PASSWORD", "AIPM_SMTP_SECURITY", "AIPM_ENV")
+            "AIPM_SMTP_USER", "AIPM_SMTP_PASSWORD", "AIPM_SMTP_SECURITY", "AIPM_ENV",
+            "AIPM_BREVO_API_KEY")
 
 
 @pytest.fixture(autouse=True)
@@ -284,3 +288,121 @@ def test_the_log_sender_writes_the_link_to_the_log_and_sends_nothing(caplog, mon
     [record] = caplog.records
     assert record.name == "aipm_rag.sign_in_email" and record.levelno == logging.WARNING
     assert record.getMessage() == f"DEVELOPMENT ONLY sign-in link for {ADDRESS}: {LINK}"
+
+
+# --- Brevo, over HTTPS ----------------------------------------------------------------
+
+
+class FakeBrevo:
+    """Stands in for the HTTPS call: keeps what was posted and answers."""
+
+    def __init__(self, status=201, reply=b'{"messageId": "<1@relay.example>"}', error=None):
+        self.status, self.reply, self.error = status, reply, error
+        self.calls = []
+
+    def __call__(self, url, headers, body):
+        self.calls.append((url, headers, json.loads(body)))
+
+        if self.error:
+            raise self.error
+
+        return self.status, self.reply
+
+
+def brevo(post, key=None):
+    key = key or "xkeysib-" + secrets.token_hex(16)
+
+    return BrevoSender(BrevoSettings(sender=SENDER, api_key=key), post=post), key
+
+
+def test_brevo_is_sent_the_link_as_plain_text_with_the_key_in_a_header():
+    post = FakeBrevo()
+    sender, key = brevo(post)
+
+    sender.send_sign_in_link("alice@school.example", LINK)
+
+    (url, headers, body), = post.calls
+    assert url == "https://api.brevo.com/v3/smtp/email"
+    assert headers["api-key"] == key and headers["Content-Type"] == "application/json"
+    assert body == {
+        "sender": {"email": SENDER, "name": "PM Assistant"},
+        "to": [{"email": "alice@school.example"}],
+        "subject": sign_in_email.SUBJECT,
+        "textContent": sign_in_email.sign_in_text(LINK),
+    }
+    assert LINK in body["textContent"] and key not in json.dumps(body)
+
+
+@pytest.mark.parametrize(("post", "logged"), [
+    (FakeBrevo(status=401, reply=b'{"code": "unauthorized", "message": "Key xkeysib-abc not found"}'),
+     "status 401, unauthorized"),
+    (FakeBrevo(status=400, reply=b'{"code": "not_enough_credits", "message": "alice@school.example"}'),
+     "status 400, not_enough_credits"),
+    (FakeBrevo(status=500, reply=b"<html>oops</html>"), "status 500, no code"),
+    (FakeBrevo(status=400, reply=b'{"code": "sent to alice@school.example"}'), "status 400, no code"),
+    (FakeBrevo(error=TimeoutError("api.brevo.com timed out")), "(TimeoutError)"),
+    (FakeBrevo(error=OSError("connection refused by 1.2.3.4")), "(OSError)"),
+])
+def test_a_brevo_failure_is_one_error_and_a_log_line_without_the_key_the_link_or_the_address(
+    post, logged, caplog
+):
+    sender, key = brevo(post)
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(EmailNotSent) as raised:
+        sender.send_sign_in_link("alice@school.example", LINK)
+
+    assert str(raised.value) == "" and raised.value.__cause__ is None
+    assert logged in caplog.text
+    for secret in (key, LINK, "alice@school.example", "xkeysib-abc", "1.2.3.4", "oops"):
+        assert secret not in caplog.text
+
+
+def test_the_brevo_key_is_not_in_the_settings_text():
+    key = "xkeysib-" + secrets.token_hex(16)
+
+    assert key not in repr(BrevoSettings(sender=SENDER, api_key=key))
+
+
+def test_brevo_is_chosen_by_the_mode_and_needs_its_key_and_sender(monkeypatch):
+    key = "xkeysib-" + secrets.token_hex(16)
+    monkeypatch.setenv("AIPM_EMAIL_MODE", "brevo")
+
+    with pytest.raises(EmailConfigurationError, match="AIPM_BREVO_API_KEY and AIPM_EMAIL_FROM"):
+        sender_from_env()
+
+    monkeypatch.setenv("AIPM_BREVO_API_KEY", key)
+    monkeypatch.setenv("AIPM_EMAIL_FROM", "not an address")
+    with pytest.raises(EmailConfigurationError, match="AIPM_EMAIL_FROM must be one email address") as raised:
+        sender_from_env()
+    assert key not in str(raised.value)
+
+    monkeypatch.setenv("AIPM_EMAIL_FROM", SENDER)
+    assert isinstance(sender_from_env(), BrevoSender)
+
+    # Allowed in production, unlike the log sender, and needs no SMTP setting.
+    monkeypatch.setenv("AIPM_ENV", "production")
+    assert isinstance(sender_from_env(), BrevoSender)
+
+
+def test_a_brevo_key_with_a_space_or_a_line_break_is_refused_without_being_shown(monkeypatch):
+    monkeypatch.setenv("AIPM_EMAIL_MODE", "brevo")
+    monkeypatch.setenv("AIPM_EMAIL_FROM", SENDER)
+    monkeypatch.setenv("AIPM_BREVO_API_KEY", "xkeysib-abc def")
+
+    with pytest.raises(EmailConfigurationError) as raised:
+        sender_from_env()
+
+    assert "AIPM_BREVO_API_KEY" in str(raised.value) and "xkeysib" not in str(raised.value)
+
+
+def test_the_real_post_returns_a_refusal_instead_of_raising(monkeypatch):
+    import io
+    import urllib.error
+
+    def refuse(request, timeout):
+        assert request.full_url == "https://api.brevo.com/v3/smtp/email" and request.method == "POST"
+        raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, io.BytesIO(b'{"code": "unauthorized"}'))
+
+    monkeypatch.setattr(sign_in_email.urllib.request, "urlopen", refuse)
+
+    assert sign_in_email._post(sign_in_email.BREVO_URL, {}, b"{}") == (401, b'{"code": "unauthorized"}')

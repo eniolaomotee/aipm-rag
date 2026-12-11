@@ -73,7 +73,7 @@ def development_environment(monkeypatch, request):
     # server is ignored; an app that enforces sign-in and is given no sender
     # gets the development one, which writes the link to the log.
     for name in list(os.environ):
-        if name.startswith(("AIPM_SMTP_", "AIPM_EMAIL_")):
+        if name.startswith(("AIPM_SMTP_", "AIPM_EMAIL_", "AIPM_BREVO_")):
             monkeypatch.delenv(name, raising=False)
 
     monkeypatch.setenv("AIPM_EMAIL_MODE", "log")
@@ -155,6 +155,17 @@ def write_pdf(path, text: str) -> None:
     with pymupdf.open() as pdf:
         pdf.new_page().insert_text((72, 72), text)
         pdf.save(path)
+
+
+@pytest.fixture
+def sample_pdf(tmp_path) -> str:
+    """A small PDF written for the test, so that no test depends on a file
+    that is not in the repository."""
+
+    path = tmp_path / "example.pdf"
+    write_pdf(path, "A project charter names the sponsor, the goal and the limits of a project.")
+
+    return str(path)
 
 
 @pytest.fixture

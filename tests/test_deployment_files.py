@@ -100,3 +100,44 @@ def test_the_backup_script_knows_both_databases_and_no_other(name):
     script = (DEPLOY / "backup.sh").read_text()
 
     assert name in script and "Unknown database" in script and "umask 077" in script
+
+
+def test_the_linux_install_brings_no_gpu_libraries():
+    """The server runs its two retrieval models on CPU. The lock file must
+    keep choosing PyTorch's CPU-only build on Linux."""
+
+    lock = (ROOT / "uv.lock").read_text()
+
+    assert 'name = "nvidia-' not in lock
+    assert "download.pytorch.org/whl/cpu" in lock
+
+
+RAILWAY = (DEPLOY / "Caddyfile.railway").read_text()
+
+
+def test_on_railway_the_proxy_obtains_no_certificate_and_listens_where_it_is_told():
+    assert "auto_https off" in RAILWAY
+    assert ":{$PORT:8080} {" in RAILWAY
+    assert "reverse_proxy {$API_UPSTREAM}" in RAILWAY
+
+
+def test_on_railway_the_api_is_told_one_client_address_and_nothing_the_caller_sent():
+    assert "client_ip_headers X-Real-IP" in RAILWAY
+    assert "header_up X-Forwarded-For {client_ip}" in RAILWAY
+    # Not the incoming list, which a caller can start with anything.
+    assert "{http.request.header.X-Forwarded-For}" not in RAILWAY
+
+
+def test_the_railway_proxy_serves_the_page_and_the_api_like_the_single_server_one():
+    single = (DEPLOY / "Caddyfile").read_text()
+
+    for line in ("handle_path /api/* {", "flush_interval -1", "try_files {path} /index.html",
+                 'X-Frame-Options "DENY"', 'Referrer-Policy "no-referrer"'):
+        assert line in RAILWAY and line in single, line
+
+
+def test_the_page_image_uses_the_single_server_proxy_unless_told_otherwise():
+    recipe = (DEPLOY / "Dockerfile.web").read_text()
+
+    assert "ARG CADDYFILE=deploy/Caddyfile\n" in recipe
+    assert "COPY ${CADDYFILE} /etc/caddy/Caddyfile" in recipe

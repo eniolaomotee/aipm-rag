@@ -12,7 +12,18 @@ dependencies = [
     "python-dotenv>=1.2.4",
     "sentence-transformers>=6.2.0",
     "sqlalchemy>=2.0,<3.0",
+    # Named only so that the source below applies to it: on Linux the
+    # CPU-only build, without several GB of GPU libraries nothing here uses.
+    "torch>=2.15",
 ]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [project.optional-dependencies]
 # Only needed to generate answers with a model served by Ollama.
