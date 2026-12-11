@@ -10,6 +10,7 @@ import {
 } from '../api/types';
 import { Icon } from '../components/Icon';
 import { Mark } from '../components/Mark';
+import { RotatingHeadline } from '../components/RotatingHeadline';
 import { saysNoSuchRoute, type SignedOutReason } from '../hooks/useSession';
 import { errorCopy, plural } from '../lib/format';
 
@@ -91,12 +92,21 @@ interface SignInPageProps {
  * account, or may sign in at all, is for its owner to learn from their inbox,
  * not for anyone who types it here.
  */
+/** The panel's headlines, in turn. The second, third and fourth each go with one of the points below. */
+export const HEADLINES = [
+  'Project-management answers you can check.',
+  'Grounded in your course material, nothing else.',
+  'Every answer shows the pages it rests on.',
+  'Not in the documents? It says so.',
+] as const;
+
 export function SignInPage({ client, reason, onSignIn }: SignInPageProps) {
   const fieldId = useId();
   const helpId = useId();
   const passwordId = useId();
   const passwordHelpId = useId();
   // A backend that signs in by link only answers "no such route" to the password ones.
+  const [turn, setTurn] = useState(0);
   const [linkOnly, setLinkOnly] = useState(!onSignIn);
   const [mode, setMode] = useState<Mode>(onSignIn ? 'password' : 'link');
   const [email, setEmail] = useState('');
@@ -217,26 +227,26 @@ export function SignInPage({ client, reason, onSignIn }: SignInPageProps) {
           <h1 className="gate__name">PM Assistant</h1>
         </div>
 
-        <p className="gate__headline">Project-management answers you can check.</p>
+        <RotatingHeadline lines={HEADLINES} onTurn={setTurn} />
         <p className="gate__lede">
           Ask a project-management question. The assistant answers from the approved course documents only, and shows
           the passages each answer rests on.
         </p>
 
         <ul className="gate__points">
-          <li>
+          <li className={turn === 1 ? 'is-on' : undefined}>
             <Icon name="check" />
             <span>
               <strong>Grounded in the course material.</strong> Answers come from the approved documents only.
             </span>
           </li>
-          <li>
+          <li className={turn === 2 ? 'is-on' : undefined}>
             <Icon name="check" />
             <span>
               <strong>Every answer cites its sources.</strong> See the document and page each one rests on.
             </span>
           </li>
-          <li>
+          <li className={turn === 3 ? 'is-on' : undefined}>
             <Icon name="check" />
             <span>
               <strong>Honest about gaps.</strong> When the documents don’t cover a question, it says so.
