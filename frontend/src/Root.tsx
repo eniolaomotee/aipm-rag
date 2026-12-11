@@ -9,7 +9,8 @@ import { errorCopy } from './lib/format';
 import { AdminPage } from './pages/AdminPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { LibraryPage } from './pages/LibraryPage';
-import { SignInPage } from './pages/SignInPage';
+import { AccountPage } from './pages/AccountPage';
+import { RESET_FLAG, SignInPage } from './pages/SignInPage';
 import { Link, navigate, PATHS, usePath } from './router';
 
 const ADMIN: NavItem = { to: PATHS.admin, label: 'Admin', icon: 'admin' };
@@ -21,6 +22,19 @@ const STORED: NavItem[] = [
   { to: PATHS.history, label: 'History', icon: 'history' },
   { to: PATHS.library, label: 'Library', icon: 'library' },
 ];
+
+const ACCOUNT: NavItem = { to: PATHS.account, label: 'Account', icon: 'account' };
+
+/** Whether a reset link was asked for from this browser; asking is forgotten once read. */
+function takeResetRequest(): boolean {
+  try {
+    const asked = window.localStorage.getItem(RESET_FLAG) !== null;
+    window.localStorage.removeItem(RESET_FLAG);
+    return asked;
+  } catch {
+    return false;
+  }
+}
 
 const SIGN_IN_PATHS: string[] = [PATHS.signIn, PATHS.verify];
 
@@ -85,9 +99,13 @@ export function Root({ client }: { client: AssistantClient }) {
   useEffect(() => {
     const onSignIn = SIGN_IN_PATHS.includes(path);
 
-    if (state.status === 'signed_in' && onSignIn) navigate(PATHS.ask, { replace: true });
+    if (state.status === 'signed_in' && onSignIn) {
+      // A reset link signs in like any other, and then leads to choosing the new password.
+      const reset = state.viaLink === true && state.user?.has_password != null && takeResetRequest();
+      navigate(reset ? PATHS.account : PATHS.ask, { replace: true });
+    }
     if (state.status === 'signed_out' && (!onSignIn || window.location.hash)) navigate(PATHS.signIn, { replace: true });
-  }, [state.status, path]);
+  }, [state, path]);
 
   if (state.status === 'checking') {
     return (
@@ -121,7 +139,13 @@ export function Root({ client }: { client: AssistantClient }) {
 
   if (state.status === 'signed_out') {
     // Only a client with sign-in routes can be signed out of.
-    return <SignInPage client={client as WorkspaceClient} reason={state.reason} />;
+    return (
+      <SignInPage
+        client={client as WorkspaceClient}
+        reason={state.reason}
+        onSignIn={(email, password, signal) => session.signIn(email, password, signal)}
+      />
+    );
   }
 
   // A named user means a backend that stores things for them.
@@ -129,7 +153,9 @@ export function Root({ client }: { client: AssistantClient }) {
   // Offered to admins only. The backend refuses a student either way; this
   // only keeps a page that would fail out of their way.
   const admin = workspace !== null && state.user?.role === 'admin';
-  const pages = workspace ? [ASK, ...STORED, ...(admin ? [ADMIN] : [])] : [ASK];
+  // Only a backend that says whether a password is set has passwords to set.
+  const passwords = workspace !== null && state.user?.has_password != null;
+  const pages = workspace ? [ASK, ...STORED, ...(admin ? [ADMIN] : []), ...(passwords ? [ACCOUNT] : [])] : [ASK];
 
   const account = (
     <AccountBar
@@ -154,7 +180,9 @@ export function Root({ client }: { client: AssistantClient }) {
         ? 'library'
         : admin && path === PATHS.admin
           ? 'admin'
-          : null;
+          : passwords && path === PATHS.account
+            ? 'account'
+            : null;
 
   return (
     <>
@@ -200,6 +228,11 @@ export function Root({ client }: { client: AssistantClient }) {
         </PageFrame>
       )}
 
+      {workspace && state.user && page === 'account' && (
+        <PageFrame account={account}>
+          <AccountPage client={workspace} user={state.user} viaLink={state.viaLink === true} onSet={session.passwordSet} />
+        </PageFrame>
+      )}
       {!onAsk && page === null && (
         <PageFrame account={account}>
           <main className="main">

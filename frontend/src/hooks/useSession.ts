@@ -12,7 +12,8 @@ export type SessionState =
   | { status: 'checking' }
   | { status: 'signed_out'; reason?: SignedOutReason }
   /** `user` is null for a backend that has no sign-in: everyone is let in, nobody is named. */
-  | { status: 'signed_in'; user: User | null }
+  /** `viaLink`: this page load signed in from an emailed link, which lets a password be set without the old one. */
+  | { status: 'signed_in'; user: User | null; viaLink?: boolean }
   /** The backend could not say. Not the same as signed out. */
   | { status: 'unavailable'; error: AssistantApiError };
 
@@ -22,9 +23,12 @@ function toApiError(error: unknown): AssistantApiError {
 }
 
 /** A backend that has no such route: it answers 404 or 405, and not about a stored thing. */
-function saysNoSuchRoute(error: AssistantApiError): boolean {
+export function saysNoSuchRoute(error: AssistantApiError): boolean {
   return error.code !== 'not_found' && (error.status === 404 || error.status === 405);
 }
+
+/** Signing in and up fail in their own ways, which the sign-in page shows. */
+const UNGUARDED = new Set(['requestSignInLink', 'startSession', 'register', 'startPasswordSession']);
 
 // setTimeout cannot wait longer than this; a longer session is rechecked then.
 const MAX_TIMER_MS = 2_147_000_000;
@@ -40,7 +44,7 @@ function guarded<T extends AssistantClient>(client: T, onUnauthenticated: () => 
   for (const [name, value] of Object.entries(client)) {
     if (typeof value !== 'function') continue;
     // Signing in fails in its own ways, which the sign-in page shows.
-    if (name === 'requestSignInLink' || name === 'startSession') continue;
+    if (UNGUARDED.has(name)) continue;
 
     wrapped[name] = (...args: unknown[]) => {
       const result = (value as (...inner: unknown[]) => unknown).apply(client, args);
@@ -89,7 +93,7 @@ export function useSession(client: AssistantClient, linkHash: string) {
       if (token) {
         const session = await client.startSession(token);
         stored.current = saveSession(session);
-        setState({ status: 'signed_in', user: session.user });
+        setState({ status: 'signed_in', user: session.user, viaLink: true });
         return;
       }
 
@@ -128,6 +132,24 @@ export function useSession(client: AssistantClient, linkHash: string) {
     return () => clearTimeout(timer);
   }, [signedIn, signedOut]);
 
+  /** Sign in with a password. A refusal is thrown, for the sign-in page to show. */
+  const signIn = useCallback(
+    async (email: string, password: string, signal?: AbortSignal) => {
+      if (!isWorkspace(client)) return;
+      const session = await client.startPasswordSession(email, password, signal);
+      stored.current = saveSession(session);
+      setState({ status: 'signed_in', user: session.user });
+    },
+    [client],
+  );
+
+  /** A password was set or changed: the user now has one. */
+  const passwordSet = useCallback(() => {
+    setState((current) =>
+      current.status === 'signed_in' && current.user ? { ...current, user: { ...current.user, has_password: true } } : current,
+    );
+  }, []);
+
   const signOut = useCallback(async () => {
     try {
       if (isWorkspace(client)) await client.endSession();
@@ -140,5 +162,5 @@ export function useSession(client: AssistantClient, linkHash: string) {
   /** The same client, with an ended session noticed wherever it shows up. */
   const guardedClient = useMemo(() => guarded(client, () => signedOut('expired')), [client, signedOut]);
 
-  return { state, signOut, retry: check, client: guardedClient as AssistantClient | WorkspaceClient };
+  return { state, signIn, passwordSet, signOut, retry: check, client: guardedClient as AssistantClient | WorkspaceClient };
 }

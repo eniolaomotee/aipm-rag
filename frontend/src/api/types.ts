@@ -81,6 +81,10 @@ export type ApiErrorCode =
   | 'rate_limited'
   /** The sign-in link has been used, has expired or was never issued. */
   | 'invalid_link'
+  /** Wrong address or password, or the current password was wrong. One code for every cause. */
+  | 'invalid_credentials'
+  /** The password does not meet the server's rule. */
+  | 'weak_password'
   /** The address already has an invite that has not been revoked. */
   | 'invite_exists'
   | 'gateway_error'
@@ -198,6 +202,8 @@ export interface User {
   email: string;
   name: string | null;
   role: Role;
+  /** Whether a password is set. Null from a backend that signs in by link only. */
+  has_password: boolean | null;
 }
 
 export interface Conversation {
@@ -310,6 +316,19 @@ export interface WorkspaceClient extends AssistantClient {
   requestSignInLink(email: string, signal?: AbortSignal): Promise<void>;
   /** Exchange the token of an emailed link for a session. A link works once. */
   startSession(linkToken: string, signal?: AbortSignal): Promise<Session>;
+  /**
+   * Create an account with a password. Resolves in the same way whether or
+   * not the address already has one: a confirmation link is emailed, and the
+   * password counts only once that link has been opened.
+   */
+  register(email: string, password: string, signal?: AbortSignal): Promise<void>;
+  /** Sign in with a password. Every cause of refusal is `invalid_credentials`. */
+  startPasswordSession(email: string, password: string, signal?: AbortSignal): Promise<Session>;
+  /**
+   * Set a first password or replace one. The current password is needed
+   * unless this session began from an emailed link.
+   */
+  setPassword(password: string, currentPassword?: string, signal?: AbortSignal): Promise<void>;
   /** End the current session. Not an error when it has already ended. */
   endSession(signal?: AbortSignal): Promise<void>;
 
@@ -339,6 +358,14 @@ export interface WorkspaceClient extends AssistantClient {
 export const MAX_TITLE_CHARS = 200;
 /** The longest address the backend accepts. */
 export const MAX_EMAIL_CHARS = 320;
+/** The server's rule for a password: its length, and nothing else. */
+export const MIN_PASSWORD_CHARS = 10;
+export const MAX_PASSWORD_CHARS = 128;
+
+/** A password's length as the server counts it: in characters, so an emoji is one. */
+export function passwordLength(password: string): number {
+  return [...password].length;
+}
 
 /** Whether text has the shape of an email address. Only the backend knows whether it is invited. */
 export function looksLikeEmail(text: string): boolean {

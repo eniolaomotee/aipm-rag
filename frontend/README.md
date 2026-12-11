@@ -171,7 +171,7 @@ An entry of `GET /admin/feedback` carries no conversation or message identifier,
 
 ## Signing in
 
-Sign-in is by a link sent by email. There is no password and no Microsoft sign-in. Whether any address may sign in or only invited ones is a server setting (backend PR #86); the page reads the same either way. The contract is the "Sign-in" section of `docs/api.md` (backend PR #72).
+Sign-in is by a link sent by email, or by a password (see [Passwords](#passwords), which waits on the backend). There is no Microsoft sign-in. Whether any address may sign in or only invited ones is a server setting (backend PR #86); the page reads the same either way. The contract is the "Sign-in" section of `docs/api.md` (backend PR #72).
 
 1. The sign-in page takes an email address and calls `POST /auth/links`. The reply, and what the page then says, is the same for every address: whether one is invited is learned from the inbox, not from this page.
 2. The emailed link opens `/sign-in/verify#token=…`. The token is in the fragment, so it is not sent to any server by the browser. The page exchanges it with `POST /auth/sessions`, stores the session, and replaces the address so the token is in neither the address bar nor the history. The same fragment on `/sign-in` works too.
@@ -196,6 +196,24 @@ An `unauthenticated` reply from any later request returns the user to the sign-i
 
 **In development against the real backend,** run it with `AIPM_AUTH_MODE=disabled` to skip sign-in (the sign-in routes then answer 404 and everyone is a local admin), or with `AIPM_EMAIL_MODE=log` and take the link from the server log.
 
+### Passwords
+
+**Not yet in the backend.** The contract is "Passwords (planned)" in `docs/api.md` (backend PR #118); the routes are not built, and the page has been tested against the mock only. Until a backend has them, the page notices the first "no such route" reply, says "This server signs in by emailed link only", and offers links alone.
+
+| Route | The page uses it to |
+|---|---|
+| `POST /auth/register` `{email, password}` → 202 | Create an account. A confirmation link is emailed; the password counts once the link is opened. The reply is the same whether or not the address has an account, and an existing account's password is left alone. |
+| `POST /auth/password-sessions` `{email, password}` → the same session as a link | Sign in. Every refusal is 401 `invalid_credentials`, with one message. |
+| `PUT /me/password` `{password, current_password?}` → 204 | Set or change a password, from the Account page. |
+| `has_password` on `GET /me` and the session's user | Decide whether the Account page says "set" or "change". Absent means a link-only backend: no Account page. |
+
+- **The sign-in page** opens on email and password, with "Email me a link instead", "Forgot password?" and "Create an account" beneath.
+- **Forgot password** asks for an ordinary sign-in link and notes in local storage (`aipm.reset-password`) that a reset was asked for. When a link then signs the person in on that browser, they land on `/account` and choose a new password without the old one. On another browser the link just signs in, and the Account page will ask for the current password; the backend is expected to waive it for a session begun by link.
+- **Changing a password** ends the account's other sessions; the one that made the change stays signed in.
+- **The rule for a password** is 10 to 128 characters, counted as characters and used exactly as typed, checked in the page before the backend is asked; a 422 `weak_password` from the backend is shown too.
+- **The password is never stored** by the page: it is held in the form while typed and sent once.
+- **With the mock,** any address not on the invite list can create an account, and passwords are kept, as typed, in the tab's session storage with the rest of the mock's state.
+
 ### Pages and addresses
 
 | Path | Page |
@@ -204,6 +222,7 @@ An `unauthenticated` reply from any later request returns the user to the sign-i
 | `/history` | The user's stored conversations: open one again, or delete it |
 | `/library` | The approved documents the assistant answers from |
 | `/admin` | Admins only: who can sign in, and what people said about answers |
+| `/account` | Set or change a password; only on a backend that has passwords |
 | `/sign-in`, `/sign-in/verify` | Sign in; where an emailed link lands |
 
 Paths are handled in the browser (`src/router.tsx`, no library). `vite` and `vite preview` answer any path with the page. **Whatever serves the built page must do the same:** answer every path that is not a file with `index.html`, or a reload on `/sign-in/verify` is a 404 and emailed links do not work. The backend's `AIPM_AUTH_LINK_BASE_URL` must be this page's address followed by `/sign-in/verify`.

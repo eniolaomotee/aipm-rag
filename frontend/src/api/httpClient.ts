@@ -47,6 +47,10 @@ export const ROUTES = {
   /** Sign-in by emailed link. Neither route needs a token. */
   authLinks: '/auth/links',
   authSessions: '/auth/sessions',
+  /** Sign-up and sign-in with a password. Neither needs a token. */
+  authRegister: '/auth/register',
+  authPasswordSessions: '/auth/password-sessions',
+  myPassword: '/me/password',
   currentSession: '/auth/sessions/current',
   adminInvites: '/admin/invites',
   adminInvite: (id: string) => `/admin/invites/${encodeURIComponent(id)}`,
@@ -161,6 +165,8 @@ const BACKEND_CODES: Record<string, ApiErrorCode> = {
   question_in_progress: 'question_in_progress',
   rate_limited: 'rate_limited',
   invalid_link: 'invalid_link',
+  invalid_credentials: 'invalid_credentials',
+  weak_password: 'weak_password',
   invite_exists: 'invite_exists',
   // Not a backend code: written by the development proxy (vite.config.ts)
   // when nothing answers at the backend's address.
@@ -586,6 +592,15 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
     // The reply is the same for every address, and nothing in it is used.
     requestSignInLink: (email, signal) => call('POST', ROUTES.authLinks, nothing, { body: { email: email.trim() }, signal }),
     startSession: (linkToken, signal) => call('POST', ROUTES.authSessions, parseSession, { body: { token: linkToken }, signal }),
+    register: (email, password, signal) =>
+      call('POST', ROUTES.authRegister, nothing, { body: { email: email.trim(), password }, signal }),
+    startPasswordSession: (email, password, signal) =>
+      call('POST', ROUTES.authPasswordSessions, parseSession, { body: { email: email.trim(), password }, signal }),
+    setPassword: (password, currentPassword, signal) =>
+      call('PUT', ROUTES.myPassword, nothing, {
+        body: currentPassword === undefined ? { password } : { password, current_password: currentPassword },
+        signal,
+      }),
     endSession: (signal) => call('DELETE', ROUTES.currentSession, nothing, { signal }),
 
     async listInvites(page = {}) {

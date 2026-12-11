@@ -176,6 +176,7 @@ export function parseUser(body: unknown): User {
     email: text(value, 'email'),
     name: optionalText(value, 'name'),
     role: oneOf(value, 'role', ROLES),
+    has_password: typeof value.has_password === 'boolean' ? value.has_password : null,
   };
 }
 

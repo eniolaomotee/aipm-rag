@@ -13,6 +13,8 @@ export const PATHS = {
   history: '/history',
   library: '/library',
   admin: '/admin',
+  /** Setting or changing a password. */
+  account: '/account',
   signIn: '/sign-in',
   /** Where an emailed sign-in link lands, with its token in the fragment. */
   verify: '/sign-in/verify',

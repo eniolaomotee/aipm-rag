@@ -55,6 +55,7 @@ describe('signing in', () => {
 
     for (const email of [MOCK_STUDENT_EMAIL, 'stranger@example.org']) {
       await user.type(screen.getByLabelText('Email address'), email);
+      await user.click(screen.getByRole('button', { name: 'Email me a link instead' }));
       await user.click(screen.getByRole('button', { name: 'Email me a sign-in link' }));
 
       const heading = await screen.findByRole('heading', {
@@ -78,6 +79,7 @@ describe('signing in', () => {
     const user = await open(client);
 
     await user.type(screen.getByLabelText('Email address'), 'not an address');
+    await user.click(screen.getByRole('button', { name: 'Email me a link instead' }));
     await user.click(screen.getByRole('button', { name: 'Email me a sign-in link' }));
 
     expect(screen.getByText('Enter an email address, such as name@example.edu.')).toBeInTheDocument();
@@ -94,6 +96,7 @@ describe('signing in', () => {
     const user = await open(client);
 
     await user.type(screen.getByLabelText('Email address'), MOCK_STUDENT_EMAIL);
+    await user.click(screen.getByRole('button', { name: 'Email me a link instead' }));
     await user.click(screen.getByRole('button', { name: 'Email me a sign-in link' }));
 
     expect(
@@ -148,7 +151,7 @@ describe('signing in', () => {
     await open(client, link);
 
     expect(await screen.findByText(/That sign-in link can’t be used/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Email me a sign-in link' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Email me a link instead' })).toBeInTheDocument();
     expect(window.location.hash).toBe('');
     expect(loadSession()).toBeNull();
   });
@@ -203,7 +206,7 @@ describe('being signed in', () => {
     await user.type(screen.getByLabelText('Your question'), 'A question');
     await user.click(screen.getByRole('button', { name: 'Ask' }));
 
-    expect(await screen.findByText('Your sign-in has ended. Ask for a new link to carry on.')).toBeInTheDocument();
+    expect(await screen.findByText('Your sign-in has ended. Sign in again to carry on.')).toBeInTheDocument();
     expect(loadSession()).toBeNull();
   });
 
@@ -212,7 +215,7 @@ describe('being signed in', () => {
 
     await open(signedOutMock());
 
-    expect(screen.getByText('Your sign-in has ended. Ask for a new link to carry on.')).toBeInTheDocument();
+    expect(screen.getByText('Your sign-in has ended. Sign in again to carry on.')).toBeInTheDocument();
   });
 
   it('signs out when the session’s own time is up', async () => {
@@ -228,6 +231,7 @@ describe('being signed in', () => {
           email: MOCK_STUDENT_EMAIL,
           name: null,
           role: 'student',
+          has_password: null,
         },
       });
       await open(client, link);
@@ -237,7 +241,7 @@ describe('being signed in', () => {
         vi.advanceTimersByTime(61_000);
       });
 
-      expect(screen.getByText('Your sign-in has ended. Ask for a new link to carry on.')).toBeInTheDocument();
+      expect(screen.getByText('Your sign-in has ended. Sign in again to carry on.')).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -375,6 +379,7 @@ describe('sign-in routes of the HTTP adapter', () => {
       email: 'student@example.edu',
       name: null,
       role: 'student',
+      has_password: false,
     },
   };
 

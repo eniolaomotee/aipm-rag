@@ -2423,6 +2423,56 @@ a:hover {
   font-family: var(--font-ui);
 }
 
+/* --- Passwords: sign-in ways and the account form -------------------------------------- */
+
+.sign-in__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.sign-in__switch {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 0.2em;
+  transition: text-decoration-color 150ms ease;
+}
+
+.sign-in__switch:hover {
+  text-decoration-color: currentColor;
+}
+
+.sign-in__ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-lg);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--rule);
+}
+
+.account-form {
+  width: 100%;
+  max-width: 28rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-sm);
+}
+
+.account-form .button {
+  align-self: flex-start;
+  margin-top: var(--space-xs);
+}
+
 /* --- Admin: figures ------------------------------------------------------------------ */
 
 .listing__head {

@@ -150,7 +150,9 @@ describe('sign-in', () => {
   it('parses the user and refuses a role it does not know', () => {
     const user = { id: 'u1', email: 'student@example.edu', name: null, role: 'student' };
 
-    expect(parseUser(user)).toEqual(user);
+    // A backend that signs in by link only does not say whether a password is set.
+    expect(parseUser(user)).toEqual({ ...user, has_password: null });
+    expect(parseUser({ ...user, has_password: true }).has_password).toBe(true);
     expect(() => parseUser({ ...user, role: 'owner' })).toThrow(AssistantApiError);
   });
 });
