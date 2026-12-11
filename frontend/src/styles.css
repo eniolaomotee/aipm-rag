@@ -3138,35 +3138,9 @@ a:hover {
   text-align: center;
 }
 
-/* Sources kept discreet: a title, a page, and the terms folded away. */
-.source__where {
+/* The thanks that stands in for the rating before it leaves. */
+.rating__thanks {
   color: var(--ink-soft);
-  font-size: var(--text-xs);
-}
-
-.source__more {
-  margin-top: var(--space-xs);
-  font-size: var(--text-xs);
-}
-
-.source__more summary {
-  width: fit-content;
-  color: var(--ink-soft);
-  cursor: pointer;
-  list-style: none;
-  text-decoration: underline;
-  text-decoration-color: var(--rule-strong);
-  text-underline-offset: 0.2em;
-}
-
-.source__more summary::-webkit-details-marker {
-  display: none;
-}
-
-.source__more summary:hover {
-  color: var(--accent);
-}
-
-.source__more .source__terms {
-  margin-top: var(--space-xs);
+  font-size: var(--text-sm);
+  animation: rise 400ms var(--ease-expo) both;
 }
