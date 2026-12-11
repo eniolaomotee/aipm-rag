@@ -1,18 +1,8 @@
-import { useId } from 'react';
-import type { AssistantAnswer, EvidenceLevel, Feedback, Rating } from '../api/types';
+import type { AssistantAnswer, Feedback, Rating } from '../api/types';
 import type { RatingState } from '../hooks/useAssistant';
-import { EVIDENCE_LABELS, plural } from '../lib/format';
+import { plural } from '../lib/format';
 import { AnswerActions } from './AnswerActions';
-import { Citation } from './Citation';
-
-function EvidenceBadge({ level }: { level: EvidenceLevel }) {
-  return (
-    <p className={`evidence evidence--${level}`}>
-      <span className="evidence__mark" aria-hidden="true" />
-      {EVIDENCE_LABELS[level]}
-    </p>
-  );
-}
+import { Sources } from './Sources';
 
 interface AnswerViewProps {
   question: string;
@@ -44,7 +34,6 @@ export function AnswerView({
   rating = NOT_RATING,
   onRate,
 }: AnswerViewProps) {
-  const sourcesId = useId();
   const declined = answer.insufficient_context;
 
   const paragraphs = answer.answer.split(/\n{2,}/).filter((paragraph) => paragraph.trim());
@@ -57,13 +46,10 @@ export function AnswerView({
           {question}
         </h2>
 
-        <EvidenceBadge level={answer.evidence_level} />
-
         {declined ? (
           <div className="declined">
             <h3 className="declined__title">The documents don’t answer this</h3>
             <p>{answer.answer}</p>
-            {answer.limitation && <p className="declined__why">{answer.limitation}</p>}
             <p className="muted">
               The assistant only answers from the approved documents, so it gives no answer rather than guess. Try
               different wording, or a question closer to project management.
@@ -77,12 +63,7 @@ export function AnswerView({
           </div>
         )}
 
-        {!declined && answer.limitation && (
-          <div className="note note--partial" role="note">
-            <h3 className="note__title">Not covered by the documents</h3>
-            <p>{answer.limitation}</p>
-          </div>
-        )}
+        {!declined && <Sources sources={answer.sources} />}
 
         {answer.rejected_citations.length > 0 && (
           <div className="note" role="note">
@@ -122,19 +103,6 @@ export function AnswerView({
           </>
         )}
       </div>
-
-      {!declined && (
-        <aside className="result__sources" aria-labelledby={sourcesId}>
-          <h3 id={sourcesId} className="eyebrow">
-            {plural(answer.sources.length, 'source', 'sources')}
-          </h3>
-          <ol className="sources">
-            {answer.sources.map((source) => (
-              <Citation key={source.chunk_id} source={source} />
-            ))}
-          </ol>
-        </aside>
-      )}
     </article>
   );
 }

@@ -7,7 +7,6 @@ import { errorCopy, locatorLabel } from '../lib/format';
 export function answerAsText(question: string, answer: AssistantAnswer): string {
   const lines = [question, '', answer.answer];
 
-  if (answer.limitation) lines.push('', `Not covered by the documents: ${answer.limitation}`);
 
   if (answer.sources.length > 0) {
     lines.push('', 'Sources:');

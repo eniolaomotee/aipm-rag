@@ -39,10 +39,10 @@ Other commands:
 
 - **Asking.** One question at a time, up to 4,000 characters (the backend's limit). Enter asks, Shift+Enter starts a new line.
 - **Stop waiting.** A question in flight can be abandoned. This stops the page waiting; it does not stop the backend, which finishes the answer in the background and keeps one of its two slots until it has. The page says so next to the button.
-- **Answer.** The answer text, with a mark for the evidence level: supported, partly covered, or not in the documents.
+- **Answer.** The answer text only. How well the documents covered the question, and what they left out, are not shown to the student; the Admin page still shows both.
 - **Partial answers.** What the documents do not cover is shown in a note under the answer.
 - **Not enough evidence.** Shown as a normal result, not as an error, with the reason and no sources.
-- **Sources.** One numbered citation per cited passage, kept discreet: the document title, and the page when there is one. Attribution and terms of use are folded behind "Attribution and terms", because some documents may only be used if their reference is kept. Chunk IDs, versions and collections are not shown.
+- **Sources.** A row of small chips under the answer, one per cited document, showing its title only (file extensions and underscores tidied). A document cited for several passages appears once. Pressing a chip opens that document's attribution and terms of use, because some documents may only be used if their reference is kept. Pages, chunk IDs, versions and collections are not shown.
 - **Loading.** Says the model can take minutes once ten seconds have passed.
 - **Errors.** A separate message for each kind of failure, with "Ask again" where repeating can help. A failure is never shown as "the documents do not cover this": only a 2xx response is ever read as an answer.
 - **Busy.** When the backend refuses a question because it is at its limit, "Ask again" is disabled for as long as the backend's `Retry-After` header says (10 seconds if the header is missing or unreadable, never more than 120).
