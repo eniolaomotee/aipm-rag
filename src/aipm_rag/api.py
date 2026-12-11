@@ -42,6 +42,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from aipm_generation import GenerationConfig
+from aipm_rag import general_answer as general_answers
 from aipm_rag.assistant import (
     DEFAULT_K,
     AssistantConfigurationError,
@@ -176,6 +177,8 @@ class AskResponse(BaseModel):
     limitation: str | None
     retrieved_chunk_ids: list[int]
     rejected_citations: list[str]
+    # "documents", "general_knowledge" or "none".
+    basis: str
     # Where the answer was stored, if it was.
     conversation_id: str | None
     message_id: str | None
@@ -561,6 +564,16 @@ def create_app(
                 "question and the passages retrieved for it are sent to it (%s is set).",
                 ALLOW_EXTERNAL_SETTING,
             )
+
+    try:
+        if general_answers.enabled():
+            logger.warning(
+                "General answers are on (%s): a question the documents do not cover is "
+                "answered from the model's own knowledge, labelled and without sources.",
+                general_answers.SETTING,
+            )
+    except general_answers.GeneralAnswersConfigurationError as error:
+        raise AssistantConfigurationError(str(error)) from error
 
     if auth is None:
         # Raises AuthConfigurationError: no settings, no server.

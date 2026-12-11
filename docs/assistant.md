@@ -202,6 +202,22 @@ When declining, `insufficient_context` is `True`, `sources` is empty and `answer
 
 Retrieval returns its nearest chunks for every question, relevant or not, and returns no relevance scores. So in practice the decision to decline is made by the model alone. In the one evaluation run, `gemma4:e2b-it-qat` declined 2 of the 8 unanswerable questions, answered 4 while saying the information was missing, and answered 2 without saying so. See [generation-evaluation.md](generation-evaluation.md#results-gemma4e2b-it-qat-8-december-2026).
 
+## Answers from general knowledge
+
+Off by default. With `AIPM_GENERAL_ANSWERS=on`, a question the documents do not cover is no longer met with the fixed sentence: the model is asked a second time, with no passages, to answer from what it knows. The owner decided this on 2026-12-11, so that a student always gets help. It reverses the earlier rule that the assistant never answers from the model's own knowledge.
+
+A general answer is kept apart from a grounded one:
+
+- `basis` is `general_knowledge` (a grounded answer says `documents`, the fixed sentence says `none`).
+- `limitation` carries a fixed notice, written in the code and not by the model: "This is general guidance. It does not come from your course documents, so check it against them."
+- It has no sources.
+- It is given only for project management, studying or working on a project, greetings, and questions about the assistant. For anything else the model is told to say the question is out of scope, and the student reads a fixed sentence saying what the assistant can help with (`basis` is `none`). With general answers off, the earlier fixed sentence about the documents is unchanged.
+- If the second call fails or its reply cannot be read, the fixed sentence is returned. The student never gets an error for it.
+
+What does not change: a question the documents do cover is answered from them with the citation check, and gets no second call. A partial answer still records what the documents do not cover, in `limitation`; the system prompt now tells the model to keep that out of the answer text itself and to start with what the documents do support. That is a change to the system prompt, so its hash differs from earlier evaluation runs.
+
+**Nothing checks a general answer.** It can be wrong, out of date or at odds with what the course teaches, and the only protection is the notice. Whether the model keeps to the subject is the model following an instruction, not a rule enforced here. It costs a second model call for each uncovered question. It has been tried on a handful of questions, not evaluated: the generation evaluation measures declining on unanswerable questions and runs with this off.
+
 ## Follow-up questions
 
 In a conversation, a question such as "explain that more simply" means nothing on its own. `aipm_rag.followup` handles it in two separate model calls.

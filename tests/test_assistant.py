@@ -912,6 +912,9 @@ def test_answer_has_no_switch_that_allows_unapproved_documents():
 
     assert set(inspect.signature(answer).parameters) == {
         "question", "pipeline", "k", "config", "client", "generate",
+        # Whether an uncovered question gets a labelled general answer. It
+        # changes nothing about which documents can be searched.
+        "general",
     }
 
 

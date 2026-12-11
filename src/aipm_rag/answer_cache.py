@@ -40,6 +40,7 @@ from sqlalchemy.orm import sessionmaker
 
 from aipm_generation import GenerationConfig
 from aipm_generation.prompt import SYSTEM_PROMPT
+from aipm_rag import general_answer as general_answers
 from aipm_generation.schema import MODEL_OUTPUT_SCHEMA
 from aipm_rag.app_models import AnswerCacheDB
 from aipm_rag.assistant import AssistantAnswer, Source
@@ -113,6 +114,10 @@ def cache_key(question: str, k: int, config: GenerationConfig, corpus: object) -
         "corpus": corpus,
     }
 
+    if general_answers.enabled():
+        # With general answers on, an uncovered question has another answer.
+        parts["general"] = general_answers.instructions_sha256()
+
     return hashlib.sha256(
         json.dumps(parts, sort_keys=True, default=str, ensure_ascii=False).encode("utf-8")
     ).hexdigest()
@@ -131,6 +136,13 @@ def _to_answer(stored: dict) -> AssistantAnswer:
         limitation=stored["limitation"],
         retrieved_chunk_ids=tuple(stored["retrieved_chunk_ids"]),
         rejected_citations=tuple(stored.get("rejected_citations", ())),
+        # Answers stored before `basis` existed were from the documents or declined.
+        basis=stored.get("basis")
+        or (
+            general_answers.BASIS_NONE
+            if stored["insufficient_context"]
+            else general_answers.BASIS_DOCUMENTS
+        ),
     )
 
 
