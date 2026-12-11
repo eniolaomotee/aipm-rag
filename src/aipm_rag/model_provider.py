@@ -8,6 +8,8 @@ config)`. Two things implement it:
   a base address, a key and a model name from the environment. Hosted
   services and self-hosted servers such as vLLM or llama.cpp speak it, so
   changing provider is configuration.
+- **Claude, through the Anthropic API**, with Anthropic's own SDK: a key
+  and a model name.
 
 Whichever answers, the prompt, the answer schema, the citation check and the
 rule for declining are the same: they run on this side.
@@ -40,9 +42,23 @@ API_KEY_SETTING = "AIPM_MODEL_API_KEY"
 NAME_SETTING = "AIPM_MODEL_NAME"
 JSON_MODE_SETTING = "AIPM_MODEL_JSON_MODE"
 ALLOW_EXTERNAL_SETTING = "AIPM_MODEL_ALLOW_EXTERNAL"
+EFFORT_SETTING = "AIPM_MODEL_EFFORT"
 
 OLLAMA = "ollama"
 OPENAI_COMPATIBLE = "openai"
+ANTHROPIC = "anthropic"
+PROVIDERS = (OLLAMA, OPENAI_COMPATIBLE, ANTHROPIC)
+
+# How much Claude works on an answer. It trades thoroughness against time
+# and cost; sampling settings (temperature, top_p, seed) are not accepted by
+# current Claude models, so this is the one control.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_EFFORT = "medium"
+
+# Room for Claude's reply. Its reasoning counts towards the limit, so the
+# answer's own limit (`max_output_tokens`) would cut replies short.
+ANTHROPIC_MAX_TOKENS = 8000
+ANTHROPIC_HOST = "api.anthropic.com"
 
 # A second provider, asked when the first cannot answer. Same settings with
 # this prefix; no provider named means no fallback.
@@ -81,16 +97,20 @@ class ProviderSettings:
     api_key: str = ""
     model: str = ""
     json_mode: str = JSON_SCHEMA
+    effort: str = DEFAULT_EFFORT
 
     @property
     def hosted(self) -> bool:
-        """Whether answers come over the OpenAI-compatible API."""
+        """Whether answers come from a provider's API and not from Ollama."""
 
-        return self.provider == OPENAI_COMPATIBLE
+        return self.provider != OLLAMA
 
     @property
     def external(self) -> bool:
         """Whether questions and passages leave this machine."""
+
+        if self.provider == ANTHROPIC:
+            return True
 
         return self.hosted and (urlsplit(self.base_url).hostname or "") not in LOCAL_HOSTS
 
@@ -110,10 +130,46 @@ class ProviderSettings:
 
         provider = read(PROVIDER_SETTING).lower() or OLLAMA
 
-        if provider not in (OLLAMA, OPENAI_COMPATIBLE):
+        if provider not in PROVIDERS:
             raise ModelProviderConfigurationError(
-                f"{name(PROVIDER_SETTING)} must be '{OLLAMA}' or '{OPENAI_COMPATIBLE}'."
+                f"{name(PROVIDER_SETTING)} must be '{OLLAMA}', '{OPENAI_COMPATIBLE}' or '{ANTHROPIC}'."
             )
+
+        def decided() -> None:
+            if os.environ.get(ALLOW_EXTERNAL_SETTING, "").strip().lower() not in ("1", "true", "yes"):
+                raise ModelProviderConfigurationError(
+                    f"The model provider is not on this machine: every question and the passages "
+                    f"retrieved for it would be sent to it. If whoever answers for the documents "
+                    f"has agreed, set {ALLOW_EXTERNAL_SETTING}=yes. See docs/model-provider.md."
+                )
+
+        if provider == ANTHROPIC:
+            settings = cls(
+                provider=provider,
+                api_key=read(API_KEY_SETTING),
+                model=read(NAME_SETTING),
+                effort=read(EFFORT_SETTING).lower() or DEFAULT_EFFORT,
+            )
+            missing = [
+                name(setting)
+                for setting, value in ((NAME_SETTING, settings.model), (API_KEY_SETTING, settings.api_key))
+                if not value
+            ]
+
+            if missing:
+                raise ModelProviderConfigurationError(
+                    f"{name(PROVIDER_SETTING)} is '{ANTHROPIC}' but {' and '.join(missing)} "
+                    f"{'is' if len(missing) == 1 else 'are'} not set. See docs/model-provider.md."
+                )
+
+            if settings.effort not in EFFORTS:
+                raise ModelProviderConfigurationError(
+                    f"{name(EFFORT_SETTING)} must be one of {', '.join(EFFORTS)}."
+                )
+
+            decided()
+
+            return settings
 
         if provider == OLLAMA:
             # For the first provider the Ollama model is `AIPM_GEN_MODEL`. A
@@ -166,14 +222,8 @@ class ProviderSettings:
                 f"{name(API_KEY_SETTING)} is not set. A provider that is not on this machine needs a key."
             )
 
-        if settings.external and os.environ.get(ALLOW_EXTERNAL_SETTING, "").strip().lower() not in (
-            "1", "true", "yes",
-        ):
-            raise ModelProviderConfigurationError(
-                f"The model provider is not on this machine: every question and the passages "
-                f"retrieved for it would be sent to it. If whoever answers for the documents "
-                f"has agreed, set {ALLOW_EXTERNAL_SETTING}=yes. See docs/model-provider.md."
-            )
+        if settings.external:
+            decided()
 
         return settings
 
@@ -347,6 +397,132 @@ class OpenAICompatibleClient:
         return None
 
 
+class AnthropicClient:
+    """Claude, through the Anthropic API and Anthropic's SDK.
+
+    Sends the same messages and the same answer schema as the other
+    clients. The system message becomes the request's `system`; the schema
+    is sent as a structured output format, so the reply is JSON that
+    follows it. Current Claude models do not accept temperature, top_p or a
+    seed, so none is sent: `AIPM_MODEL_EFFORT` is the control there is.
+    """
+
+    reports_first_token = True
+
+    def __init__(self, settings: ProviderSettings, timeout: float | None = None, client=None):
+        try:
+            import anthropic
+        except ImportError as error:  # pragma: no cover
+            raise GenerationUnavailable("the 'anthropic' package is not installed") from error
+
+        self._anthropic = anthropic
+        self._settings = settings
+        self._client = client or anthropic.Anthropic(
+            api_key=settings.api_key, timeout=timeout or anthropic.NOT_GIVEN
+        )
+
+    @property
+    def model(self) -> str:
+        return self._settings.model
+
+    def _request(self, messages: list, schema: dict) -> dict:
+        system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+        request = {
+            "model": self._settings.model,
+            "max_tokens": ANTHROPIC_MAX_TOKENS,
+            "messages": [m for m in messages if m["role"] != "system"],
+            "output_config": {
+                "effort": self._settings.effort,
+                "format": {"type": "json_schema", "schema": schema},
+            },
+        }
+
+        if system:
+            request["system"] = system
+
+        return request
+
+    def complete_json(self, messages: list, schema: dict, config: GenerationConfig, on_first_token=None):
+        anthropic = self._anthropic
+        started = False
+
+        try:
+            with self._client.messages.stream(**self._request(messages, schema)) as stream:
+                for _piece in stream.text_stream:
+                    if not started:
+                        started = True
+
+                        if on_first_token is not None:
+                            on_first_token()
+
+                message = stream.get_final_message()
+        except anthropic.RateLimitError as error:
+            raise ProviderThrottled(
+                "the model provider is limiting requests for now", _retry_after(error)
+            ) from error
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as error:
+            raise GenerationUnavailable("the model provider refused the credentials") from error
+        except anthropic.NotFoundError as error:
+            raise GenerationUnavailable("the model provider does not have this model") from error
+        except anthropic.APIStatusError as error:
+            # The provider's own message is not repeated: it can name accounts and limits.
+            raise GenerationUnavailable(
+                f"the model provider answered with an error ({error.status_code})"
+            ) from error
+        except anthropic.APITimeoutError as error:
+            raise GenerationUnavailable("the model provider did not answer in time") from error
+        except anthropic.APIConnectionError as error:
+            raise GenerationUnavailable("the model provider cannot be reached") from error
+
+        if message.stop_reason == "refusal":
+            raise GenerationUnavailable("the model provider declined to answer")
+
+        if message.stop_reason == "max_tokens":
+            raise GenerationUnavailable("the model provider's reply was cut short")
+
+        text = next((block.text for block in message.content if block.type == "text"), "")
+
+        return LLMResponse(text, message.usage.input_tokens, message.usage.output_tokens)
+
+    def problem(self) -> str | None:
+        """Why Claude cannot answer right now, or None. Looks the model up:
+        nothing is generated and nothing is charged. It does not show
+        whether the account has credit."""
+
+        anthropic = self._anthropic
+
+        try:
+            self._client.models.retrieve(self._settings.model)
+        except anthropic.RateLimitError:
+            return "the model provider is limiting requests for now"
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
+            return "the model provider refused the credentials"
+        except anthropic.NotFoundError:
+            return "the model provider does not have this model"
+        except anthropic.APIStatusError:
+            return "the model provider answered with an error"
+        except anthropic.APITimeoutError:
+            return "the model provider did not answer in time"
+        except anthropic.APIConnectionError:
+            return "the model provider cannot be reached"
+
+        return None
+
+
+def _retry_after(error) -> float | None:
+    try:
+        return float(error.response.headers.get("retry-after", ""))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _hosted_client(settings: ProviderSettings, config: GenerationConfig):
+    if settings.provider == ANTHROPIC:
+        return AnthropicClient(settings, timeout=config.request_timeout_s)
+
+    return OpenAICompatibleClient(settings, timeout=config.request_timeout_s)
+
+
 def client_from_settings(settings: ProviderSettings, config: GenerationConfig):
     """The client for a hosted provider, or None for Ollama, whose client
     the answer path builds itself."""
@@ -354,7 +530,7 @@ def client_from_settings(settings: ProviderSettings, config: GenerationConfig):
     if not settings.hosted:
         return None
 
-    return OpenAICompatibleClient(settings, timeout=config.request_timeout_s)
+    return _hosted_client(settings, config)
 
 
 def named_for(settings: ProviderSettings, config: GenerationConfig) -> GenerationConfig:
@@ -372,10 +548,12 @@ def describe_hosted_model(settings: ProviderSettings) -> dict:
     provider and the date.
     """
 
+    anthropic = settings.provider == ANTHROPIC
+
     return {
-        "kind": "openai-compatible",
+        "kind": "anthropic" if anthropic else "openai-compatible",
         "name": settings.model,
-        "provider": urlsplit(settings.base_url).hostname,
+        "provider": ANTHROPIC_HOST if anthropic else urlsplit(settings.base_url).hostname,
         "digest": None,
         "note": "No digest: the provider can change the weights behind this name.",
     }
@@ -539,7 +717,7 @@ def resolve(
         """-> (client, probe) for one provider."""
 
         if settings.hosted:
-            client = OpenAICompatibleClient(settings, timeout=config.request_timeout_s)
+            client = _hosted_client(settings, config)
             return client, (lambda _config: client.problem())
 
         if is_fallback and settings.model:

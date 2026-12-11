@@ -168,7 +168,7 @@ def test_the_provider_is_ollama_unless_another_is_chosen(monkeypatch):
 def test_a_provider_that_is_not_known_is_refused(monkeypatch, value):
     configure(monkeypatch, AIPM_MODEL_PROVIDER=value)
 
-    with pytest.raises(ModelProviderConfigurationError, match="must be 'ollama' or 'openai'"):
+    with pytest.raises(ModelProviderConfigurationError, match="must be 'ollama', 'openai' or 'anthropic'"):
         ProviderSettings.from_env()
 
 

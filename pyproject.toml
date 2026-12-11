@@ -36,12 +36,15 @@ api = [
     "uvicorn>=0.30",
     # Calls a model provider with an OpenAI-compatible API.
     "httpx>=0.27",
+    # Calls Claude through the Anthropic API.
+    "anthropic>=2.20,<3",
 ]
 
 [dependency-groups]
 dev = [
     "fastapi>=0.115",
     "httpx>=0.27",
+    "anthropic>=2.20,<3",
     "pytest>=9.2.0",
 ]
 
