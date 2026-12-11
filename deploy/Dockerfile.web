@@ -15,5 +15,8 @@ RUN npm run build
 
 FROM caddy:2.8-alpine
 
-COPY deploy/Caddyfile /etc/caddy/Caddyfile
+# Which proxy configuration to use. The default is the single-server one;
+# on Railway set the service variable CADDYFILE=deploy/Caddyfile.railway.
+ARG CADDYFILE=deploy/Caddyfile
+COPY ${CADDYFILE} /etc/caddy/Caddyfile
 COPY --from=build /frontend/dist /srv
