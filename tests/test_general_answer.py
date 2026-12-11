@@ -123,6 +123,7 @@ def test_a_question_outside_the_subject_is_told_what_the_assistant_is_for(pipeli
     assert result.basis == BASIS_NONE and result.sources == ()
     assert result.answer == general_answer.OUT_OF_SCOPE     # never the model's own text
     assert "do not contain" not in result.answer and "Canberra" not in result.answer
+    assert result.limitation is None                        # nor a remark about the documents
 
 
 def test_a_general_answer_never_carries_a_reference_to_a_chunk(pipeline):  # noqa: F811

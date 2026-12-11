@@ -347,14 +347,15 @@ def answer(
     cited = _cited_ids(result, chunks_by_id)
     retrieved = tuple(chunk.chunk_id for chunk in chunks)
 
-    declined = result["answer"]
+    declined, why = result["answer"], result["abstention_reason"]
 
     if result["insufficient_evidence"] and general:
         try:
             own = general_answers.general_answer(question, config, client or default_client(config))
         except general_answers.OutOfScope:
             # Outside the assistant's subject: say what it is for.
-            own, declined = None, general_answers.OUT_OF_SCOPE
+            # Nothing about the documents is said: that is not why.
+            own, declined, why = None, general_answers.OUT_OF_SCOPE, None
 
         if own is not None:
             # Not from the documents, and it says so: no sources, a fixed
@@ -374,8 +375,8 @@ def answer(
         sources=tuple(to_source(chunks_by_id[chunk_id]) for chunk_id in cited),
         insufficient_context=result["insufficient_evidence"],
         evidence_level=result["evidence_level"],
-        limitation=result["abstention_reason"],
-        retrieved_chunk_ids=tuple(chunk.chunk_id for chunk in chunks),
+        limitation=why,
+        retrieved_chunk_ids=retrieved,
         rejected_citations=tuple(
             str(reference) for reference in result["meta"].get("dropped_citations", [])
         ),
