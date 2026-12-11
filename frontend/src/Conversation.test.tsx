@@ -56,20 +56,6 @@ describe('follow-up questions', () => {
     expect((await client.getConversation(first!)).message_count).toBe(4);
   });
 
-  it('says what the documents were searched for when a follow-up was rewritten', async () => {
-    const client = createMockClient({ delayMs: 0 });
-    const user = await open(client);
-
-    await ask(user, 'What does a project charter contain?');
-    await answerTo('What does a project charter contain?');
-    expect(screen.queryByText(/The documents were searched for/)).not.toBeInTheDocument();
-
-    await ask(user, 'Explain that more simply', 'Your follow-up question');
-    await answerTo('Explain that more simply');
-
-    expect(screen.getByText(/The documents were searched for/)).toHaveTextContent('What does a project charter contain?');
-  });
-
   it('lists the turns of the conversation and starts a new one on request', async () => {
     const client = createMockClient({ delayMs: 0 });
     const createSpy = vi.spyOn(client, 'createConversation');
@@ -105,7 +91,7 @@ describe('follow-up questions', () => {
     await ask(user, 'Second question', 'Your follow-up question');
     await answerTo('Second question');
 
-    await user.click(screen.getByRole('button', { name: 'Rate, copy or inspect this answer: First question' }));
+    await user.click(screen.getByRole('button', { name: 'Rate or copy this answer: First question' }));
 
     expect(screen.getByRole('heading', { name: 'First question' })).toBeInTheDocument();
     expect(screen.getByLabelText('Your follow-up question')).toHaveValue('');
@@ -279,26 +265,21 @@ describe('rating an answer', () => {
     await answerTo('Explain that more simply');
     expect(screen.getByRole('button', { name: 'Not helpful' })).toHaveAttribute('aria-pressed', 'false');
 
-    await user.click(screen.getByRole('button', { name: 'Rate, copy or inspect this answer: What does a project charter contain?' }));
+    await user.click(screen.getByRole('button', { name: 'Rate or copy this answer: What does a project charter contain?' }));
     expect(screen.getByRole('button', { name: 'Not helpful' })).toHaveAttribute('aria-pressed', 'true');
   });
 });
 
 describe('sources and copying', () => {
-  it('opens the source of a cited passage from the list of retrieved ones', async () => {
+  it('shows the answer and its sources without the list of retrieved passages', async () => {
     const client = createMockClient({ delayMs: 0 });
     const user = await open(client);
     await ask(user, 'What does a project charter contain?');
     await answerTo('What does a project charter contain?');
 
-    await user.click(screen.getByText('How this answer was found'));
-    await user.click(screen.getByRole('button', { name: /^9002/ }));
-
-    const source = screen.getByRole('heading', { name: 'Sample Charter Template (mock data)' }).closest('li')!;
-    expect(source).toHaveClass('source--shown');
-    expect(source).toHaveFocus();
-    // A retrieved passage that was not cited has no source to open.
-    expect(screen.queryByRole('button', { name: /^9003/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Sample Charter Template (mock data)' })).toBeInTheDocument();
+    expect(screen.queryByText('How this answer was found')).not.toBeInTheDocument();
+    expect(screen.queryByText(/retrieved from approved documents/)).not.toBeInTheDocument();
   });
 
   it('copies the answer with its sources, their attribution and their terms', async () => {
@@ -401,7 +382,7 @@ describe('the thread', () => {
     await ask(user, 'Second question', 'Your follow-up question');
     await answerTo('Second question');
 
-    await user.click(screen.getByRole('button', { name: 'Rate, copy or inspect this answer: First question' }));
+    await user.click(screen.getByRole('button', { name: 'Rate or copy this answer: First question' }));
 
     const [first, second] = within(screen.getByRole('log', { name: 'Conversation' })).getAllByRole('article');
     expect(within(first).getByRole('button', { name: 'Copy with sources' })).toBeInTheDocument();

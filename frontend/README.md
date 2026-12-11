@@ -43,17 +43,15 @@ Other commands:
 - **Partial answers.** What the documents do not cover is shown in a note under the answer.
 - **Not enough evidence.** Shown as a normal result, not as an error, with the reason and no sources.
 - **Sources.** One numbered citation per cited passage: document title, chunk ID, page, version, source type, collection, attribution and terms of use. Each field is shown only when the backend provides it.
-- **How the answer was found.** The retrieved chunk IDs, which of them were cited, and any reference the backend discarded.
 - **Loading.** Says the model can take minutes once ten seconds have passed.
 - **Errors.** A separate message for each kind of failure, with "Ask again" where repeating can help. A failure is never shown as "the documents do not cover this": only a 2xx response is ever read as an answer.
 - **Busy.** When the backend refuses a question because it is at its limit, "Ask again" is disabled for as long as the backend's `Retry-After` header says (10 seconds if the header is missing or unreadable, never more than 120).
 - **Getting ready.** While the backend is up and loading its language model, the page says nothing: the readiness check waits in the background and questions can be asked meanwhile. Only a check that ends in a failure is shown.
 - **Backend unavailable.** A banner that names the cause: not running, database unreadable, no approved documents, model server down, model not installed, model cannot load, model too slow to load. A cause the page has no wording for is shown in the backend's own words.
-- **Follow-up questions.** With a backend that offers conversations, the questions of a visit are the turns of one conversation, created when the first is asked. A follow-up such as "explain that more simply" is read together with the earlier turns. "How this answer was found" shows what the documents were actually searched for. "New conversation" starts another.
+- **Follow-up questions.** With a backend that offers conversations, the questions of a visit are the turns of one conversation, created when the first is asked. A follow-up such as "explain that more simply" is read together with the earlier turns. "New conversation" starts another.
 - **Progress.** While a question is answered the page shows its place in the queue, then the stage reached: searching, reading, writing, checking the sources. It says so when the model is asked a second time. No part of the answer is shown before it is complete, because the backend may still discard it.
 - **Rating an answer.** "Helpful" or "Not helpful", with an optional reason for the second. Pressing the chosen rating again removes it. Only an answer stored in a conversation can be rated.
 - **Copy with sources.** Copies the question, the answer and its sources as plain text, with each source's attribution and terms of use.
-- **From a retrieved passage to its source.** In "How this answer was found", a cited passage's number opens and marks its source.
 - **Limits per person.** When the backend says an asker has reached their limit, "Ask again" stays disabled for the wait it gives, shown in minutes.
 - **Earlier questions.** Every turn of the current conversation stays on the page as a thread. After a reload the Ask page starts empty; the conversation is in the side panel and on the History page.
 
@@ -279,7 +277,7 @@ Settings, all optional, are listed in `.env.example`.
 The design direction is in [`.impeccable.md`](../.impeccable.md): a professional assistant workspace. All of it is in `src/styles.css`; the last section of that file ("The workspace") decides the look.
 
 - **Side panel** on every page: "New conversation", the pages, the eight most recently used conversations (click one to reopen it on the Ask page), and who is signed in. On a narrow screen it becomes a bar across the top and the recent list is left to the History page. If the recent list cannot be fetched the panel simply has none.
-- **Ask**: a greeting, the question box and suggested questions, centred. Once something has been asked the page is a thread: every turn of the conversation in the order asked, each question as the asker's side, each answer with its evidence level and its sources as cards beside it. The question box stays at the foot of the window, and a new question scrolls into view. The latest turn carries the tools for rating, copying and seeing how the answer was found; an earlier turn has a quiet "Rate, copy or inspect this answer" that moves the tools to it.
+- **Ask**: a greeting, the question box and suggested questions, centred. Once something has been asked the page is a thread: every turn of the conversation in the order asked, each question as the asker's side, each answer with its evidence level and its sources as cards beside it. The question box stays at the foot of the window, and a new question scrolls into view. The latest turn carries the tools for rating, copying and seeing how the answer was found; an earlier turn has a quiet "Rate or copy this answer" that moves the tools to it.
 - **Sign-in** has its own two-panel layout: what the assistant is, beside the form.
 - Pressing `/` anywhere on a page moves to the question field.
 - One typeface, Hanken Grotesk. Motion is entrances and hover or press feedback only, and is switched off for a browser set to reduce motion.

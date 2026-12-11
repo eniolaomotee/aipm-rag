@@ -33,7 +33,7 @@ function Recorded({ label, value }: { label: string; value: string | null | unde
  * One cited passage. Only the title and chunk ID are certain to be there;
  * every other line appears when the backend provides the field.
  */
-export function Citation({ source, highlighted = false }: { source: Source; highlighted?: boolean }) {
+export function Citation({ source }: { source: Source }) {
   const where = [
     locatorLabel(source),
     source.chunk_index === undefined ? null : `passage ${source.chunk_index}`,
@@ -46,12 +46,7 @@ export function Citation({ source, highlighted = false }: { source: Source; high
   const hasTerms = source.attribution !== undefined || source.usage_conditions !== undefined;
 
   return (
-    <li
-      className={highlighted ? 'source source--shown' : 'source'}
-      data-chunk-id={source.chunk_id}
-      // Focusable from the list of retrieved passages, not from the keyboard's tab order.
-      tabIndex={-1}
-    >
+    <li className="source" data-chunk-id={source.chunk_id}>
       <h4 className="source__title">{source.document_title}</h4>
 
       {where.some(Boolean) && (
