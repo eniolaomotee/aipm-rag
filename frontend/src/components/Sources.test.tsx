@@ -2,7 +2,9 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { parseAnswer } from '../api/parse';
-import { sufficientAnswer } from '../api/mock/fixtures';
+import { generalAnswer, sufficientAnswer } from '../api/mock/fixtures';
+import { basisOf } from '../api/types';
+import { answerAsText } from './AnswerActions';
 import { citedDocuments, Sources, tidyTitle } from './Sources';
 
 describe('Sources', () => {
@@ -72,5 +74,25 @@ describe('parsing sources', () => {
     [{ chunk_id: 5, document_title: 'Bad version', version_number: null }],
   ])('refuses a malformed source: %j', (source) => {
     expect(() => parseAnswer({ ...base, sources: [source] })).toThrow(/not a valid answer/);
+  });
+});
+
+describe('what an answer is based on', () => {
+  it('keeps the basis the backend sends', () => {
+    expect(parseAnswer({ ...generalAnswer }).basis).toBe('general_knowledge');
+    expect(basisOf(parseAnswer({ ...sufficientAnswer, basis: 'documents' }))).toBe('documents');
+  });
+
+  it('reads an answer without one by whether it declined', () => {
+    expect(basisOf(parseAnswer({ ...sufficientAnswer }))).toBe('documents');
+    expect(basisOf(parseAnswer({ ...generalAnswer, basis: undefined }))).toBe('none');
+    // A value this page does not know is treated the same way.
+    expect(basisOf(parseAnswer({ ...generalAnswer, basis: 'something_new' }))).toBe('none');
+  });
+
+  it('copies a general answer with its notice', () => {
+    const text = answerAsText('What is a stand-up meeting?', generalAnswer);
+    expect(text).toContain('This is general guidance.');
+    expect(text).not.toContain('Sources:');
   });
 });

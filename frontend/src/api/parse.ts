@@ -138,6 +138,14 @@ export function parseAnswer(body: unknown): AssistantAnswer {
   copyOptional(body, planned, 'message_id', 'text', true);
   copyOptional(body, planned, 'retrieval_query', 'text', false);
 
+  // A value this page does not know is left out, and the answer is then read by its other fields.
+  if (body.basis === 'documents' || body.basis === 'general_knowledge' || body.basis === 'none') {
+    answer.basis = body.basis;
+  }
+  if (answer.basis === 'general_knowledge' && answer.sources.length > 0) {
+    fail('a general answer cannot have sources');
+  }
+
   // The backend guarantees both; a response that breaks either would be
   // shown wrongly, so it is refused.
   if (answer.insufficient_context !== (answer.evidence_level === 'none')) {

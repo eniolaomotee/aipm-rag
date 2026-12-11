@@ -1,7 +1,8 @@
-import type { AssistantAnswer, Feedback, Rating } from '../api/types';
+import { basisOf, GENERAL_GUIDANCE_NOTICE, type AssistantAnswer, type Feedback, type Rating } from '../api/types';
 import type { RatingState } from '../hooks/useAssistant';
 import { plural } from '../lib/format';
 import { AnswerActions } from './AnswerActions';
+import { Icon } from './Icon';
 import { Sources } from './Sources';
 import { AssistantLabel } from './Speaker';
 
@@ -35,12 +36,12 @@ export function AnswerView({
   rating = NOT_RATING,
   onRate,
 }: AnswerViewProps) {
-  const declined = answer.insufficient_context;
+  const basis = basisOf(answer);
 
   const paragraphs = answer.answer.split(/\n{2,}/).filter((paragraph) => paragraph.trim());
 
   return (
-    <article className={`result${declined ? ' result--declined' : ''}${earlier ? ' result--earlier' : ''}`}>
+    <article className={earlier ? 'result result--earlier' : 'result'}>
       <div className="result__main">
         <p className="eyebrow">You asked</p>
         <h2 className="result__question" tabIndex={-1} ref={headingRef}>
@@ -49,24 +50,21 @@ export function AnswerView({
 
         <AssistantLabel />
 
-        {declined ? (
-          <div className="declined">
-            <h3 className="declined__title">The documents don’t answer this</h3>
-            <p>{answer.answer}</p>
-            <p className="muted">
-              The assistant only answers from the approved documents, so it gives no answer rather than guess. Try
-              different wording, or a question closer to project management.
-            </p>
-          </div>
-        ) : (
-          <div className="answer">
-            {paragraphs.map((paragraph, index) => (
-              <p key={index}>{paragraph}</p>
-            ))}
-          </div>
+        <div className="answer">
+          {paragraphs.map((paragraph, index) => (
+            <p key={index}>{paragraph}</p>
+          ))}
+        </div>
+
+        {/* The model's own answer is not checked against anything, and must say so. */}
+        {basis === 'general_knowledge' && (
+          <p className="guidance" role="note">
+            <Icon name="info" />
+            <span>{answer.limitation ?? GENERAL_GUIDANCE_NOTICE}</span>
+          </p>
         )}
 
-        {!declined && <Sources sources={answer.sources} />}
+        {basis === 'documents' && <Sources sources={answer.sources} />}
 
         {answer.rejected_citations.length > 0 && (
           <div className="note" role="note">

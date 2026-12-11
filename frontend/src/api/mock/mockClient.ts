@@ -26,7 +26,7 @@ import {
   type TimingSummary,
 } from '../types';
 
-import { declinedAnswer, followUpAnswer, libraryDocuments, partialAnswer, sufficientAnswer } from './fixtures';
+import { declinedAnswer, followUpAnswer, generalAnswer, libraryDocuments, partialAnswer, sufficientAnswer } from './fixtures';
 
 /**
  * A stand-in for the backend, for building and demonstrating the interface
@@ -41,6 +41,7 @@ export const MOCK_SCENARIOS = {
   sufficient: 'Full answer',
   partial: 'Partial answer',
   declined: 'Not enough evidence',
+  general: 'General guidance (not from the documents)',
   slow: 'Slow model (8 s)',
   queued: 'Waits in the queue first',
   second_attempt: 'Model asked twice',
@@ -64,6 +65,7 @@ const ANSWERS: Partial<Record<MockScenario, AssistantAnswer>> = {
   sufficient: sufficientAnswer,
   partial: partialAnswer,
   declined: declinedAnswer,
+  general: generalAnswer,
   slow: sufficientAnswer,
   queued: sufficientAnswer,
   second_attempt: sufficientAnswer,
