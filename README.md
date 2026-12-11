@@ -112,6 +112,8 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 
 ## Documentation
 
+**Start with [docs/project-overview.md](docs/project-overview.md)**: what exists, what the team is building for the demo, and the decisions still open.
+
 - [Architecture](docs/architecture.md)
 - [Ingestion](docs/ingestion.md)
 - [Retrieval](docs/retrieval.md)
