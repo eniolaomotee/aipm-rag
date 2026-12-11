@@ -284,7 +284,7 @@ describe('sources and copying', () => {
     await ask(user, 'What does a project charter contain?');
     await answerTo('What does a project charter contain?');
 
-    expect(screen.getByRole('heading', { name: 'Sample Charter Template (mock data)' })).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Sources' })).getByText('Sample Charter Template (mock data)')).toBeInTheDocument();
     expect(screen.queryByText('How this answer was found')).not.toBeInTheDocument();
     expect(screen.queryByText(/retrieved from approved documents/)).not.toBeInTheDocument();
   });
@@ -350,8 +350,7 @@ describe('the thread', () => {
     const turns = within(screen.getByRole('log', { name: 'Conversation' })).getAllByRole('article');
     expect(turns).toHaveLength(2);
     for (const turn of turns) {
-      expect(within(turn).getByText('Supported by the documents')).toBeInTheDocument();
-      expect(within(turn).getByRole('complementary')).toHaveTextContent(/\d+ sources?/i);
+      expect(within(turn).getByRole('region', { name: 'Sources' })).toBeInTheDocument();
     }
 
     expect(within(turns[0]).queryByRole('button', { name: 'Copy with sources' })).not.toBeInTheDocument();

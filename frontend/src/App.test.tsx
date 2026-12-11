@@ -101,22 +101,19 @@ describe('asking', () => {
     answer(sufficientAnswer);
 
     expect(await screen.findByText(/A project charter names the project/)).toBeInTheDocument();
-    expect(screen.getByText('Supported by the documents')).toBeInTheDocument();
+    // Nothing about how well the documents covered it is shown.
+    expect(screen.queryByText('Supported by the documents')).not.toBeInTheDocument();
 
-    const sources = within(screen.getByRole('complementary', { name: '2 sources' })).getAllByRole('listitem');
-    expect(sources).toHaveLength(2);
+    // One chip per document: the title only, no page, chunk or version.
+    const sources = within(screen.getByRole('region', { name: 'Sources' }));
+    expect(sources.getAllByRole('listitem')).toHaveLength(2);
+    expect(sources.queryByText(/page|chunk|version/i)).not.toBeInTheDocument();
 
-    const first = within(sources[0]);
-    expect(first.getByRole('heading', { name: 'Sample Charter Guide (mock data)' })).toBeInTheDocument();
-    expect(first.getByText(/Page\/sheet 4/)).toBeInTheDocument();
-    expect(first.getByText(/© Example Institute, 2024/)).toBeInTheDocument();
-    expect(first.getByText(/Free to share for teaching/)).toBeInTheDocument();
-    expect(first.queryByText(/chunk 9001/)).not.toBeInTheDocument();
-
-    // A Word source has no page, so none is shown; missing attribution is stated, not hidden.
-    const second = within(sources[1]);
-    expect(second.queryByText(/page/i)).not.toBeInTheDocument();
-    expect(second.getAllByText('None recorded')).toHaveLength(2);
+    // A chip opens that document's attribution and terms of use.
+    expect(sources.queryByText(/© Example Institute, 2024/)).not.toBeInTheDocument();
+    await userEvent.setup().click(sources.getByRole('button', { name: /Sample Charter Guide/ }));
+    expect(sources.getByText(/© Example Institute, 2024/)).toBeInTheDocument();
+    expect(sources.getByText(/Free to share for teaching/)).toBeInTheDocument();
   });
 
   it('moves focus to the question heading when the answer arrives', async () => {
@@ -126,7 +123,7 @@ describe('asking', () => {
     await askQuestion('What does a project charter contain?');
     answer(sufficientAnswer);
     // The loading state shows the question too; wait for the answer itself.
-    await screen.findByText('Supported by the documents');
+    await screen.findByText(/A project charter names the project/);
 
     const heading = screen.getByRole('heading', { name: 'What does a project charter contain?' });
     await waitFor(() => expect(heading).toHaveFocus());
@@ -151,9 +148,11 @@ describe('asking', () => {
     await askQuestion('How is a risk register structured?');
     answer(partialAnswer);
 
-    expect(await screen.findByText('Partly covered by the documents')).toBeInTheDocument();
-    expect(screen.getByText('Not covered by the documents')).toBeInTheDocument();
-    expect(screen.getByText(partialAnswer.limitation!)).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Sources' })).toBeInTheDocument();
+    // What the documents left out is not spelled out to the student.
+    expect(screen.queryByText('Partly covered by the documents')).not.toBeInTheDocument();
+    expect(screen.queryByText('Not covered by the documents')).not.toBeInTheDocument();
+    expect(screen.queryByText(partialAnswer.limitation!)).not.toBeInTheDocument();
     // The fixture also carries a citation the backend rejected.
     expect(screen.getByText('1 reference was discarded')).toBeInTheDocument();
   });
@@ -166,9 +165,9 @@ describe('asking', () => {
     answer(declinedAnswer);
 
     expect(await screen.findByRole('heading', { name: 'The documents don’t answer this' })).toBeInTheDocument();
-    expect(screen.getByText('Not in the documents')).toBeInTheDocument();
-    expect(screen.getByText(declinedAnswer.limitation!)).toBeInTheDocument();
-    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    expect(screen.queryByText('Not in the documents')).not.toBeInTheDocument();
+    expect(screen.queryByText(declinedAnswer.limitation!)).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Sources' })).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -195,17 +194,17 @@ describe('asking', () => {
 
     const user = await askQuestion('First question');
     answer(sufficientAnswer);
-    await screen.findByText('Supported by the documents');
+    await screen.findByText(/A project charter names the project/);
 
     await user.clear(screen.getByLabelText('Your question'));
     await askQuestion('Second question');
     answer(declinedAnswer);
-    await screen.findByText('Not in the documents');
+    await screen.findByRole('heading', { name: 'The documents don’t answer this' });
 
     // Both turns are on the page; the earlier one is taken in hand again.
     await user.click(screen.getByRole('button', { name: 'Rate or copy this answer: First question' }));
 
-    expect(screen.getByText('Supported by the documents')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy with sources' })).toBeInTheDocument();
     expect(client.ask).toHaveBeenCalledTimes(2);
   });
 });
@@ -229,13 +228,13 @@ describe('failures', () => {
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByRole('heading', { name: title })).toBeInTheDocument();
     // A failure is never presented as "the documents do not cover this".
-    expect(screen.queryByText('Not in the documents')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'The documents don’t answer this' })).not.toBeInTheDocument();
 
     await user.click(within(alert).getByRole('button', { name: 'Ask again' }));
     expect(client.ask).toHaveBeenCalledTimes(2);
 
     answer(sufficientAnswer);
-    expect(await screen.findByText('Supported by the documents')).toBeInTheDocument();
+    expect(await screen.findByText(/A project charter names the project/)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -265,7 +264,7 @@ describe('failures', () => {
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByRole('heading', { name: title })).toBeInTheDocument();
     expect(within(alert).queryByRole('button', { name: /Ask again/ })).not.toBeInTheDocument();
-    expect(screen.queryByText('Not in the documents')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'The documents don’t answer this' })).not.toBeInTheDocument();
 
     // The backend's text is for whoever maintains the page: kept, but under
     // "Technical detail", not presented as something the asker should fix.
