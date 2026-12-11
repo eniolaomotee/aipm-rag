@@ -50,7 +50,7 @@ CI runs these on every pull request. Run them yourself first:
 | Check | What it runs | Locally |
 |---|---|---|
 | Backend tests | the full Python test suite | `uv run pytest` |
-| Frontend checks | lint, type check, tests and build | in `frontend/`: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` |
+| Frontend checks | type check, tests and build | in `frontend/`: `npm run typecheck`, `npm test`, `npm run build` |
 | Secret scan | a scan of the commits for credentials | nothing to run; do not commit secrets |
 
 Never run two `pytest` runs at once on one machine; they share the test databases.
@@ -78,7 +78,7 @@ Extra rules for the hackathon work (Jira and other connectors, automations):
 - `data/evaluation/retrieval_questions.json`, `retrieval_questions_v2.json`, `knowledge_questions_v1.json`, `generation_questions_v1.json`: frozen evaluation sets. A change is a new version in a new file.
 - `data/evaluation/generation_runs/`: recorded evaluation runs.
 - An existing migration under `alembic/` or `alembic_app/`. A schema change is a new migration.
-- `.env` files. `.env.example` shows the names of settings, with no real values.
+- `.env` files. They are never committed. `deploy/.env.example` and `frontend/.env.example` show the names of settings, with no real values.
 - The system prompt in `src/aipm_generation/prompt.py`, unless the pull request says so in its description: changing it invalidates the recorded evaluation.
 
 ## Secrets
