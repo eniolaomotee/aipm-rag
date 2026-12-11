@@ -433,7 +433,7 @@ class AnthropicClient:
             "messages": [m for m in messages if m["role"] != "system"],
             "output_config": {
                 "effort": self._settings.effort,
-                "format": {"type": "json_schema", "schema": schema},
+                "format": {"type": "json_schema", "schema": _closed(schema)},
             },
         }
 
@@ -507,6 +507,26 @@ class AnthropicClient:
             return "the model provider cannot be reached"
 
         return None
+
+
+def _closed(schema):
+    """The schema with `additionalProperties: false` on every object that
+    does not say. Anthropic refuses a schema that leaves it open; the
+    schemas used here list all their properties, so nothing is lost. The
+    schema passed in is not changed: its text is part of a recorded hash."""
+
+    if isinstance(schema, list):
+        return [_closed(item) for item in schema]
+
+    if not isinstance(schema, dict):
+        return schema
+
+    closed = {key: _closed(value) for key, value in schema.items()}
+
+    if closed.get("type") == "object":
+        closed.setdefault("additionalProperties", False)
+
+    return closed
 
 
 def _retry_after(error) -> float | None:
