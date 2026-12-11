@@ -3137,3 +3137,10 @@ a:hover {
   font-size: var(--text-sm);
   text-align: center;
 }
+
+/* The thanks that stands in for the rating before it leaves. */
+.rating__thanks {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  animation: rise 400ms var(--ease-expo) both;
+}

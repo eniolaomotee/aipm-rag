@@ -63,9 +63,14 @@ interface RatingProps {
   onRate: (rating: Rating | null, reason?: string) => void;
 }
 
+/** How long the thanks stays before the rating leaves the page. */
+export const THANKS_MS = 2500;
+
 /**
- * Was this answer right? One rating per answer. Choosing the same rating
- * again removes it. A rating of "not helpful" asks why, optionally.
+ * Was this answer right? One rating per answer. Once "helpful" is saved, or a
+ * reason for "not helpful" is, the question has been answered and leaves the
+ * page after a short thanks. "Not helpful" alone stays, to ask why, and
+ * pressing it again removes it.
  */
 function RatingControl({ feedback, state, onRate }: RatingProps) {
   const reasonId = useId();
@@ -74,8 +79,20 @@ function RatingControl({ feedback, state, onRate }: RatingProps) {
   const saving = state.status === 'saving';
   const current = feedback?.rating ?? null;
   const tooLong = reason.length > MAX_FEEDBACK_REASON_CHARS;
+  const settled = !saving && state.status === 'idle' && (current === 'up' || (current === 'down' && reasonSaved));
+  // An answer already rated when it is opened gets no thanks: nothing was just done.
+  const ratedHere = useRef(false);
+  const [thanks, setThanks] = useState(false);
+
+  useEffect(() => {
+    if (!settled || !ratedHere.current) return;
+    setThanks(true);
+    const timer = setTimeout(() => setThanks(false), THANKS_MS);
+    return () => clearTimeout(timer);
+  }, [settled]);
 
   function choose(rating: Rating) {
+    ratedHere.current = true;
     setReasonSaved(false);
     if (current === rating) {
       setReason('');
@@ -85,6 +102,14 @@ function RatingControl({ feedback, state, onRate }: RatingProps) {
     // A reason belongs to "not helpful"; changing to "helpful" drops it.
     if (rating === 'up') setReason('');
     onRate(rating, rating === 'down' ? reason : undefined);
+  }
+
+  if (settled) {
+    return thanks ? (
+      <p className="rating__thanks" role="status">
+        Thanks for your feedback.
+      </p>
+    ) : null;
   }
 
   return (
@@ -111,8 +136,6 @@ function RatingControl({ feedback, state, onRate }: RatingProps) {
         </button>
         <span className="muted" role="status">
           {saving && 'Saving…'}
-          {!saving && state.status === 'idle' && current !== null && !reasonSaved && 'Thank you. Your rating is saved.'}
-          {!saving && state.status === 'idle' && reasonSaved && 'Thank you. Your reason is saved.'}
         </span>
       </div>
 
@@ -128,6 +151,7 @@ function RatingControl({ feedback, state, onRate }: RatingProps) {
           onSubmit={(event) => {
             event.preventDefault();
             if (tooLong || saving) return;
+            ratedHere.current = true;
             setReasonSaved(true);
             onRate('down', reason);
           }}
