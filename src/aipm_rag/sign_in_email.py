@@ -1,12 +1,15 @@
 """Sending the sign-in link.
 
 Sign-in only knows `EmailSender`: something that can deliver a link to an
-address. Two implementations:
+address. Three implementations:
 
 - `SmtpSender` sends it through an SMTP server. Its host, account and
   sender address come from the environment. The password is held here and
   nowhere else: it is never logged, and no error or log line carries it or
   anything the mail server said, only the type of the failure.
+- `BrevoSender` sends it through Brevo's transactional email API, over
+  HTTPS, for hosts that do not allow SMTP. Its API key is treated like the
+  SMTP password: held here, never logged, never in an error.
 - `LogSender` writes the link to the server log instead of sending it. For
   development: a link is a credential for 15 minutes, so this is refused
   when `AIPM_ENV=production`.
@@ -15,10 +18,13 @@ Which provider to use, its credentials and the sender address are the
 owner's to choose. Nothing here has a default for them.
 """
 
+import json
 import logging
 import os
 import smtplib
 import ssl
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from typing import Protocol
@@ -34,9 +40,14 @@ PORT_SETTING = "AIPM_SMTP_PORT"
 USER_SETTING = "AIPM_SMTP_USER"
 PASSWORD_SETTING = "AIPM_SMTP_PASSWORD"
 SECURITY_SETTING = "AIPM_SMTP_SECURITY"
+BREVO_KEY_SETTING = "AIPM_BREVO_API_KEY"
 
 SMTP = "smtp"
+BREVO = "brevo"
 LOG = "log"
+
+BREVO_URL = "https://api.brevo.com/v3/smtp/email"
+SENDER_NAME = "PM Assistant"
 
 # How the connection to the mail server is protected.
 STARTTLS = "starttls"   # connect in the clear, then upgrade; port 587
@@ -65,6 +76,18 @@ class EmailSender(Protocol):
         """Deliver `link` to `address`. Raises EmailNotSent."""
 
 
+def sign_in_text(link: str) -> str:
+    """The body of the email: fixed text and the link."""
+
+    return (
+        "Use this link to sign in to the PM Assistant:\n\n"
+        f"{link}\n\n"
+        f"It works once and expires in {LINK_MINUTES} minutes.\n\n"
+        "If you did not ask to sign in, ignore this email. Nobody can sign in "
+        "without the link.\n"
+    )
+
+
 def sign_in_message(sender: str, address: str, link: str) -> EmailMessage:
     """The email. Fixed text and the link: nothing from a request is in it
     except the address it goes to."""
@@ -73,13 +96,7 @@ def sign_in_message(sender: str, address: str, link: str) -> EmailMessage:
     message["Subject"] = SUBJECT
     message["From"] = sender
     message["To"] = address
-    message.set_content(
-        "Use this link to sign in to the PM Assistant:\n\n"
-        f"{link}\n\n"
-        f"It works once and expires in {LINK_MINUTES} minutes.\n\n"
-        "If you did not ask to sign in, ignore this email. Nobody can sign in "
-        "without the link.\n"
-    )
+    message.set_content(sign_in_text(link))
 
     return message
 
@@ -128,6 +145,101 @@ class SmtpSender:
             # not logged either.
             logger.warning("email: the sign-in link could not be sent (%s)", type(error).__name__)
             raise EmailNotSent() from None
+
+
+@dataclass(frozen=True)
+class BrevoSettings:
+    sender: str
+    # Not shown when the settings are printed or logged.
+    api_key: str = field(repr=False)
+
+
+def _post(url: str, headers: dict, body: bytes) -> tuple[int, bytes]:
+    """One HTTPS POST. Returns the status and the body, also for a refusal."""
+
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+
+    try:
+        with urllib.request.urlopen(request, timeout=SEND_TIMEOUT_S) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+
+
+class BrevoSender:
+    """Sends through Brevo's API. The sender address has to be one that is
+    verified in the Brevo account."""
+
+    def __init__(self, settings: BrevoSettings, post=None):
+        self._settings = settings
+        # For tests: `(url, headers, body) -> (status, body)`.
+        self._post = post or _post
+
+    def send_sign_in_link(self, address: str, link: str) -> None:
+        settings = self._settings
+        body = json.dumps({
+            "sender": {"email": settings.sender, "name": SENDER_NAME},
+            "to": [{"email": address}],
+            "subject": SUBJECT,
+            "textContent": sign_in_text(link),
+        }).encode()
+        headers = {
+            "api-key": settings.api_key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+
+        try:
+            status, reply = self._post(BREVO_URL, headers, body)
+        except (OSError, ValueError) as error:
+            logger.warning("email: the sign-in link could not be sent (%s)", type(error).__name__)
+            raise EmailNotSent() from None
+
+        if not 200 <= status < 300:
+            # The status and Brevo's own short code, which is one of a fixed
+            # list ("unauthorized", "not_enough_credits", ...). Not its
+            # message, which can repeat the address or the sender.
+            logger.warning(
+                "email: the sign-in link could not be sent (status %s, %s)", status, _brevo_code(reply)
+            )
+            raise EmailNotSent()
+
+
+BREVO_CODE_MAX = 64
+
+
+def _brevo_code(reply: bytes) -> str:
+    try:
+        code = json.loads(reply).get("code")
+    except (ValueError, AttributeError):
+        return "no code"
+
+    if not isinstance(code, str) or not code or len(code) > BREVO_CODE_MAX or "@" in code:
+        return "no code"
+
+    return "".join(character for character in code if character.isalnum() or character in " _-")
+
+
+def brevo_settings_from_env() -> BrevoSettings:
+    """Raises EmailConfigurationError, naming settings and never values."""
+
+    sender = os.environ.get(FROM_SETTING, "").strip()
+    api_key = os.environ.get(BREVO_KEY_SETTING, "").strip()
+    missing = [name for name, value in ((BREVO_KEY_SETTING, api_key), (FROM_SETTING, sender)) if not value]
+
+    if missing:
+        raise EmailConfigurationError(
+            f"{MODE_SETTING} is '{BREVO}' but {' and '.join(missing)} "
+            f"{'is' if len(missing) == 1 else 'are'} not set. See docs/sign-in.md."
+        )
+
+    if not _sender_address(sender):
+        raise EmailConfigurationError(f"{FROM_SETTING} must be one email address.")
+
+    if any(character.isspace() or not character.isprintable() for character in api_key):
+        raise EmailConfigurationError(f"{BREVO_KEY_SETTING} is not a key: it contains a space.")
+
+    return BrevoSettings(sender=sender, api_key=api_key)
 
 
 def _connect(settings: SmtpSettings):
@@ -212,8 +324,8 @@ def smtp_settings_from_env() -> SmtpSettings:
 def email_mode() -> str:
     mode = os.environ.get(MODE_SETTING, "").strip().lower() or SMTP
 
-    if mode not in (SMTP, LOG):
-        raise EmailConfigurationError(f"{MODE_SETTING} must be '{SMTP}' or '{LOG}'.")
+    if mode not in (SMTP, BREVO, LOG):
+        raise EmailConfigurationError(f"{MODE_SETTING} must be '{SMTP}', '{BREVO}' or '{LOG}'.")
 
     return mode
 
@@ -240,5 +352,8 @@ def sender_from_env() -> EmailSender:
             )
 
         return LogSender()
+
+    if mode == BREVO:
+        return BrevoSender(brevo_settings_from_env())
 
     return SmtpSender(smtp_settings_from_env())

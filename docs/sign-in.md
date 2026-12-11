@@ -33,8 +33,9 @@ No value for any of these is committed, and none has a default that lets anyone 
 | `AIPM_AUTH_SESSION_HOURS` | `168` | How long a session lasts, 1 to 720. Fixed from sign-in; not extended by use. |
 | `AIPM_AUTH_MAX_LINKS_PER_DAY` | `300` | Sign-in emails the server sends in any 24 hours, to everyone but the admins. `0` is no cap. Keep it below what the mail provider allows in a day. |
 | `AIPM_AUTH_MAX_NEW_ADDRESS_LINKS_PER_DAY` | `100` | Of those, how many may go to addresses that have never signed in. Applies with `open` only. `0` is no cap. |
-| `AIPM_EMAIL_MODE` | `smtp` | `smtp` sends the link. `log` writes it to the server log instead: development only, refused when `AIPM_ENV=production`. |
-| `AIPM_EMAIL_FROM` | none, required for `smtp` | The sender address. |
+| `AIPM_EMAIL_MODE` | `smtp` | `smtp` sends the link through a mail server. `brevo` sends it through Brevo's API over HTTPS, for a host that does not allow SMTP. `log` writes it to the server log instead: development only, refused when `AIPM_ENV=production`. |
+| `AIPM_EMAIL_FROM` | none, required for `smtp` and `brevo` | The sender address. With `brevo` it must be a sender verified in the Brevo account. |
+| `AIPM_BREVO_API_KEY` | none, required for `brevo` | The Brevo API key. Environment only; never logged and never in an error. |
 | `AIPM_SMTP_HOST` | none, required for `smtp` | The mail server. |
 | `AIPM_SMTP_PORT` | `587`, or `465` with `tls` | Its port. |
 | `AIPM_SMTP_SECURITY` | `starttls` | `starttls`, or `tls` for TLS from the first byte. `none` is accepted only for a mail server on this machine, and never with an account. |
@@ -80,6 +81,8 @@ Asking for a link always answers 202, so the place to look is the server log.
 - **A line with `not sent: the daily limit`**: a daily cap on emails was reached; see [How many emails go out in a day](#how-many-emails-go-out-in-a-day).
 - **No such line**: the address may not sign in (not invited, or blocked), so nothing was sent, by design.
 - **Neither, and still no email**: it was accepted by the mail server. Look in the spam folder.
+
+For Brevo: `AIPM_EMAIL_MODE=brevo`, an API key from the Brevo account as `AIPM_BREVO_API_KEY`, and a sender that is verified there as `AIPM_EMAIL_FROM`. A refusal is logged as `could not be sent (status 401, unauthorized)`: the status and Brevo's short code, never its message. `unauthorized` is a wrong key; a code about the sender means the address is not verified in the account.
 
 For Gmail: `AIPM_SMTP_HOST=smtp.gmail.com`, the account as `AIPM_SMTP_USER` and `AIPM_EMAIL_FROM`, and an app password (which needs 2-Step Verification) as `AIPM_SMTP_PASSWORD`. An app password gives access to that account's mail, so use an account made for the assistant.
 
