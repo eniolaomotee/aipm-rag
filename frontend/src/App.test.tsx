@@ -96,11 +96,15 @@ describe('asking', () => {
     await askQuestion('What does a project charter contain?');
 
     expect(screen.getByRole('status')).toHaveTextContent('Searching the documents');
+    // Each side of the conversation is named: the asker, then the assistant.
+    expect(screen.getByRole('status')).toHaveTextContent('PM Assistant is answering');
     expect(screen.getByRole('button', { name: 'Answering…' })).toBeDisabled();
 
     answer(sufficientAnswer);
 
     expect(await screen.findByText(/A project charter names the project/)).toBeInTheDocument();
+    expect(screen.getByRole('article')).toHaveTextContent('PM Assistant replied');
+    expect(screen.queryByText(/is answering/)).not.toBeInTheDocument();
     // Nothing about how well the documents covered it is shown.
     expect(screen.queryByText('Supported by the documents')).not.toBeInTheDocument();
 

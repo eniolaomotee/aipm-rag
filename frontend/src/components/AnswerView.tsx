@@ -3,6 +3,7 @@ import type { RatingState } from '../hooks/useAssistant';
 import { plural } from '../lib/format';
 import { AnswerActions } from './AnswerActions';
 import { Sources } from './Sources';
+import { AssistantLabel } from './Speaker';
 
 interface AnswerViewProps {
   question: string;
@@ -45,6 +46,8 @@ export function AnswerView({
         <h2 className="result__question" tabIndex={-1} ref={headingRef}>
           {question}
         </h2>
+
+        <AssistantLabel />
 
         {declined ? (
           <div className="declined">
