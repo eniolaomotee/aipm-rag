@@ -40,7 +40,6 @@ Other commands:
 - **Asking.** One question at a time, up to 4,000 characters (the backend's limit). Enter asks, Shift+Enter starts a new line.
 - **Stop waiting.** A question in flight can be abandoned. This stops the page waiting; it does not stop the backend, which finishes the answer in the background and keeps one of its two slots until it has. The page says so next to the button.
 - **Answer.** The answer text only. How well the documents covered the question, and what they left out, are not shown to the student; the Admin page still shows both.
-- **Partial answers.** What the documents do not cover is shown in a note under the answer.
 - **Not enough evidence.** Shown as a normal result, not as an error, with the reason and no sources.
 - **Sources.** A row of small chips under the answer, one per cited document, showing its title only (file extensions and underscores tidied). A document cited for several passages appears once. Pressing a chip opens that document's attribution and terms of use, because some documents may only be used if their reference is kept. Pages, chunk IDs, versions and collections are not shown.
 - **Loading.** Says the model can take minutes once ten seconds have passed.
