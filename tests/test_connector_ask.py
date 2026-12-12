@@ -7,6 +7,7 @@ scripted and the fake connector stands in for every outside service.
 """
 
 import json
+import logging
 import os
 
 import pytest
@@ -385,3 +386,42 @@ def test_the_event_stream_still_reports_the_document_stages(serve, cited):
 
     assert [stage for stage, _ in stages(events)][:2] == ["searching", "reading"]
     assert events[-1][1]["basis"] == "documents"
+
+
+# --- Review fixes: what a connector's own code cannot do to an answer ------------
+
+
+def test_an_unexpected_error_in_a_read_is_explained_and_logs_no_credential(serve, fake, caplog):
+    def explode(arguments, credentials):
+        raise ValueError(f"GET https://internal.example/api failed with token {credentials['token']}")
+
+    object.__setattr__(fake.operation("list_items"), "run", explode)
+    http, model = serve(LIST, answering("The tracker could not be read."))
+    connect(http)
+
+    with caplog.at_level(logging.DEBUG):
+        response = ask(http, ITEMS_QUESTION)
+
+    assert response.status_code == 200
+    assert response.json()["answer"] == "The tracker could not be read."
+    told = decisions(model)[1]["messages"][-1]["content"]
+    assert json.loads(told)["error"] == "internal_error"
+
+    for text in (response.text, caplog.text, json.dumps(decisions(model)[1]["messages"])):
+        assert ALICE_TOKEN not in text and "internal.example" not in text
+
+
+def test_a_very_large_read_reaches_the_model_cut_to_size(serve, fake):
+    fake.seed(ALICE_TOKEN, *[f"{index:03d} " + "x" * 20_000 for index in range(50)])
+    http, model = serve(
+        decision("use", connector="fake", operation="list_items", arguments={"limit": 50}),
+        answering("Here are the first of them."),
+    )
+    connect(http)
+
+    response = ask(http, ITEMS_QUESTION)
+
+    assert response.status_code == 200
+    given = decisions(model)[1]["messages"][-1]["content"]
+    assert len(given) < 30_000
+    assert "truncated" in json.loads(given)

@@ -18,6 +18,7 @@ from aipm_rag.connectors.base import (
     OperationNotFound,
     RejectedCredentials,
     Result,
+    UnexpectedFailure,
 )
 from aipm_rag.connectors.registry import ConnectorConfigurationError, Registry, from_env
 
@@ -37,5 +38,6 @@ __all__ = [
     "RejectedCredentials",
     "Registry",
     "Result",
+    "UnexpectedFailure",
     "from_env",
 ]

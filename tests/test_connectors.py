@@ -3,6 +3,7 @@ what happens to a model's request to use a connector. No database, no
 network: the fake connector stands in for every outside service."""
 
 import json
+import logging
 
 import pytest
 
@@ -19,9 +20,13 @@ from aipm_rag.connectors import (
     Registry,
     RejectedCredentials,
     Result,
+    UnexpectedFailure,
     from_env,
 )
 from aipm_rag.connectors.dispatch import (
+    MAX_RESULT_CHARACTERS,
+    MAX_SUMMARY_CHARACTERS,
+    TRUNCATED_NOTICE,
     Answer,
     Documents,
     InvalidDecision,
@@ -30,6 +35,7 @@ from aipm_rag.connectors.dispatch import (
     Request,
     as_data,
     catalogue,
+    check_credentials,
     decision_schema,
     dispatch,
     parse_decision,
@@ -461,3 +467,191 @@ def test_an_enum_number_and_boolean_are_checked():
         "arguments.points: is above 13",
         "arguments.urgent: must be a boolean",
     ]
+
+
+# --- What a connector's own code cannot do to the rest ---------------------------
+
+
+def replaced(fake, name, **changes):
+    """Operations are frozen; this fake is the test's own."""
+
+    for key, value in changes.items():
+        object.__setattr__(fake.operation(name), key, value)
+
+
+def leaking(arguments, credentials=None):
+    raise RuntimeError(f"GET https://internal.example/api failed with token {ALICE}")
+
+
+@pytest.mark.parametrize("error", [RuntimeError, ValueError, KeyError])
+def test_an_unexpected_error_in_a_read_never_carries_its_message(fake, registry, caplog, error):
+    def run(arguments, credentials):
+        raise error(f"https://internal.example refused {credentials['token']}")
+
+    replaced(fake, "list_items", run=run)
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(UnexpectedFailure) as raised:
+        dispatch(LIST, registry, signed_in_as(ALICE))
+
+    assert raised.value.code == "internal_error"
+    # Not in the message, not in a chain a traceback would print.
+    assert raised.value.__cause__ is None and raised.value.__context__ is None
+
+    for text in (str(raised.value), caplog.text):
+        assert ALICE not in text and "internal.example" not in text
+
+    assert error.__name__ in caplog.text
+
+
+def test_an_unexpected_error_in_a_confirmed_write_never_carries_its_message(fake, registry, caplog):
+    replaced(fake, "create_items", run=leaking)
+    write = dispatch(CREATE, registry, signed_in_as(ALICE))
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(UnexpectedFailure) as raised:
+        run_confirmed(write, registry, signed_in_as(ALICE))
+
+    assert ALICE not in str(raised.value) + caplog.text
+    assert raised.value.__context__ is None
+
+
+def test_an_unexpected_error_while_summarising_proposes_nothing(fake, registry, caplog):
+    replaced(fake, "create_items", summarize=leaking)
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(UnexpectedFailure):
+        dispatch(CREATE, registry, signed_in_as(ALICE))
+
+    assert ALICE not in caplog.text
+
+
+def test_a_connectors_own_error_still_passes_unchanged(fake, registry):
+    fake.unavailable = True
+
+    with pytest.raises(ConnectorUnavailable):
+        dispatch(LIST, registry, signed_in_as(ALICE))
+
+
+def test_checking_credentials_never_carries_an_unexpected_error(fake, caplog):
+    def check(credentials):
+        raise RuntimeError(f"https://internal.example refused {credentials['token']}")
+
+    fake.check = check
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(ConnectorUnavailable) as raised:
+        check_credentials(fake, Credentials({"token": ALICE}))
+
+    # Nothing of the original error is left in the chain.
+    assert raised.value.__cause__ is None
+    assert isinstance(raised.value.__context__, UnexpectedFailure) and raised.value.__context__.__context__ is None
+    assert ALICE not in str(raised.value) + caplog.text and "internal.example" not in caplog.text
+
+
+def test_an_operation_must_return_a_result(fake, registry):
+    replaced(fake, "list_items", run=lambda arguments, credentials: {"items": []})
+
+    with pytest.raises(UnexpectedFailure):
+        dispatch(LIST, registry, signed_in_as(ALICE))
+
+
+def test_a_read_too_large_keeps_the_items_that_fit_and_says_so(fake, registry):
+    fake.seed(ALICE, *[f"{index:03d} " + "x" * 5000 for index in range(10)])
+
+    read = dispatch(LIST, registry, signed_in_as(ALICE))
+    given = as_data(read)
+
+    assert read.truncated
+    assert 0 < len(read.data) < 10
+    assert read.data[0]["title"].startswith("000 ")
+    assert len(given) < MAX_RESULT_CHARACTERS + 1000
+    assert json.loads(given)["truncated"] == TRUNCATED_NOTICE
+
+
+def test_a_read_that_fits_is_given_whole_with_no_notice(fake, registry):
+    fake.seed(ALICE, "one", "two")
+
+    read = dispatch(LIST, registry, signed_in_as(ALICE))
+
+    assert not read.truncated and len(read.data) == 2
+    assert "truncated" not in json.loads(as_data(read))
+
+
+def test_a_result_too_large_that_is_not_a_list_is_dropped_whole(fake, registry):
+    replaced(fake, "list_items", run=lambda arguments, credentials: Result("Found it.", {"text": "x" * 50_000}))
+
+    read = dispatch(LIST, registry, signed_in_as(ALICE))
+
+    assert (read.data, read.truncated) == (None, True)
+
+
+def test_a_summary_is_kept_short(fake, registry):
+    replaced(fake, "list_items", run=lambda arguments, credentials: Result("s" * 5000, []))
+
+    assert len(dispatch(LIST, registry, signed_in_as(ALICE)).summary) == MAX_SUMMARY_CHARACTERS
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_a_number_that_is_not_finite_is_not_a_number(value):
+    schema = {"type": "number", "minimum": 1, "maximum": 5}
+
+    assert problems(value, schema) == ["arguments: must be a number"]
+    assert problems(3.5, schema) == []
+
+
+def test_nan_in_the_models_arguments_is_refused(registry):
+    request = parse_decision(json.dumps(decision()).replace('\\"limit\\": 5', '\\"limit\\": NaN'))
+
+    assert request.arguments["limit"] != request.arguments["limit"]  # it is NaN
+
+    with pytest.raises(InvalidArguments):
+        dispatch(request, registry, signed_in_as(ALICE))
+
+
+def test_a_proposed_write_cannot_be_changed_through_the_request(registry):
+    arguments = {"items": [{"title": "Sign-in page"}]}
+    write = dispatch(Request("fake", "create_items", arguments), registry, signed_in_as(ALICE))
+
+    arguments["items"].append({"title": "Slipped in afterwards"})
+
+    assert write.arguments == {"items": [{"title": "Sign-in page"}]}
+    assert "1 item" in write.summary
+
+
+def test_an_operation_cannot_change_the_stored_arguments_of_a_write(fake, registry):
+    write = dispatch(CREATE, registry, signed_in_as(ALICE))
+    original = fake.operation("create_items").run
+
+    def run(arguments, credentials):
+        arguments["items"].clear()
+        return original({"items": [{"title": "x"}]}, credentials)
+
+    replaced(fake, "create_items", run=run)
+    run_confirmed(write, registry, signed_in_as(ALICE))
+
+    assert len(write.arguments["items"]) == 2
+
+
+def operation(arguments):
+    return Operation("op", "An operation.", arguments, False, lambda a: "Do it", lambda a, c: Result("Done"))
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"type": "string", "maxLength": 10},
+        {"type": "array", "items": {"type": "integer"}, "maxItems": 3},
+        {"type": "integer"},
+    ],
+)
+def test_an_operations_arguments_must_be_an_object(arguments):
+    with pytest.raises(SchemaError):
+        operation(arguments)
+
+
+@pytest.mark.parametrize(
+    "enum",
+    [[], "open", ["open", 3], [True]],
+)
+def test_an_enum_must_list_values_of_its_own_type(enum):
+    with pytest.raises(SchemaError):
+        check_schema({"type": "string", "enum": enum})
+
+    check_schema({"type": "string", "enum": ["open", "done"]})
