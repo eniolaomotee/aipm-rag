@@ -1,8 +1,8 @@
 """What happens to a request from the model to use a connector.
 
 The model is asked, through the same `complete_json` call every provider
-implements, for a *decision*: either an answer, or one request to use an
-operation. No provider's native tool calling is needed, so this works with
+implements, for a *decision*: leave the question to the documents, use one
+operation, or answer from what the operations returned. No provider's native tool calling is needed, so this works with
 Ollama, any OpenAI-compatible API and Claude alike, and tests use the
 scripted model.
 
@@ -35,6 +35,7 @@ from aipm_rag.connectors.base import (
 from aipm_rag.connectors.registry import Registry
 from aipm_rag.connectors.schema import problems
 
+DOCUMENTS = "documents"
 ANSWER = "answer"
 USE = "use"
 
@@ -51,6 +52,11 @@ DATA_NOTICE = (
 class InvalidDecision(ValueError):
     """The model's decision is not one this side can act on. The message
     says what is wrong, for a retry; it never repeats the model's text."""
+
+
+@dataclass(frozen=True)
+class Documents:
+    """The question is for the documents: answer it the ordinary way."""
 
 
 @dataclass(frozen=True)
@@ -98,7 +104,7 @@ def decision_schema() -> dict:
     return {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": [ANSWER, USE]},
+            "action": {"type": "string", "enum": [DOCUMENTS, USE, ANSWER]},
             "answer": {"type": "string"},
             "connector": {"type": "string"},
             "operation": {"type": "string"},
@@ -127,7 +133,7 @@ def catalogue(registry: Registry, connected: set[str]) -> list[dict]:
     ]
 
 
-def parse_decision(reply: str | dict) -> Answer | Request:
+def parse_decision(reply: str | dict) -> Documents | Answer | Request:
     """Read the model's decision. Raises InvalidDecision."""
 
     if isinstance(reply, str):
@@ -140,6 +146,9 @@ def parse_decision(reply: str | dict) -> Answer | Request:
 
     if found:
         raise InvalidDecision("; ".join(found))
+
+    if reply["action"] == DOCUMENTS:
+        return Documents()
 
     if reply["action"] == ANSWER:
         if not reply["answer"].strip():
