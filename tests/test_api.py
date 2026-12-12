@@ -822,6 +822,16 @@ def test_the_api_has_no_route_that_changes_the_documents(pipeline):
         ("DELETE", "/admin/invites/{invite_id}"),
         # The approved documents, read through the read-only connection.
         ("GET", "/documents"),
+        # The caller's connectors and the writes proposed to them, in the
+        # application database. A write to an outside service runs only on
+        # confirm; none touches the knowledge database. Without
+        # AIPM_CONNECTORS they list nothing and find nothing.
+        ("GET", "/connectors"),
+        ("PUT", "/connectors/{name}/credentials"),
+        ("DELETE", "/connectors/{name}/credentials"),
+        ("GET", "/actions/{action_id}"),
+        ("POST", "/actions/{action_id}/confirm"),
+        ("POST", "/actions/{action_id}/cancel"),
         # Served here because sign-in is disabled in these tests.
         ("GET", "/openapi.json"),
         ("GET", "/docs"),

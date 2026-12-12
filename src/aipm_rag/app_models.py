@@ -30,13 +30,14 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # The migration a running server expects. A test fails if this is not the
 # head of alembic_app/versions.
-APP_SCHEMA_REVISION = "e7c1a9b3d4f8"
+APP_SCHEMA_REVISION = "f4b6d8e0a2c7"
 
 APP_TABLES = (
     "users", "conversations", "messages", "feedback",
     "invites", "sign_in_links", "sessions", "passwords",
     "answer_cache",
     "queue_tickets", "limit_events",
+    "connector_credentials", "connector_actions",
 )
 
 # SHA-256, in hexadecimal.
@@ -52,6 +53,10 @@ FEEDBACK_RATINGS = ("up", "down")
 
 TITLE_MAX_LENGTH = 200
 REASON_MAX_LENGTH = 1000
+
+CONNECTOR_NAME_MAX_LENGTH = 32
+ACCOUNT_MAX_LENGTH = 200
+ACTION_STATUSES = ("pending", "running", "done", "failed", "cancelled", "expired")
 
 
 class AppBase(DeclarativeBase):
@@ -327,3 +332,67 @@ class LimitEventDB(AppBase):
     at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp(), nullable=False
     )
+
+
+# --- Connectors ----------------------------------------------------------------------
+
+
+class ConnectorCredentialDB(AppBase):
+    """One user's credentials for one connector.
+
+    `sealed` is the credentials encrypted with `AIPM_CONNECTOR_KEY`, bound to
+    this user and this connector: a row copied to another user or connector
+    cannot be opened. The values are never stored in clear. See
+    `aipm_rag.connector_store`.
+    """
+
+    __tablename__ = "connector_credentials"
+    __table_args__ = (UniqueConstraint("user_id", "connector", name="uq_connector_credentials_user"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    connector: Mapped[str] = mapped_column(String(CONNECTOR_NAME_MAX_LENGTH), nullable=False)
+    sealed: Mapped[str] = mapped_column(Text, nullable=False)
+    account: Mapped[str | None] = mapped_column(String(ACCOUNT_MAX_LENGTH), nullable=True)
+    connected_at: Mapped[datetime] = _created_at()
+
+
+class ConnectorActionDB(AppBase):
+    """A write the assistant proposed, and what became of it.
+
+    `arguments` are exactly what runs when the user confirms; `summary` was
+    written from them by the server. Only a `pending` action that has not
+    expired can be claimed, and claiming it moves it to `running` in the
+    same statement, so it runs once.
+    """
+
+    __tablename__ = "connector_actions"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN (" + ", ".join(f"'{status}'" for status in ACTION_STATUSES) + ")",
+            name="ck_connector_actions_status",
+        ),
+        Index("ix_connector_actions_user_status", "user_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
+    )
+    message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL"), nullable=True
+    )
+    connector: Mapped[str] = mapped_column(String(CONNECTOR_NAME_MAX_LENGTH), nullable=False)
+    operation: Mapped[str] = mapped_column(String(64), nullable=False)
+    arguments: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="pending")
+    result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = _created_at()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = _created_at()
