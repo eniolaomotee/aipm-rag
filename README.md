@@ -138,6 +138,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). `main` is protected: every change is a p
 - [Knowledge corpus evaluation](docs/knowledge-evaluation.md)
 - [Generation evaluation](docs/generation-evaluation.md)
 - [Follow-up evaluation](docs/followup-evaluation.md)
+- [Connectors (Jira and other outside services)](docs/connectors.md)
 - [Known limitations](docs/known-limitations.md)
 - [Engineering decisions](docs/engineering-decisions.md)
 
