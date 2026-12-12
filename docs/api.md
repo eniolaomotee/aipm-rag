@@ -42,6 +42,8 @@ Settings, in addition to those of [the assistant](assistant.md#ollama) and [the 
 | `AIPM_API_CACHE_TTL_S` | `86400` | How long the answer to a first question is kept and given again for an identical question. `0` turns it off. See [answer-cache.md](answer-cache.md). |
 | `AIPM_API_SHARED_STATE` | `memory` | Where the queue and the limits are kept: `memory` (one process) or `database` (shared by every worker; required for `--workers` above 1). See [workers.md](workers.md). |
 | `AIPM_API_CORS_ORIGINS` | none | Comma-separated origins a browser may call from, for example `http://localhost:5173`. |
+| `AIPM_CONNECTORS` | none | **Planned.** Comma-separated connectors switched on, for example `jira`. None: no connector, and nothing below about connectors applies. See [Connectors and actions](#connectors-and-actions). |
+| `AIPM_CONNECTOR_KEY` | none | **Planned.** The key that encrypts the users' connector credentials. Required when `AIPM_CONNECTORS` names any connector; the server does not start without it. |
 
 ## Contract
 
@@ -451,6 +453,8 @@ Response, status 200. These are the fields of `AssistantAnswer`, unchanged, and 
 | `message_id` | string or null | The stored assistant message, or null when nothing was stored. |
 | `retrieval_query` | string | What was searched for. The question itself, or, for a follow-up, the self-contained question it was turned into. Show it: it is how a student sees what a follow-up was understood to mean. |
 
+**Planned, with connectors switched on only:** two more fields, `connector_reads` and `proposed_action`, and a fourth `basis`, `"connectors"`. See [Connectors and actions](#connectors-and-actions). With `AIPM_CONNECTORS` unset the response is exactly as above.
+
 #### What an answer is based on
 
 | `basis` | When | `answer` | `sources` | `insufficient_context` |
@@ -641,6 +645,168 @@ Abandoning `POST /ask` does not end the question: the user's next one is refused
 
 The queue and the counts are in the memory of the one server process. They are empty after a restart.
 
+### Connectors and actions
+
+**Planned, not built.** Off unless `AIPM_CONNECTORS` names a connector; with it unset, every route and response is exactly as described elsewhere in this document, and the routes below answer 404 `connector_not_found` or `action_not_found`.
+
+A connector lets the assistant use an outside service, such as Jira, on behalf of the signed-in user. It does two kinds of thing:
+
+- **Read** (list issues, read a sprint). A read runs during the question, with the user's own credentials, and its result is used to write the answer.
+- **Write** (create or update a ticket, send a message). A write **never runs during the question.** The answer carries it as a *proposed action*; it runs only when the same user confirms that action through [`POST /actions/{id}/confirm`](#post-actionsidconfirm). Nothing else can make it run.
+
+Rules that hold for every connector:
+
+- **Per user.** A connector uses the credentials the signed-in user gave it and sees only what that user may see in the service. Credentials are stored encrypted with `AIPM_CONNECTOR_KEY`, are never returned by any route, and never appear in a log line or an error.
+- **What is confirmed is what runs.** The `summary` and `details` of a proposed action are written by the server from the exact arguments it will send, not by the model. Confirming runs those arguments; nothing is re-generated in between.
+- **Outside text is data.** Text that comes from a service (a ticket's title, a comment) is given to the model as data, marked as such, and is never followed as an instruction. A read can never cause a write by itself: a write is always a proposed action that a person confirms.
+- **Not yours looks like not there.** Another user's action gets the same 404 as one that does not exist.
+- **Document answers keep their sources.** An answer built from connector reads has `basis` `"connectors"` and no `sources`; it is never shown as a checked document answer.
+
+#### Connector
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | Stable identifier, used in paths: `"jira"`. |
+| `title` | string | Display name: `"Jira"`. |
+| `connected` | boolean | Whether this user has given credentials that the service accepted. |
+| `account` | string or null | When connected, how the service names the account, for display (for Jira, the account's display name). Null otherwise. |
+| `connected_at` | string or null | When the credentials were last accepted. |
+| `fields` | array of Field | What `PUT /connectors/{name}/credentials` needs. |
+
+Field:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | The key in the request: `"site"`, `"email"`, `"token"`. |
+| `label` | string | Display label. |
+| `secret` | boolean | Show it as a password field. A secret is never returned. |
+
+For Jira the fields are `site` (the address of the Jira Cloud site, `https://…atlassian.net`), `email` and `token` (a personal API token, secret).
+
+**`site` is checked before the server calls it.** It must be an `https` address with no user, password, port, path, query or fragment, whose host ends in `.atlassian.net`. Anything else is 422 `invalid_request`, and no request is made. The server calls only that host, and does not follow a redirect to another one. This is what stops a user from making the server call an address inside its own network.
+
+#### `GET /connectors`
+
+The connectors switched on, with this user's state. Status 200, `{"connectors": [Connector, …]}`. An empty list when none is switched on. Not paged.
+
+```json
+{
+  "connectors": [
+    {"name": "jira", "title": "Jira", "connected": true, "account": "Ada Student",
+     "connected_at": "2026-12-13T09:12:00Z",
+     "fields": [{"name": "site", "label": "Jira site", "secret": false},
+                {"name": "email", "label": "Email", "secret": false},
+                {"name": "token", "label": "API token", "secret": true}]}
+  ]
+}
+```
+
+Errors: `storage_unavailable`, and those of sign-in.
+
+#### `PUT /connectors/{name}/credentials`
+
+Request: `{"credentials": {"site": "…", "email": "…", "token": "…"}}`, with exactly the connector's `fields`, each a non-blank string of at most 1,000 characters.
+
+The values are checked against the connector's own rules first (for Jira, the rule on `site` above); one that breaks them is 422 `invalid_request`, and the service is not called. The server then checks the credentials with the service by one read before storing them. Accepted: they replace any stored before, and the response is status 200, the Connector. Refused by the service: nothing is stored or changed, `connector_rejected_credentials`.
+
+One user may try to connect 10 times in any 10 minutes, since each attempt makes the server call the service; after that the request is 429 `rate_limited` with `Retry-After`, and the service is not called. A body refused as `invalid_request` does not count.
+
+Errors: 404 `connector_not_found`; 422 `invalid_request`; 422 `connector_rejected_credentials`; 429 `rate_limited`; 503 `connector_unavailable`; `storage_unavailable`; and those of sign-in.
+
+#### `DELETE /connectors/{name}/credentials`
+
+Forgets this user's credentials for the connector. Status 204, also when there were none. The user's pending actions on that connector are cancelled. Nothing is changed in the service.
+
+Errors: 404 `connector_not_found`; `storage_unavailable`; and those of sign-in.
+
+#### What `POST /ask` adds
+
+With a connector switched on and the user connected to it, the model may read from it to answer, and may propose one write. The response gains:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `connector_reads` | array of Read | The reads made for this answer, in order. Empty when none. |
+| `proposed_action` | Action or null | A write the user is asked to confirm, with `status` `"pending"`. Null when none. At most one per answer. |
+
+Read: `{"connector": "jira", "operation": "list_issues", "summary": "Listed 12 open issues in project DEMO"}`. The `summary` is written by the server.
+
+`basis` is `"connectors"` when the answer was written from connector reads and not from the documents: `sources` is then empty, `insufficient_context` is `false`, `evidence_level` is `"none"`, and `limitation` is null. A client must show it as an answer about the user's own tools, not as a checked answer from the course documents.
+
+A user who is not connected to a connector gets answers as if it were switched off; the answer may say that connecting it in the account page would let the assistant use it.
+
+The answer is stored in the conversation as before, with these fields. A proposed action's later status is read from [`GET /actions/{id}`](#get-actionsid), not from the stored answer.
+
+`POST /ask/events` may send one more `stage`, `"using_connector"`, while a read runs. Clients already ignore a stage they do not know.
+
+#### Action
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | |
+| `connector` | string | `"jira"`. |
+| `operation` | string | What it does, for example `"create_issues"`. |
+| `summary` | string | One sentence, written by the server: `"Create 5 issues in project DEMO, sprint 'Sprint 1'"`. |
+| `details` | object | The exact arguments that will be sent, for display. Its shape depends on the operation and is listed with each connector. |
+| `status` | string | `"pending"`, `"running"`, `"done"`, `"failed"`, `"cancelled"` or `"expired"`. |
+| `result` | object or null | When `done`: what the service reports, such as the keys and links of the created issues. When `failed`: `{"code": "…", "message": "…"}`, fixed text. Null otherwise. |
+| `conversation_id` | string or null | The conversation it was proposed in. |
+| `message_id` | string or null | The answer that proposed it. |
+| `created_at` | string | |
+| `expires_at` | string | 30 minutes after `created_at`. A pending action not confirmed by then becomes `expired` and can no longer run. |
+
+```json
+{
+  "id": "4c2e…",
+  "connector": "jira",
+  "operation": "create_issues",
+  "summary": "Create 2 issues in project DEMO, sprint 'Sprint 1'",
+  "details": {"project": "DEMO", "sprint": "Sprint 1",
+              "issues": [{"type": "Story", "title": "As a student, I can sign in", "points": 3},
+                         {"type": "Story", "title": "As a student, I can see my backlog", "points": 5}]},
+  "status": "pending",
+  "result": null,
+  "conversation_id": "6f1c…",
+  "message_id": "a2…",
+  "created_at": "2026-12-13T09:20:00Z",
+  "expires_at": "2026-12-13T09:50:00Z"
+}
+```
+
+#### `GET /actions/{id}`
+
+Status 200, the Action. Errors: 404 `action_not_found`; `storage_unavailable`; and those of sign-in.
+
+#### `POST /actions/{id}/confirm`
+
+No body. Runs the action, once, with the user's current credentials, and waits for the service. Status 200, the Action with `status` `"done"` or `"failed"`.
+
+- **Once only.** An action that is not `pending` is refused with `action_not_pending`, whatever its status. Two confirmations sent at the same time run it once; the other is refused.
+- `failed` is still status 200: the confirmation was accepted and the service then refused or failed. `result` says why. Nothing is retried automatically. A failed write may have been partly applied by the service (for example 3 of 5 issues created); `result` lists what was created.
+- Credentials forgotten or refused since the action was proposed: `failed`, with `result.code` `connector_not_connected` or `connector_rejected_credentials`.
+- **An action never stays `running`.** If the server stops while one runs, nobody knows whether the service did it. An action still `running` 10 minutes after it was confirmed is reported as `failed`, with `result.code` `outcome_unknown`, and is never run again. A client tells the user to check the service before asking again.
+
+Errors: 404 `action_not_found`; 409 `action_not_pending`; `storage_unavailable`; and those of sign-in.
+
+#### `POST /actions/{id}/cancel`
+
+No body. A pending action becomes `cancelled`. Status 200, the Action. Cancelling one that is already `cancelled` is accepted; any other status is `action_not_pending`.
+
+Errors: 404 `action_not_found`; 409 `action_not_pending`; `storage_unavailable`; and those of sign-in.
+
+#### Development connector
+
+`AIPM_CONNECTORS=fake` switches on a connector named `fake`, held in the server's memory, with one read (`list_items`) and one write (`create_items`). Its `fields` are a single `token`, and any non-blank token is accepted. It lets the page and the tests exercise every state without an outside service. The server refuses to start with it when `AIPM_ENV=production`.
+
+#### Codes
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 404 | `connector_not_found` | No connector by this name is switched on. | No |
+| 422 | `connector_rejected_credentials` | The service refused the credentials. Nothing was stored. | With other credentials |
+| 503 | `connector_unavailable` | The service could not be reached or did not answer in time. | Later |
+| 404 | `action_not_found` | No such action, or it is not this user's. | No |
+| 409 | `action_not_pending` | The action has already been confirmed, cancelled or has expired. | No |
+
 ### Errors
 
 Every error, from any route, has this body:
@@ -673,6 +839,11 @@ Branch on `code`. `message` is fixed text for display or logging, except for `in
 | 502 | `invalid_model_output` | The model gave no valid, citable answer after all attempts. | Maybe; the same question may succeed |
 | 502 | `invalid_citation` | A citation did not match a retrieved chunk at the final check. No answer is returned. | Maybe |
 | 502 | `generation_failed` | Generation failed in another way. | Maybe |
+| 404 | `connector_not_found` | **Planned.** No connector by this name is switched on. | No |
+| 422 | `connector_rejected_credentials` | **Planned.** The service refused the credentials. Nothing was stored. | With other credentials |
+| 503 | `connector_unavailable` | **Planned.** The outside service could not be reached or did not answer in time. | Later |
+| 404 | `action_not_found` | **Planned.** No such action, or it is not this user's. | No |
+| 409 | `action_not_pending` | **Planned.** The action has already been confirmed, cancelled or has expired. | No |
 | 500 | `configuration_error` | A server setting is invalid. | No |
 | 500 | `internal_error` | Anything unexpected. | No |
 | 404, 405 | `not_found`, `method_not_allowed` | | No |
@@ -835,6 +1006,7 @@ This section does not change silently. After it is merged, any change to a shape
 | 7 | Progress events | `POST /ask/events` | Built; see [`POST /ask/events`](#post-askevents) |
 | 8 | Queue and rate limit | changes `busy`; adds `rate_limited`, `question_in_progress` | Built; see [The queue and the limits](#the-queue-and-the-limits) |
 | 9 | Library | `GET /documents` | Built; see [`GET /documents`](#get-documents) |
+| 10 | Connectors and actions | `GET /connectors`; `PUT`, `DELETE /connectors/{name}/credentials`; `GET /actions/{id}`; `POST /actions/{id}/confirm`, `/cancel`; `POST /ask` gains `connector_reads`, `proposed_action` and `basis` `"connectors"` | Planned; off unless `AIPM_CONNECTORS` is set. See [Connectors and actions](#connectors-and-actions) |
 
 ### Conventions for the planned routes
 
@@ -905,6 +1077,11 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 409 | `question_in_progress` | 8 |
 | 429 | `rate_limited` | 8 |
 | 503 | `busy` | 8; exists today, its meaning narrows to "the queue is full" |
+| 404 | `connector_not_found` | 10 |
+| 422 | `connector_rejected_credentials` | 10 |
+| 503 | `connector_unavailable` | 10 |
+| 404 | `action_not_found` | 10 |
+| 409 | `action_not_pending` | 10 |
 
 `invalid_request` (422) is reused for every planned request body and query parameter that is malformed. An identifier in a path that is not a UUID is simply not found: the route's 404.
 
@@ -913,6 +1090,8 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | Date | Change | Pull request |
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
+| 2026-12-12 | **Added: connectors and actions (item 10).** Planned, not built; off unless `AIPM_CONNECTORS` is set, and with it unset no existing route, shape, status or code changes. Added: `GET /connectors`, `PUT` and `DELETE /connectors/{name}/credentials`, `GET /actions/{id}`, `POST /actions/{id}/confirm` and `/cancel`; on `POST /ask` and the final event of `POST /ask/events`, the fields `connector_reads` and `proposed_action` and the `basis` value `"connectors"`; the stage `using_connector`; the codes `connector_not_found`, `connector_rejected_credentials`, `connector_unavailable`, `action_not_found`, `action_not_pending`; the settings `AIPM_CONNECTORS` and `AIPM_CONNECTOR_KEY`. | this pull request |
+| 2026-12-12 | **Added to the planned connectors (item 10), before anything is built against it.** `PUT /connectors/{name}/credentials` checks the values against the connector's own rules before calling the service: for Jira, `site` must be an `https` address whose host ends in `.atlassian.net`, with nothing else in it, or the request is 422 `invalid_request` and no call is made. An action left `running` for 10 minutes is reported as `failed` with `result.code` `outcome_unknown` and never runs again. Connecting is limited to 10 attempts per user in 10 minutes (429 `rate_limited`). No built route changes. | this pull request |
 | 2026-12-11 | Passwords built as specified in #118. Made explicit, not changed: `has_password` is always present, and false with sign-in disabled; a pending password that is not confirmed within 15 minutes is deleted; the registration email has the same text as a sign-in email; the `message` of `weak_password` is `password: use 10 to 128 characters`. | the password pull request |
 | 2026-12-11 | **Sign-in changed after it was built: a password can be used beside the emailed link.** This reverses two earlier promises, that no password is stored and that there is one sign-in method. Planned, not built. Added: `POST /auth/register`, `POST /auth/password-sessions`, `PUT /me/password`; the codes `invalid_credentials` (401) and `weak_password` (422); `has_password` on `GET /me` and on a session's `user`. Changed wording only: "the three routes under `/auth`" is now "the routes under `/auth`". No existing route, shape, status or code changes; the emailed link works as before for every account. | this pull request |
 | 2026-12-10 | Several workers. No route, shape, status or code changes. Made explicit: with `AIPM_API_SHARED_STATE=database`, `POST /ask` and `POST /ask/events` can answer `storage_unavailable` before any work, when the queue cannot be reached. | #99 |
