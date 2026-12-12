@@ -405,3 +405,15 @@ def cancel_action(SessionLocal, user_id: uuid.UUID, action_id: uuid.UUID) -> Sto
         raise ActionNotPending()
 
     return action
+
+
+def attach_action(SessionLocal, user_id: uuid.UUID, action_id: uuid.UUID, message_id: uuid.UUID) -> None:
+    """Record which stored answer proposed the action."""
+
+    try:
+        with _sessions(SessionLocal).begin() as session:
+            session.execute(
+                update(ConnectorActionDB).where(_yours(user_id, action_id)).values(message_id=message_id)
+            )
+    except SQLAlchemyError as error:
+        raise StorageUnavailable() from error

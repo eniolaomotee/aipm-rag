@@ -23,6 +23,7 @@ from aipm_rag.connectors import (
 )
 from aipm_rag.connectors.dispatch import (
     Answer,
+    Documents,
     InvalidDecision,
     ProposedWrite,
     Read,
@@ -275,6 +276,10 @@ def test_the_catalogue_lists_only_connected_connectors(registry):
 
 def test_a_decision_to_answer(registry):
     assert parse_decision(json.dumps(decision("answer", answer="Here is your plan."))) == Answer("Here is your plan.")
+
+
+def test_a_decision_to_leave_the_question_to_the_documents():
+    assert parse_decision(decision("documents")) == Documents()
 
 
 def test_a_decision_to_use_an_operation():

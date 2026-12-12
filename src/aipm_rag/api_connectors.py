@@ -24,7 +24,8 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field as BodyField
 
 from aipm_rag.api_conversations import current_user, timestamp
-from aipm_rag.app_store import as_uuid
+from aipm_rag.app_store import StoredUser, as_uuid, remember_user
+from aipm_rag.connector_answer import BASIS_CONNECTORS, ConnectorOutcome
 from aipm_rag.connector_store import (
     DONE,
     FAILED,
@@ -77,6 +78,66 @@ class ConnectorSetup:
     @property
     def on(self) -> bool:
         return bool(self.registry)
+
+
+@dataclass(frozen=True)
+class ConnectorContext:
+    """What one question may use: the asker, the connectors they are
+    connected to, and their credentials, opened only when an operation runs."""
+
+    user: StoredUser
+    connected: frozenset[str]
+    credentials_for: object
+
+
+def connector_context(setup: ConnectorSetup, request: Request, user: StoredUser | None = None):
+    """The asker's context, or None when no connector is on or the asker
+    is connected to none: the question is then answered exactly as before."""
+
+    if not setup.on:
+        return None
+
+    storage = request.app.state.storage
+    user = user or remember_user(storage, request.state.principal.identity)
+    connected = frozenset(connections(storage, user.id)) & frozenset(setup.registry.names)
+
+    if not connected:
+        return None
+
+    return ConnectorContext(user, connected, credentials_lookup(storage, setup.box, user.id))
+
+
+class ConnectorResult:
+    """An answer about the user's own services, in the shape `POST /ask`
+    returns: the fields of a document answer, with no sources, plus
+    `connector_reads` and `proposed_action`. Never cached."""
+
+    sources = ()
+    insufficient_context = False
+    evidence_level = "none"
+    limitation = None
+    retrieved_chunk_ids = ()
+    rejected_citations = ()
+    basis = BASIS_CONNECTORS
+
+    def __init__(self, outcome: ConnectorOutcome, action: StoredAction | None = None):
+        self.answer = outcome.answer
+        self.reads = outcome.reads
+        self.action = action
+
+    def to_dict(self) -> dict:
+        return {
+            "answer": self.answer,
+            "sources": [],
+            "insufficient_context": self.insufficient_context,
+            "evidence_level": self.evidence_level,
+            "limitation": self.limitation,
+            "retrieved_chunk_ids": [],
+            "rejected_citations": [],
+            "basis": self.basis,
+            "connector_reads": [read.public() for read in self.reads],
+            "proposed_action": action_body(self.action) if self.action else None,
+        }
 
 
 def connectors_from_env(environ=os.environ) -> ConnectorSetup:

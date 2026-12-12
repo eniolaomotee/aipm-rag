@@ -2,7 +2,9 @@
 
 How the assistant uses outside services (Jira first), and how to add one. What the API promises is in [api.md, "Connectors and actions"](api.md#connectors-and-actions).
 
-**Status:** built and tested: the interface, the argument check, the registry, the dispatcher and a fake connector (`src/aipm_rag/connectors/`, `tests/test_connectors.py`); the encrypted credentials and the proposed actions in the application database (`connector_store.py`); and the routes `GET /connectors`, `PUT` and `DELETE /connectors/{name}/credentials`, `GET /actions/{id}`, `POST /actions/{id}/confirm` and `/cancel` (`api_connectors.py`, `tests/test_connector_routes.py`). Not built yet: the use of connectors in `POST /ask`, so nothing yet proposes an action. With `AIPM_CONNECTORS` unset, `GET /connectors` lists nothing and the other routes answer 404.
+**Status:** built and tested: the interface, the argument check, the registry, the dispatcher and a fake connector (`src/aipm_rag/connectors/`, `tests/test_connectors.py`); the encrypted credentials and the proposed actions in the application database (`connector_store.py`); and the routes `GET /connectors`, `PUT` and `DELETE /connectors/{name}/credentials`, `GET /actions/{id}`, `POST /actions/{id}/confirm` and `/cancel` (`api_connectors.py`, `tests/test_connector_routes.py`). And their use in `POST /ask` and `POST /ask/events` (`connector_answer.py`, `tests/test_connector_ask.py`). With `AIPM_CONNECTORS` unset, or for a user who has connected nothing, a question is answered exactly as before; `GET /connectors` lists nothing and the other routes answer 404.
+
+Not built: the page. It does not yet show `connector_reads`, a proposed action or its Confirm and Cancel buttons, nor an account page to connect a service.
 
 ## What the routes return
 
@@ -40,11 +42,17 @@ Changing the key disconnects everyone. Keep it with the other server secrets, ne
 
 ## How a question uses a connector
 
-1. The model is asked for a **decision**, through the same `complete_json` call every provider implements: either `answer`, or `use` one operation with its arguments. The schema is `dispatch.decision_schema()`. No provider's native tool calling is needed, so the same code runs with Azure OpenAI, Claude, Ollama and the scripted fake model in tests.
+Only for a user connected to at least one connector that is on. For everyone else nothing below happens.
+
+1. Before the documents are searched, the model is shown the question, up to four earlier turns of the conversation (so "create those stories" can refer to a plan), and the operations of the connectors this user is connected to. It returns a **decision**, through the same `complete_json` call every provider implements: `documents` (answer from the course documents, exactly as without connectors), `use` one operation with its arguments, or `answer` from what it has read. The schema is `dispatch.decision_schema()`. No provider's native tool calling is needed, so the same code runs with Azure OpenAI, Claude, Ollama and the scripted fake model in tests.
 2. `dispatch.parse_decision` reads it. `dispatch.dispatch` checks the arguments against the operation's schema, on this side, then:
    - **a read runs now**, with the signed-in user's credentials. Its result goes back to the model through `dispatch.as_data`: JSON inside an envelope that says it is untrusted data from a service and must never be followed as instructions;
    - **a write does not run.** It becomes a `ProposedWrite`: the exact arguments, and a summary written by the operation's `summarize` from those arguments, not by the model.
-3. A proposed write runs only through `dispatch.run_confirmed`, called by `POST /actions/{id}/confirm`, which checks the arguments again and runs them unchanged.
+3. After a read the model decides again: another read (at most three), or `answer`. An `answer` is accepted only after an operation was tried, so the model cannot pass its own knowledge off as something it looked up; it may explain a failed read. Turning to `documents` after a read is refused, and so is anything past the limit: `invalid_model_output`.
+4. A write ends the turn. It is stored as a pending action and the answer is a fixed sentence written by the server, "Here is what I can do: … Nothing has been done yet. Confirm to go ahead, or cancel.", never the model's text.
+5. A proposed write runs only through `dispatch.run_confirmed`, called by `POST /actions/{id}/confirm`, which checks the arguments again and runs them unchanged.
+
+A first decision that cannot be read falls back to the documents. A connected user's questions are never answered from the answer cache, and a connector answer is never kept in it. On `POST /ask/events`, a read is reported as the stage `using_connector`.
 
 ## Writing a connector
 
