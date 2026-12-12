@@ -2,7 +2,34 @@
 
 How the assistant uses outside services (Jira first), and how to add one. What the API promises is in [api.md, "Connectors and actions"](api.md#connectors-and-actions).
 
-**Status:** the interface, the argument check, the registry, the dispatcher and a fake connector are built and tested (`src/aipm_rag/connectors/`, `tests/test_connectors.py`). Not built yet: storing credentials and pending actions, the routes, and the use of connectors in `POST /ask`. Nothing here is reachable from the API yet.
+**Status:** built and tested: the interface, the argument check, the registry, the dispatcher and a fake connector (`src/aipm_rag/connectors/`, `tests/test_connectors.py`); the encrypted credentials and the proposed actions in the application database (`connector_store.py`); and the routes `GET /connectors`, `PUT` and `DELETE /connectors/{name}/credentials`, `GET /actions/{id}`, `POST /actions/{id}/confirm` and `/cancel` (`api_connectors.py`, `tests/test_connector_routes.py`). And their use in `POST /ask` and `POST /ask/events` (`connector_answer.py`, `tests/test_connector_ask.py`). With `AIPM_CONNECTORS` unset, or for a user who has connected nothing, a question is answered exactly as before; `GET /connectors` lists nothing and the other routes answer 404.
+
+Not built: the page. It does not yet show `connector_reads`, a proposed action or its Confirm and Cancel buttons, nor an account page to connect a service.
+
+## What the routes return
+
+As in [api.md](api.md#connectors-and-actions), with these details:
+
+- A `done` action's `result` is `{"summary": "…", "data": …}`: the connector's own summary and what the service returned (for the fake, the keys of the created items).
+- A `failed` action's `result` is `{"code": "…", "message": "…"}`, fixed text, and `partial` when a write was partly applied. The codes: `connector_not_connected`, `connector_rejected_credentials`, `connector_unavailable`, `invalid_arguments`, `operation_failed`, `connector_not_found`, `operation_not_found`, `internal_error`.
+- A malformed credentials body is `invalid_request` (422), and the message names the field, never its value.
+
+## Storage
+
+Two tables in the application database ([app-database.md](app-database.md#upgrading-a-database-made-before-connectors)):
+
+- `connector_credentials`: one row per user and connector. The credentials are sealed with AES-GCM under `AIPM_CONNECTOR_KEY`, bound to that user and connector, so a value copied to another row does not open. Credentials that do not open (the key changed) count as not connected; the user connects again.
+- `connector_actions`: each proposed write, its exact arguments, its summary, and its status. Confirming moves a `pending`, unexpired action to `running` in one statement, so two confirmations at once run it once.
+
+Create a key with:
+
+```
+python -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
+```
+
+Changing the key disconnects everyone. Keep it with the other server secrets, never in the repository.
+
+**An interrupted action.** If the server stops while an action is `running`, the service may or may not have done it. Ten minutes after it was confirmed it is closed as `failed` with `result.code` `outcome_unknown`, and it is never run again. Check the service.
 
 ## Settings
 
@@ -15,11 +42,28 @@ How the assistant uses outside services (Jira first), and how to add one. What t
 
 ## How a question uses a connector
 
-1. The model is asked for a **decision**, through the same `complete_json` call every provider implements: either `answer`, or `use` one operation with its arguments. The schema is `dispatch.decision_schema()`. No provider's native tool calling is needed, so the same code runs with Azure OpenAI, Claude, Ollama and the scripted fake model in tests.
+Only for a user connected to at least one connector that is on. For everyone else nothing below happens.
+
+1. Before the documents are searched, the model is shown the question, up to four earlier turns of the conversation (so "create those stories" can refer to a plan), and the operations of the connectors this user is connected to. It returns a **decision**, through the same `complete_json` call every provider implements: `documents` (answer from the course documents, exactly as without connectors), `use` one operation with its arguments, or `answer` from what it has read. The schema is `dispatch.decision_schema()`. No provider's native tool calling is needed, so the same code runs with Azure OpenAI, Claude, Ollama and the scripted fake model in tests.
 2. `dispatch.parse_decision` reads it. `dispatch.dispatch` checks the arguments against the operation's schema, on this side, then:
    - **a read runs now**, with the signed-in user's credentials. Its result goes back to the model through `dispatch.as_data`: JSON inside an envelope that says it is untrusted data from a service and must never be followed as instructions;
    - **a write does not run.** It becomes a `ProposedWrite`: the exact arguments, and a summary written by the operation's `summarize` from those arguments, not by the model.
-3. A proposed write runs only through `dispatch.run_confirmed`, called by `POST /actions/{id}/confirm`, which checks the arguments again and runs them unchanged.
+3. After a read the model decides again: another read (at most three), or `answer`. An `answer` is accepted only after an operation was tried, so the model cannot pass its own knowledge off as something it looked up; it may explain a failed read. Turning to `documents` after a read is refused, and so is anything past the limit: `invalid_model_output`.
+4. A write ends the turn. It is stored as a pending action and the answer is a fixed sentence written by the server, "Here is what I can do: … Nothing has been done yet. Confirm to go ahead, or cancel.", never the model's text.
+5. A proposed write runs only through `dispatch.run_confirmed`, called by `POST /actions/{id}/confirm`, which checks the arguments again and runs them unchanged.
+
+A first decision that cannot be read falls back to the documents. A connected user's questions are never answered from the answer cache, and a connector answer is never kept in it. On `POST /ask/events`, a read is reported as the stage `using_connector`.
+
+## What a connector's own code cannot do
+
+These hold for every connector, whatever its code does (`connectors/dispatch.py`):
+
+- **Its errors never carry a secret out.** Only a `ConnectorError` passes, and those have fixed messages. Anything else an operation, its `summarize` or `check` raises is replaced by `UnexpectedFailure` (`internal_error`), or by `connector_unavailable` when connecting. The original error is dropped, message and traceback: only its type is logged. So raise a `ConnectorError` subclass for what you expect, and never put a credential, an address or the service's reply in its message.
+- **A result is cut to size.** At most 24,000 characters of JSON are kept from one result (`MAX_RESULT_CHARACTERS`): a list keeps the items from its start that fit, and anything else too large is dropped whole. The model is told the result was cut. A summary is cut to 300 characters. Ask the service for a small page; do not rely on the cut.
+- **Arguments are a copy.** What is summarised, proposed and run is a copy of what the model sent, checked against the schema. A number that is not finite (`NaN`, infinity) is refused.
+- **Connecting is limited.** One user may try to connect 10 times in 10 minutes (`429 rate_limited`), since each attempt makes this server call the service.
+
+A schema's top level must be an object, and an `enum` must list values of the property's own type; an operation that breaks either is refused when it is defined.
 
 ## Writing a connector
 

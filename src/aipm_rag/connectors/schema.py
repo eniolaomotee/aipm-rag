@@ -8,6 +8,8 @@ the operation is defined, so that no keyword is silently ignored.
 
 from __future__ import annotations
 
+import math
+
 SUPPORTED = frozenset(
     {
         "type",
@@ -78,6 +80,15 @@ def check_schema(schema: dict, where: str = "schema") -> None:
 
         check_schema(schema["items"], f"{where}[]")
 
+    if "enum" in schema:
+        allowed = schema["enum"]
+
+        if not isinstance(allowed, list) or not allowed:
+            raise SchemaError(f"{where}: enum must be a list with at least one value")
+
+        if not all(_is(value, kind) for value in allowed):
+            raise SchemaError(f"{where}: every enum value must be {'an' if kind[0] in 'aeiou' else 'a'} {kind}")
+
     if kind == "string" and "enum" not in schema and "maxLength" not in schema:
         raise SchemaError(f"{where}: a string needs maxLength or enum")
 
@@ -146,7 +157,9 @@ def _is(value: object, kind: str) -> bool:
     if kind == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
     if kind == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
+        # NaN and the infinities are not JSON numbers, and no limit holds
+        # for NaN: every comparison with it is false.
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
     return isinstance(value, bool)
 
 

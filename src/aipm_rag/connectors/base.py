@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 
-from aipm_rag.connectors.schema import check_schema
+from aipm_rag.connectors.schema import SchemaError, check_schema
 
 
 class ConnectorError(Exception):
@@ -76,6 +76,14 @@ class OperationFailed(ConnectorError):
     def __init__(self, message: str, partial: object = None):
         super().__init__(message)
         self.partial = partial
+
+
+class UnexpectedFailure(ConnectorError):
+    """A connector raised something that is not a ConnectorError. What it
+    raised is dropped, message and all: it may hold a credential or an
+    address. Only its type is logged."""
+
+    code = "internal_error"
 
 
 class Credentials(Mapping[str, str]):
@@ -148,6 +156,10 @@ class Operation:
 
     def __post_init__(self) -> None:
         check_schema(self.arguments, where=f"operation {self.name!r}")
+
+        # Arguments are always a JSON object: that is what the model sends.
+        if self.arguments["type"] != "object":
+            raise SchemaError(f"operation {self.name!r}: the arguments must be an object")
 
 
 class Connector:

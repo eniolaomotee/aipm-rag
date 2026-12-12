@@ -90,7 +90,8 @@ GRANT USAGE ON SCHEMA public TO aipm_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON users, conversations, messages, feedback,
        invites, sign_in_links, sessions, passwords, answer_cache,
-       queue_tickets, limit_events TO aipm_app;
+       queue_tickets, limit_events,
+       connector_credentials, connector_actions TO aipm_app;
 
 -- Read only: the API checks that the database has been migrated.
 GRANT SELECT ON alembic_version TO aipm_app;
@@ -153,6 +154,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON queue_tickets, limit_events TO aipm_app;
 ```
 
 The grant is needed whether or not several workers are run: the startup check covers every table.
+
+### Upgrading a database made before connectors
+
+The migration adds `connector_credentials` (each user's credentials for a connector, encrypted with `AIPM_CONNECTOR_KEY`) and `connector_actions` (the writes the assistant proposed and what became of them). They exist whether or not any connector is switched on. As the owner of the database:
+
+```
+uv run alembic -c alembic_app.ini upgrade head
+```
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON connector_credentials, connector_actions TO aipm_app;
+```
+
+The server does not start in production until both are done.
 
 ### 3. Configure the API
 

@@ -76,7 +76,10 @@ All code is under `src/aipm_rag/`.
 | `api_metrics.py` | Counts and timings of what the server has done, and the admin-only route that reports them |
 | `shared_limits.py` | The question queue and the limits kept in the application database, for several workers |
 | `api_sign_in.py` | The routes: ask for a link, exchange it, sign out, and manage invites; the limits on asking |
-| `connectors/` | Outside services on the user's behalf: the connector interface, the argument check, which connectors are on (`AIPM_CONNECTORS`), and what a model's request to use one does: a read runs, a write waits for confirmation. Not used by the API yet; see [connectors.md](connectors.md) |
+| `connectors/` | Outside services on the user's behalf: the connector interface, the argument check, which connectors are on (`AIPM_CONNECTORS`), and what a model's request to use one does: a read runs, a write waits for confirmation. See [connectors.md](connectors.md) |
+| `connector_answer.py` | A connected user's question: the model leaves it to the documents, reads from a connector and answers, or proposes a write |
+| `connector_store.py` | Each user's connector credentials, sealed with `AIPM_CONNECTOR_KEY`, and the proposed actions, scoped to the owner; claiming an action to run it once |
+| `api_connectors.py` | The routes: list connectors, connect and forget one, read, confirm and cancel an action |
 | `aipm_generation/` (separate package) | Prompt, model client, output validation; see its `NOTICE.md` |
 
 `scripts/` holds runnable entry points for ingestion, embedding, evaluation and inspection. `alembic/` holds the migrations.
