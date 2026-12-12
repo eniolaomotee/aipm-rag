@@ -55,6 +55,8 @@ from aipm_rag.assistant import (
 )
 from aipm_rag.retrieval.pipeline import FROZEN_BASELINE
 from aipm_rag.app_database import open_app_engine, storage_problem
+from aipm_rag.api_connectors import ConnectorSetup, connectors_from_env
+from aipm_rag.api_connectors import register as register_connectors
 from aipm_rag.api_conversations import register as register_conversations
 from aipm_rag.api_feedback import register as register_feedback
 from aipm_rag.api_library import register as register_library
@@ -78,6 +80,13 @@ from aipm_rag.app_store import (
     as_uuid,
     get_conversation,
     remember_user,
+)
+from aipm_rag.connector_store import ActionNotFound, ActionNotPending
+from aipm_rag.connectors import (
+    ConnectorConfigurationError,
+    ConnectorNotFound,
+    ConnectorUnavailable,
+    RejectedCredentials,
 )
 from aipm_rag.answer_cache import AnswerCache, CacheConfigurationError, cache_key, ttl_from_env
 from aipm_rag.api_metrics import Metrics, StepTimes
@@ -234,6 +243,14 @@ _FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
     # not exist.
     (ConversationNotFound, 404, "conversation_not_found", "No such conversation."),
     (MessageNotFound, 404, "message_not_found", "No such answer."),
+    (ConnectorNotFound, 404, "connector_not_found", "No connector by this name is switched on."),
+    (RejectedCredentials, 422, "connector_rejected_credentials",
+     "The service refused these credentials. Nothing was stored."),
+    (ConnectorUnavailable, 503, "connector_unavailable",
+     "The service could not be reached right now. Nothing was stored."),
+    (ActionNotFound, 404, "action_not_found", "No such action."),
+    (ActionNotPending, 409, "action_not_pending",
+     "This action has already been confirmed, cancelled or has expired."),
     (QuestionInProgress, 409, "question_in_progress",
      "A question is already waiting or being answered. Wait for it to finish."),
     (RateLimited, 429, "rate_limited", "Too many questions for now. Try again later."),
@@ -509,6 +526,7 @@ def create_app(
     storage=None,
     auth: Authenticator | None = None,
     email: EmailSender | None = None,
+    connectors: ConnectorSetup | None = None,
 ) -> FastAPI:
     """The API as an ASGI application.
 
@@ -537,6 +555,10 @@ def create_app(
                  and `AIPM_SMTP_*` settings say, and the server does not
                  start if they are incomplete. Not used with sign-in
                  disabled.
+    connectors:  the connectors switched on and the key that seals their
+                 credentials. By default from `AIPM_CONNECTORS` and
+                 `AIPM_CONNECTOR_KEY`; none unless set, and the server does
+                 not start if they are invalid.
     """
 
     settings = _generation_settings(config)
@@ -574,6 +596,19 @@ def create_app(
             )
     except general_answers.GeneralAnswersConfigurationError as error:
         raise AssistantConfigurationError(str(error)) from error
+
+    if connectors is None:
+        try:
+            connectors = connectors_from_env()
+        except ConnectorConfigurationError as error:
+            raise AssistantConfigurationError(str(error)) from error
+
+    if connectors.on:
+        logger.warning(
+            "Connectors are on (%s): users may connect outside services; a write runs only "
+            "when its user confirms it.",
+            ", ".join(connectors.registry.names),
+        )
 
     if auth is None:
         # Raises AuthConfigurationError: no settings, no server.
@@ -769,6 +804,11 @@ def create_app(
     @app.exception_handler(InviteNotFound)
     @app.exception_handler(InvalidEmail)
     @app.exception_handler(TooManyAttempts)
+    @app.exception_handler(ConnectorNotFound)
+    @app.exception_handler(RejectedCredentials)
+    @app.exception_handler(ConnectorUnavailable)
+    @app.exception_handler(ActionNotFound)
+    @app.exception_handler(ActionNotPending)
     async def stored_data_failure(request: Request, error: Exception):
         status, code, message = describe_failure(error)
         # Types only: a driver's message can name the host and the user.
@@ -1138,6 +1178,7 @@ def create_app(
     register_conversations(app)
     register_feedback(app)
     register_library(app)
+    register_connectors(app, connectors)
     shared = shared_state()
 
     def sign_in_limiter(scope: str, limit: int, period_s: float):

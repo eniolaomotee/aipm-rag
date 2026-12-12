@@ -2,7 +2,32 @@
 
 How the assistant uses outside services (Jira first), and how to add one. What the API promises is in [api.md, "Connectors and actions"](api.md#connectors-and-actions).
 
-**Status:** the interface, the argument check, the registry, the dispatcher and a fake connector are built and tested (`src/aipm_rag/connectors/`, `tests/test_connectors.py`). Not built yet: storing credentials and pending actions, the routes, and the use of connectors in `POST /ask`. Nothing here is reachable from the API yet.
+**Status:** built and tested: the interface, the argument check, the registry, the dispatcher and a fake connector (`src/aipm_rag/connectors/`, `tests/test_connectors.py`); the encrypted credentials and the proposed actions in the application database (`connector_store.py`); and the routes `GET /connectors`, `PUT` and `DELETE /connectors/{name}/credentials`, `GET /actions/{id}`, `POST /actions/{id}/confirm` and `/cancel` (`api_connectors.py`, `tests/test_connector_routes.py`). Not built yet: the use of connectors in `POST /ask`, so nothing yet proposes an action. With `AIPM_CONNECTORS` unset, `GET /connectors` lists nothing and the other routes answer 404.
+
+## What the routes return
+
+As in [api.md](api.md#connectors-and-actions), with these details:
+
+- A `done` action's `result` is `{"summary": "…", "data": …}`: the connector's own summary and what the service returned (for the fake, the keys of the created items).
+- A `failed` action's `result` is `{"code": "…", "message": "…"}`, fixed text, and `partial` when a write was partly applied. The codes: `connector_not_connected`, `connector_rejected_credentials`, `connector_unavailable`, `invalid_arguments`, `operation_failed`, `connector_not_found`, `operation_not_found`, `internal_error`.
+- A malformed credentials body is `invalid_request` (422), and the message names the field, never its value.
+
+## Storage
+
+Two tables in the application database ([app-database.md](app-database.md#upgrading-a-database-made-before-connectors)):
+
+- `connector_credentials`: one row per user and connector. The credentials are sealed with AES-GCM under `AIPM_CONNECTOR_KEY`, bound to that user and connector, so a value copied to another row does not open. Credentials that do not open (the key changed) count as not connected; the user connects again.
+- `connector_actions`: each proposed write, its exact arguments, its summary, and its status. Confirming moves a `pending`, unexpired action to `running` in one statement, so two confirmations at once run it once.
+
+Create a key with:
+
+```
+python -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
+```
+
+Changing the key disconnects everyone. Keep it with the other server secrets, never in the repository.
+
+**Known limit.** If the server stops while an action is `running`, it stays `running`: the service may or may not have done it, so it is not run again. Check the service.
 
 ## Settings
 
