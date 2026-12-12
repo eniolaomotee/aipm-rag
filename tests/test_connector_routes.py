@@ -17,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from aipm_rag.api import create_app
-from aipm_rag.api_connectors import ConnectorSetup, connectors_from_env
+from aipm_rag.api_connectors import CONNECT_ATTEMPTS, ConnectorSetup, connectors_from_env
 from aipm_rag.app_models import ConnectorActionDB, ConnectorCredentialDB, UserDB
 from aipm_rag.assistant import AssistantConfigurationError
 from aipm_rag.connector_store import (
@@ -501,3 +501,97 @@ def test_by_default_no_connector_is_on(pipeline, app_sessions, monkeypatch):  # 
     app = create_app(pipeline=pipeline, client=object(), config=CONFIG, storage=app_sessions, auth=authenticator())
 
     assert TestClient(app).get("/connectors", headers=ALICE).json() == {"connectors": []}
+
+
+# --- Review fixes: nothing of a connector's own error is logged; limits ----------
+
+
+def test_an_unexpected_failure_while_confirming_logs_no_credential(http, app_sessions, fake, caplog):
+    connect(http, ALICE, ALICE_TOKEN)
+    action = proposed(http, app_sessions)
+
+    def explode(arguments, credentials):
+        raise RuntimeError(f"POST https://internal.example/api failed with token {credentials['token']}")
+
+    object.__setattr__(fake.operation("create_items"), "run", explode)
+
+    with caplog.at_level(logging.DEBUG):
+        response = http.post(f"/actions/{action}/confirm", headers=ALICE)
+
+    assert (response.json()["status"], response.json()["result"]["code"]) == ("failed", "internal_error")
+
+    for text in (response.text, caplog.text):
+        assert ALICE_TOKEN not in text and "internal.example" not in text
+
+    assert "RuntimeError" in caplog.text
+
+
+@pytest.mark.parametrize("error", [RuntimeError, ValueError])
+def test_an_unexpected_failure_while_connecting_is_503_and_logs_no_credential(http, app_sessions, fake, caplog, error):
+    def check(credentials):
+        raise error(f"https://internal.example refused {credentials['token']}")
+
+    fake.check = check
+
+    with caplog.at_level(logging.DEBUG):
+        response = connect(http, ALICE, ALICE_TOKEN)
+
+    assert (response.status_code, response.json()["error"]["code"]) == (503, "connector_unavailable")
+
+    for text in (response.text, caplog.text):
+        assert ALICE_TOKEN not in text and "internal.example" not in text
+
+    with app_sessions() as session:
+        assert session.query(ConnectorCredentialDB).count() == 0
+
+
+def test_connecting_is_limited_per_user(http, fake):
+    checked, check = [], fake.check
+    fake.check = lambda credentials: checked.append(1) or check(credentials)
+
+    for _ in range(CONNECT_ATTEMPTS):
+        assert connect(http, ALICE, ALICE_TOKEN).status_code == 200
+
+    refused = connect(http, ALICE, ALICE_TOKEN)
+
+    assert (refused.status_code, refused.json()["error"]["code"]) == (429, "rate_limited")
+    assert int(refused.headers["retry-after"]) >= 1
+    # The service was not called for the refused attempt.
+    assert len(checked) == CONNECT_ATTEMPTS
+    # Another user is not held back by it.
+    assert connect(http, BOB, BOB_TOKEN).status_code == 200
+
+
+def test_a_refused_body_does_not_count_as_an_attempt(http):
+    for _ in range(CONNECT_ATTEMPTS + 2):
+        assert http.put("/connectors/fake/credentials", json={"credentials": {}}, headers=ALICE).status_code == 422
+
+    assert connect(http, ALICE, ALICE_TOKEN).status_code == 200
+
+
+def set_running_since(app_sessions, action_id, minutes):
+    with app_sessions.begin() as session:
+        row = session.get(ConnectorActionDB, uuid.UUID(action_id))
+        row.status = "running"
+        row.updated_at = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+
+
+def test_an_action_left_running_is_closed_as_outcome_unknown_and_never_runs(http, app_sessions, fake):
+    connect(http, ALICE, ALICE_TOKEN)
+    action = proposed(http, app_sessions)
+    set_running_since(app_sessions, action, minutes=11)
+
+    read = http.get(f"/actions/{action}", headers=ALICE).json()
+
+    assert (read["status"], read["result"]["code"]) == ("failed", "outcome_unknown")
+    assert http.post(f"/actions/{action}/confirm", headers=ALICE).status_code == 409
+    assert http.post(f"/actions/{action}/cancel", headers=ALICE).status_code == 409
+    assert fake.items(ALICE_TOKEN) == []
+
+
+def test_an_action_that_only_just_started_running_is_left_alone(http, app_sessions):
+    connect(http, ALICE, ALICE_TOKEN)
+    action = proposed(http, app_sessions)
+    set_running_since(app_sessions, action, minutes=2)
+
+    assert http.get(f"/actions/{action}", headers=ALICE).json()["status"] == "running"

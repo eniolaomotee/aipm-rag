@@ -24,6 +24,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field as BodyField
 
 from aipm_rag.api_conversations import current_user, timestamp
+from aipm_rag.api_sign_in import AttemptLimiter, admit
 from aipm_rag.app_store import StoredUser, as_uuid, remember_user
 from aipm_rag.connector_answer import BASIS_CONNECTORS, ConnectorOutcome
 from aipm_rag.connector_store import (
@@ -47,12 +48,17 @@ from aipm_rag.connectors.base import (
     Credentials,
     OperationFailed,
 )
-from aipm_rag.connectors.dispatch import run_confirmed
+from aipm_rag.connectors.dispatch import check_credentials, run_confirmed
 from aipm_rag.connectors.registry import KEY_SETTING, Registry, from_env
 
 logger = logging.getLogger(__name__)
 
 MAX_CREDENTIAL_LENGTH = 1000
+# Each attempt to connect makes this server call the outside service with
+# values the user chose, so one user gets only this many in the period.
+CONNECT_ATTEMPTS = 10
+CONNECT_PERIOD_S = 600
+CONNECT_SCOPE = "connector_connect"
 
 # What a failed action's `result.message` says, by code: fixed text, never
 # the service's own reply.
@@ -200,10 +206,17 @@ def refuse(where: tuple, problem: str):
     raise RequestValidationError([{"loc": ("body", *where), "msg": problem, "type": "value_error"}])
 
 
-def register(app: FastAPI, setup: ConnectorSetup) -> None:
-    """Add the connector and action routes to `app`."""
+def register(app: FastAPI, setup: ConnectorSetup, limiter=None) -> None:
+    """Add the connector and action routes to `app`. `limiter` builds a
+    limiter from (scope, limit, period_s): the API's own, shared between
+    workers when it runs several."""
 
     registry = setup.registry
+    connects = (
+        limiter(CONNECT_SCOPE, CONNECT_ATTEMPTS, CONNECT_PERIOD_S)
+        if limiter is not None
+        else AttemptLimiter(CONNECT_ATTEMPTS, period_s=CONNECT_PERIOD_S)
+    )
 
     def credentials_given(connector: Connector, body: PutCredentials) -> dict[str, str]:
         expected = {f.name for f in connector.fields}
@@ -247,8 +260,11 @@ def register(app: FastAPI, setup: ConnectorSetup) -> None:
         values = credentials_given(connector, body)
         user = current_user(request)
 
+        # Raises TooManyAttempts: counted before the service is called.
+        admit((connects, str(user.id)))
+
         # Raises RejectedCredentials or ConnectorUnavailable; nothing stored.
-        account = connector.check(Credentials(values))
+        account = check_credentials(connector, Credentials(values))
         connection = save_credentials(request.app.state.storage, setup.box, user.id, connector.name, values, account)
 
         logger.info("connector connected request_id=%s connector=%s", request.state.request_id, connector.name)
@@ -291,9 +307,13 @@ def register(app: FastAPI, setup: ConnectorSetup) -> None:
             status, outcome = FAILED, failure(error.code, error.partial)
         except ConnectorError as error:
             status, outcome = FAILED, failure(error.code)
-        except Exception:
+        except Exception as error:
             # Never left `running`: it would look as if it might still happen.
-            logger.exception("action failed unexpectedly request_id=%s", request.state.request_id)
+            # The type only: the message may hold a credential or an address.
+            logger.error(
+                "action failed unexpectedly request_id=%s error=%s",
+                request.state.request_id, type(error).__name__,
+            )
             status, outcome = FAILED, failure("internal_error")
 
         finished = finish_action(storage, user.id, identifier, status, outcome)

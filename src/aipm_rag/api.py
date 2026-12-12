@@ -1229,11 +1229,11 @@ def create_app(
     register_conversations(app)
     register_feedback(app)
     register_library(app)
-    register_connectors(app, connectors)
     shared = shared_state()
 
     def sign_in_limiter(scope: str, limit: int, period_s: float):
-        """A limiter of sign-in attempts: shared between workers or not."""
+        """A limiter of attempts (sign-in, connecting a service): shared
+        between workers or not."""
 
         if shared:
             return SharedAttemptLimiter(lambda: app.state.storage, scope, limit, period_s)
@@ -1241,6 +1241,7 @@ def create_app(
         return AttemptLimiter(limit, period_s=period_s)
 
     register_sign_in(app, auth, email, sign_in_limiter)
+    register_connectors(app, connectors, sign_in_limiter)
 
     @app.get("/me", response_model=MeResponse)
     def me(request: Request):

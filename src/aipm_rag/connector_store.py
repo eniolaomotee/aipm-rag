@@ -37,6 +37,14 @@ from aipm_rag.connectors.registry import KEY_SETTING, ConnectorConfigurationErro
 logger = logging.getLogger(__name__)
 
 ACTION_TTL = timedelta(minutes=30)
+# An action still `running` this long after it was confirmed was interrupted
+# (the server stopped mid-way). It is closed as failed and never run again.
+RUNNING_LIMIT = timedelta(minutes=10)
+OUTCOME_UNKNOWN = {
+    "code": "outcome_unknown",
+    "message": "The action was interrupted, and it is not known whether it was done. "
+               "Check the service before asking again.",
+}
 SEALED_PREFIX = "v1."
 NONCE_BYTES = 12
 KEY_BYTES = 32
@@ -277,12 +285,22 @@ def _yours(user_id: uuid.UUID, action_id: uuid.UUID):
 
 
 def _expire(session, condition) -> None:
-    """A pending action past its time is expired, for good."""
+    """A pending action past its time is expired, for good; and one left
+    `running` past RUNNING_LIMIT is failed with `outcome_unknown`."""
 
     session.execute(
         update(ConnectorActionDB)
         .where(condition, ConnectorActionDB.status == PENDING, ConnectorActionDB.expires_at <= func.now())
         .values(status=EXPIRED, updated_at=func.now())
+    )
+    session.execute(
+        update(ConnectorActionDB)
+        .where(
+            condition,
+            ConnectorActionDB.status == RUNNING,
+            ConnectorActionDB.updated_at <= func.now() - RUNNING_LIMIT,
+        )
+        .values(status=FAILED, result=OUTCOME_UNKNOWN, updated_at=func.now())
     )
 
 

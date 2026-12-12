@@ -29,7 +29,7 @@ python -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).dec
 
 Changing the key disconnects everyone. Keep it with the other server secrets, never in the repository.
 
-**Known limit.** If the server stops while an action is `running`, it stays `running`: the service may or may not have done it, so it is not run again. Check the service.
+**An interrupted action.** If the server stops while an action is `running`, the service may or may not have done it. Ten minutes after it was confirmed it is closed as `failed` with `result.code` `outcome_unknown`, and it is never run again. Check the service.
 
 ## Settings
 
@@ -53,6 +53,17 @@ Only for a user connected to at least one connector that is on. For everyone els
 5. A proposed write runs only through `dispatch.run_confirmed`, called by `POST /actions/{id}/confirm`, which checks the arguments again and runs them unchanged.
 
 A first decision that cannot be read falls back to the documents. A connected user's questions are never answered from the answer cache, and a connector answer is never kept in it. On `POST /ask/events`, a read is reported as the stage `using_connector`.
+
+## What a connector's own code cannot do
+
+These hold for every connector, whatever its code does (`connectors/dispatch.py`):
+
+- **Its errors never carry a secret out.** Only a `ConnectorError` passes, and those have fixed messages. Anything else an operation, its `summarize` or `check` raises is replaced by `UnexpectedFailure` (`internal_error`), or by `connector_unavailable` when connecting. The original error is dropped, message and traceback: only its type is logged. So raise a `ConnectorError` subclass for what you expect, and never put a credential, an address or the service's reply in its message.
+- **A result is cut to size.** At most 24,000 characters of JSON are kept from one result (`MAX_RESULT_CHARACTERS`): a list keeps the items from its start that fit, and anything else too large is dropped whole. The model is told the result was cut. A summary is cut to 300 characters. Ask the service for a small page; do not rely on the cut.
+- **Arguments are a copy.** What is summarised, proposed and run is a copy of what the model sent, checked against the schema. A number that is not finite (`NaN`, infinity) is refused.
+- **Connecting is limited.** One user may try to connect 10 times in 10 minutes (`429 rate_limited`), since each attempt makes this server call the service.
+
+A schema's top level must be an object, and an `enum` must list values of the property's own type; an operation that breaks either is refused when it is defined.
 
 ## Writing a connector
 
