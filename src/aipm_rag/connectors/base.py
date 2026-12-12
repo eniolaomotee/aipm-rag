@@ -178,6 +178,14 @@ class Connector:
 
         raise NotImplementedError
 
+    def credential_problems(self, values: dict[str, str]) -> dict[str, str]:
+        """What is wrong with the values a user gave, by field, before the
+        service is called at all: {} when nothing is. The text is fixed and
+        never repeats a value. For a rule the service itself cannot be
+        trusted to apply, such as which address may be called."""
+
+        return {}
+
     def operation(self, name: str) -> Operation:
         for operation in self.operations:
             if operation.name == name:

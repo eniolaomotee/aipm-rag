@@ -4,6 +4,8 @@ How the assistant uses outside services (Jira first), and how to add one. What t
 
 **Status:** built and tested: the interface, the argument check, the registry, the dispatcher and a fake connector (`src/aipm_rag/connectors/`, `tests/test_connectors.py`); the encrypted credentials and the proposed actions in the application database (`connector_store.py`); and the routes `GET /connectors`, `PUT` and `DELETE /connectors/{name}/credentials`, `GET /actions/{id}`, `POST /actions/{id}/confirm` and `/cancel` (`api_connectors.py`, `tests/test_connector_routes.py`). And their use in `POST /ask` and `POST /ask/events` (`connector_answer.py`, `tests/test_connector_ask.py`). With `AIPM_CONNECTORS` unset, or for a user who has connected nothing, a question is answered exactly as before; `GET /connectors` lists nothing and the other routes answer 404.
 
+The Jira connector is built and tested against a fake Jira (`connectors/jira.py`, `tests/test_jira_connector.py`); see [Jira](#jira).
+
 Not built: the page. It does not yet show `connector_reads`, a proposed action or its Confirm and Cancel buttons, nor an account page to connect a service.
 
 ## What the routes return
@@ -54,6 +56,33 @@ Only for a user connected to at least one connector that is on. For everyone els
 
 A first decision that cannot be read falls back to the documents. A connected user's questions are never answered from the answer cache, and a connector answer is never kept in it. On `POST /ask/events`, a read is reported as the stage `using_connector`.
 
+## Jira
+
+`AIPM_CONNECTORS=jira` switches it on (`src/aipm_rag/connectors/jira.py`). Each user connects their own Jira Cloud site on `PUT /connectors/jira/credentials` with three values:
+
+| Field | What it is |
+|---|---|
+| `site` | The address of their Jira Cloud site, such as `https://your-team.atlassian.net`. |
+| `email` | The email address of their Atlassian account. |
+| `token` | A personal API token, created at id.atlassian.com under Security, API tokens. Stored encrypted; never shown again. |
+
+| Operation | Kind | What it does |
+|---|---|---|
+| `list_projects` | read | The projects the account can see, with their keys. |
+| `list_issues` | read | Issues of one project (open, done or all), most recently updated first: key, title, status, type, assignee. At most 50. |
+| `create_issues` | write | Up to 20 issues in one project, each a Task, Story, Bug or Epic with a title and an optional description. One confirmation for the whole list. |
+| `move_issue` | write | One issue to another status, such as In Progress or Done, if its workflow allows that from where it is. |
+
+What holds whatever Jira or the model does:
+
+- **Only the user's own site is called.** `site` must be `https`, with one name under `.atlassian.net` and nothing else: no user, password, port, path, query or fragment (a single trailing `/` is accepted). It is checked when the user connects, before anything is called, and again before every request. Redirects are not followed.
+- **Project and issue keys are checked** before they are put in an address or a search, so neither can be bent by what the model wrote. A search is always bound to one project.
+- **Nothing Jira replies is repeated in an error or a log line.** A failure is chosen from the status code: 401 is refused credentials; 403 while connecting is refused credentials, afterwards an operation the account may not do; a timeout, 429 or 5xx is "could not be reached".
+- **Issue text is data.** It is only ever inside what the model is given as untrusted data, with titles cut to 300 characters; summaries are written from counts and keys.
+- **A creation that stops part way** fails with the issues that already exist listed in `result.partial`, so they are not created twice.
+
+Known limits: sprints and boards are not read yet; an issue cannot be edited, assigned or commented on; descriptions are plain text; issue types are the four above, so a project without one of them refuses that issue. The calls follow Atlassian's published description of the Jira Cloud REST API version 3 and are tested against a fake Jira: **not yet run against a real Jira site.**
+
 ## What a connector's own code cannot do
 
 These hold for every connector, whatever its code does (`connectors/dispatch.py`):
@@ -61,6 +90,7 @@ These hold for every connector, whatever its code does (`connectors/dispatch.py`
 - **Its errors never carry a secret out.** Only a `ConnectorError` passes, and those have fixed messages. Anything else an operation, its `summarize` or `check` raises is replaced by `UnexpectedFailure` (`internal_error`), or by `connector_unavailable` when connecting. The original error is dropped, message and traceback: only its type is logged. So raise a `ConnectorError` subclass for what you expect, and never put a credential, an address or the service's reply in its message.
 - **A result is cut to size.** At most 24,000 characters of JSON are kept from one result (`MAX_RESULT_CHARACTERS`): a list keeps the items from its start that fit, and anything else too large is dropped whole. The model is told the result was cut. A summary is cut to 300 characters. Ask the service for a small page; do not rely on the cut.
 - **Arguments are a copy.** What is summarised, proposed and run is a copy of what the model sent, checked against the schema. A number that is not finite (`NaN`, infinity) is refused.
+- **A connector can refuse values before the service is called.** `credential_problems(values)` returns fixed text per field, answered as 422 `invalid_request`: for a rule the service cannot be trusted to apply, such as which address may be called.
 - **Connecting is limited.** One user may try to connect 10 times in 10 minutes (`429 rate_limited`), since each attempt makes this server call the service.
 
 A schema's top level must be an object, and an `enum` must list values of the property's own type; an operation that breaks either is refused when it is defined.

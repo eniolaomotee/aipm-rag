@@ -229,7 +229,13 @@ def register(app: FastAPI, setup: ConnectorSetup, limiter=None) -> None:
             if not value.strip() or len(value) > MAX_CREDENTIAL_LENGTH:
                 refuse(("credentials", name), f"must not be blank or longer than {MAX_CREDENTIAL_LENGTH} characters")
 
-        return {name: value.strip() for name, value in given.items()}
+        values = {name: value.strip() for name, value in given.items()}
+
+        # The connector's own rules, before the service is called at all.
+        for name, problem in connector.credential_problems(values).items():
+            refuse(("credentials", name), problem)
+
+        return values
 
     def action_id_of(value: str):
         identifier = as_uuid(value)

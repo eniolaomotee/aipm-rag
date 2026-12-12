@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator
 
 from aipm_rag.connectors.base import Connector, ConnectorNotFound
 from aipm_rag.connectors.fake import FakeConnector
+from aipm_rag.connectors.jira import JiraConnector
 
 SETTING = "AIPM_CONNECTORS"
 KEY_SETTING = "AIPM_CONNECTOR_KEY"
@@ -24,6 +25,7 @@ DEVELOPMENT_ONLY = frozenset({"fake"})
 
 AVAILABLE: dict[str, Callable[[], Connector]] = {
     "fake": FakeConnector,
+    "jira": JiraConnector,
 }
 
 
