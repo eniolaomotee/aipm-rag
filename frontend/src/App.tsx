@@ -1,3 +1,4 @@
+import { ScrumWorkflow } from './components/ScrumWorkflow';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { MockClient } from './api/mock/mockClient';
 import type { AssistantClient, ConversationDetail } from './api/types';
@@ -86,6 +87,15 @@ export function App({ client, account, resume, onConversation }: AppProps) {
       )}
 
       <main className="main">
+        {import.meta.env.VITE_FEATURE_SCRUM === 'true' && (
+          <ScrumWorkflow
+            onSend={(question) => {
+              setDraft('');
+              void ask(question);
+            }}
+            disabled={view.status === 'loading'}
+          />
+        )}
         <Composer
           value={draft}
           onChange={setDraft}
