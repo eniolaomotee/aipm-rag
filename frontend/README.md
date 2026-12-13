@@ -53,7 +53,21 @@ Other commands:
 - **Copy with sources.** Copies the question, the answer and its sources as plain text, with each source's attribution and terms of use.
 - **Limits per person.** When the backend says an asker has reached their limit, "Ask again" stays disabled for the wait it gives, shown in minutes.
 - **Earlier questions.** Every turn of the current conversation stays on the page as a thread. After a reload the Ask page starts empty; the conversation is in the side panel and on the History page.
+## Guided Scrum workflows
 
+The Ask page includes an optional guided Scrum workflow panel. It is controlled by the `VITE_FEATURE_SCRUM` feature flag and is disabled by default.
+
+When enabled, users can select one of five workflows:
+
+- **Sprint Planning:** Define the sprint goal, tasks and priorities.
+- **Daily Stand-up:** Review progress, plans and blockers.
+- **Sprint Review:** Review completed work and collect feedback.
+- **Sprint Retrospective:** Identify improvements for the next sprint.
+- **User Stories:** Create user stories with acceptance criteria.
+
+Selecting a workflow sends its starter prompt through the existing chat interface. The workflows reuse the existing chat rather than creating a separate assistant interface.
+
+The current mock implementation provides guided example responses. It does not create or update Jira issues. Integration with the live AI prompts and backend requires coordination with the prompt-engineering and backend workstreams.
 ## Structure
 
 ```
