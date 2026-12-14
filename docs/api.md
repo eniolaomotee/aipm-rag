@@ -927,6 +927,84 @@ Example, the second reply of four:
 
 Everything else is as for [`POST /ask`](#post-ask).
 
+### Schedules and the critical path
+
+**Planned, not built.** A schedule says when each task of a project can start and finish, when the project ends, and which tasks cannot slip without delaying it: the critical path. It is the data for a Gantt chart.
+
+**The server does the arithmetic, never the model.** Dates, slack and the critical path are computed by the critical path method from the tasks' durations and dependencies. The model is used only in the workflow below, to turn what the user typed into a task list, and that list is returned so the user can see and correct it.
+
+#### Task (input)
+
+| Field | Type | |
+|---|---|---|
+| `id` | string | Required. Unique in the list, 1 to 12 characters: letters, digits, `-` or `_`. For example `"A"` or `"T3"`. |
+| `name` | string | Required. Not blank, at most 120 characters. |
+| `duration_days` | integer | Required. Working days, 1 to 365. |
+| `depends_on` | array of string | Optional, default empty. The `id`s of the tasks that must finish before this one starts. At most 20. |
+
+At most 60 tasks. Every dependency is finish-to-start with no lag.
+
+#### Schedule
+
+| Field | Type | Meaning |
+|---|---|---|
+| `start_date` | string | `YYYY-MM-DD`. The first working day of the project. |
+| `finish_date` | string | The working day on which the last task finishes. |
+| `duration_days` | integer | Working days from start to finish, inclusive: the length of the critical path. |
+| `tasks` | array of ScheduledTask | In an order in which every task comes after the tasks it depends on. |
+| `critical_path` | array of string | The `id`s of one longest chain of dependent tasks, in order. |
+| `calendar` | string | Always `"weekdays"`: Monday to Friday are working days. Holidays are not known. |
+
+A ScheduledTask has the four fields of a Task and:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `start_date`, `finish_date` | string | The earliest working days on which it can start and finish. |
+| `earliest_start`, `earliest_finish` | integer | The same as working-day numbers, the project's first day being 1. `earliest_finish - earliest_start + 1` is `duration_days`. |
+| `latest_start`, `latest_finish` | integer | The latest day numbers that do not delay the project. |
+| `slack_days` | integer | `latest_start - earliest_start`: how many working days it can slip. |
+| `critical` | boolean | True when `slack_days` is 0. Every task on `critical_path` is critical; when two chains are equally long, tasks of both are. |
+
+A start date that falls on a weekend is moved to the following Monday.
+
+#### `POST /schedules`
+
+Computes a schedule from a task list. Needs sign-in. No model is asked, nothing is stored, and it does not count towards the question limits, so a page can call it again each time the user edits a task.
+
+Request: `{"start_date": "2026-01-05", "tasks": [Task, ...]}`. Any other field is refused.
+
+Response, status 200: `{"schedule": Schedule}`.
+
+Errors, all 422 `invalid_schedule`, with a message that names the task and says what to correct:
+
+| When | Message, for example |
+|---|---|
+| A field is missing or out of range | `tasks.2.duration_days: must be between 1 and 365` |
+| Two tasks share an `id` | `Two tasks have the id "B".` |
+| A dependency names no task | `Task "C" depends on "X", which is not in the list.` |
+| The dependencies form a loop | `Tasks "B" and "D" depend on each other, directly or through other tasks.` |
+| The list is empty or has more than 60 tasks | `Give between 1 and 60 tasks.` |
+
+The message is written by the server from the task ids, which the caller sent; it is safe to show.
+
+#### The `project_schedule` workflow
+
+With [guided workflows](#guided-workflows) switched on, `GET /workflows` lists one more, `project_schedule` ("Schedule and critical path"), with three questions: the start date; the tasks, one per line with a duration in days; and which tasks depend on which.
+
+After the last reply the model turns the replies into a task list and the server schedules it. The answer that finishes the workflow has `basis` `"workflow"` and one more field:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schedule` | Schedule | The computed schedule, for the chart. Present only on this answer. |
+
+Its `answer` is written by the server from the schedule, not by the model: the finish date, the number of working days, the critical path by task name, and the tasks with slack. Its `limitation` is the workflow notice, because the task list was read from the replies by the model: the user should check the tasks shown against what they meant.
+
+If the replies cannot be turned into a schedule (no tasks found, a loop, a dependency on an unknown task), the workflow is **not** finished: the answer says what is wrong in the same words as `invalid_schedule`, `workflow.done` is false, the last question is still waiting, and the next reply replaces the last one.
+
+The stored answer keeps `schedule`, so a reopened conversation can draw the chart again. A page that lets the user edit a task sends the edited list to `POST /schedules`; the edit is not stored in the conversation.
+
+Putting the tasks into Jira afterwards is an ordinary question, proposed as an [action](#connectors-and-actions) to confirm.
+
 ### Errors
 
 Every error, from any route, has this body:
@@ -1128,6 +1206,8 @@ This section does not change silently. After it is merged, any change to a shape
 | 8 | Queue and rate limit | changes `busy`; adds `rate_limited`, `question_in_progress` | Built; see [The queue and the limits](#the-queue-and-the-limits) |
 | 9 | Library | `GET /documents` | Built; see [`GET /documents`](#get-documents) |
 | 10 | Connectors and actions | `GET /connectors`; `PUT`, `DELETE /connectors/{name}/credentials`; `GET /actions/{id}`; `POST /actions/{id}/confirm`, `/cancel`; `POST /ask` gains `connector_reads`, `proposed_action` and `basis` `"connectors"` | Planned; off unless `AIPM_CONNECTORS` is set. See [Connectors and actions](#connectors-and-actions) |
+| 11 | Guided workflows | `GET /workflows`; `POST /ask` gains `workflow`; `DELETE /conversations/{id}/workflow` | Built; see [Guided workflows](#guided-workflows) |
+| 12 | Schedules and the critical path | `POST /schedules`; one more workflow, `project_schedule`, whose last answer gains `schedule` | Planned; see [Schedules and the critical path](#schedules-and-the-critical-path) |
 
 ### Conventions for the planned routes
 
@@ -1204,6 +1284,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 404 | `action_not_found` | 10 |
 | 409 | `action_not_pending` | 10 |
 | 404 | `workflow_not_found` | 11 |
+| 422 | `invalid_schedule` | 12 |
 
 `invalid_request` (422) is reused for every planned request body and query parameter that is malformed. An identifier in a path that is not a UUID is simply not found: the route's 404.
 
@@ -1229,6 +1310,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-10 | Feedback built as specified. Made explicit, not changed: a reason is stored trimmed; rating again keeps `created_at`; the admin list is ordered by `created_at`; an admin cannot rate a student's answer. | the feedback pull request |
 | 2026-12-10 | Follow-ups built as specified. Added, not changed: the stored `answer` of a message is the full response body, so it includes `conversation_id`, `message_id` and `retrieval_query`; and `conversation_not_found` is also returned when a conversation is deleted while its question is being answered. | the follow-up pull request |
 | 2026-12-09 | Conversations built as specified. Made explicit, not changed: identifiers are lower-case UUIDs with hyphens, and times are to the second. `DELETE /conversations/{id}` does not yet return `question_in_progress`; that arrives with item 8. | the conversations pull request |
+| 2026-12-14 | **Added: schedules and the critical path (item 12).** Planned, not built. `POST /schedules` computes a schedule (dates, slack, critical path) from a task list, with no model and nothing stored. With workflows on, one more workflow, `project_schedule`; the answer that finishes it gains the field `schedule`. One new code, 422 `invalid_schedule`. No existing route, shape, code or status changes. | this pull request |
 | 2026-12-14 | **Added: guided workflows (item 11).** Planned, not built; off unless `AIPM_WORKFLOWS=on`, and with it unset no existing route, shape, code or status changes. `GET /workflows` lists them. `POST /ask` and `POST /ask/events` gain the optional request field `workflow` (a name starts one, `"none"` leaves it). `DELETE /conversations/{id}/workflow` leaves one without a question, and `GET /conversations/{id}` gains the top-level field `workflow` (the current state, or null). While a conversation is in a workflow, its answers gain the field `workflow` (name, title, step, steps, question, done), and a workflow's own answers have the new `basis` value `"workflow"`. One new code, 404 `workflow_not_found`. A client that sends no `workflow` and ignores unknown fields is unaffected. | this pull request |
 | 2026-12-09 | `GET /me` documents `storage_unavailable` among its errors: it stores the user, so it needs the application database. No shape changed. | the sign-in pull request |
 | 2026-12-11 | **Changed, at the owner's decision:** a question the documents do not cover may now be answered from the model's general knowledge. `POST /ask` and the final event of `POST /ask/events` gain `basis` (`documents`, `general_knowledge`, `none`). Before this, `insufficient_context: true` always meant the fixed sentence; it now also covers a general answer, and `limitation` then carries a fixed notice. Off unless `AIPM_GENERAL_ANSWERS=on`. A client that ignores `basis` still shows the answer and the notice. | the general-answers pull request |
