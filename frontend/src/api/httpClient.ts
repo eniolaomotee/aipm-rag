@@ -1,6 +1,7 @@
 import {
   parseAdminFeedbackPage,
   parseAdminMetrics,
+  parseAction,
   parseAnswer,
   parseConversation,
   parseConversationDetail,
@@ -60,6 +61,10 @@ export const ROUTES = {
   conversations: '/conversations',
   conversation: (id: string) => `/conversations/${encodeURIComponent(id)}`,
   conversationWorkflow: (id: string) => `/conversations/${encodeURIComponent(id)}/workflow`,
+  /** An action a connector proposed: read it, confirm it or cancel it. */
+  action: (id: string) => `/actions/${encodeURIComponent(id)}`,
+  actionConfirm: (id: string) => `/actions/${encodeURIComponent(id)}/confirm`,
+  actionCancel: (id: string) => `/actions/${encodeURIComponent(id)}/cancel`,
   feedback: (messageId: string) => `/messages/${encodeURIComponent(messageId)}/feedback`,
   adminFeedback: '/admin/feedback',
   adminMetrics: '/admin/metrics',
@@ -109,6 +114,9 @@ export const DEFAULT_READY_TIMEOUT_MS = 190_000;
 export const DEFAULT_HEALTH_TIMEOUT_MS = 5_000;
 /** Conversations, feedback and the library only touch a database. */
 export const DEFAULT_ROUTE_TIMEOUT_MS = 30_000;
+
+/** How long confirming an action may take: the server waits for the outside service. */
+export const CONFIRM_TIMEOUT_MS = 120_000;
 
 /**
  * How long to wait after "busy" when the backend's `Retry-After` header is
@@ -164,6 +172,8 @@ const BACKEND_CODES: Record<string, ApiErrorCode> = {
   auth_unavailable: 'auth_unavailable',
   storage_unavailable: 'storage_unavailable',
   workflow_not_found: 'workflow_not_found',
+  action_not_found: 'not_found',
+  action_not_pending: 'action_not_pending',
   conversation_not_found: 'not_found',
   message_not_found: 'not_found',
   invite_not_found: 'not_found',
@@ -386,7 +396,7 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
     method: string,
     path: string,
     parse: (body: unknown) => T,
-    extra: { body?: unknown; signal?: AbortSignal } = {},
+    extra: { body?: unknown; signal?: AbortSignal; timeoutMs?: number } = {},
   ): Promise<T> {
     const init: RequestInit = { method, headers: { Accept: 'application/json' } };
     if (extra.body !== undefined) {
@@ -394,7 +404,7 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
       init.body = JSON.stringify(extra.body);
     }
 
-    const response = await request(path, init, routeTimeoutMs, extra.signal);
+    const response = await request(path, init, extra.timeoutMs ?? routeTimeoutMs, extra.signal);
     const body = await readBody(response);
 
     if (!response.ok) throw errorFromResponse(response, body);
@@ -626,6 +636,12 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
     },
 
     leaveWorkflow: (id, signal) => call('DELETE', ROUTES.conversationWorkflow(id), nothing, { signal }),
+
+    getAction: (id, signal) => call('GET', ROUTES.action(id), parseAction, { signal }),
+    // Confirming waits while the service does the work, which for a list of issues is one request each.
+    confirmAction: (id, signal) =>
+      call('POST', ROUTES.actionConfirm(id), parseAction, { signal, timeoutMs: CONFIRM_TIMEOUT_MS }),
+    cancelAction: (id, signal) => call('POST', ROUTES.actionCancel(id), parseAction, { signal }),
 
     async listConversations(page = {}) {
       return call('GET', ROUTES.conversations + pageQuery(page), parseConversationPage, { signal: page.signal });

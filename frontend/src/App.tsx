@@ -7,7 +7,7 @@ import { MockNotice } from './components/MockNotice';
 import { PageFrame } from './components/PageFrame';
 import { BackendBanner, EmptyState, ErrorState, LoadingState } from './components/States';
 import { WorkflowPicker, WorkflowStrip } from './components/Workflows';
-import { useAssistant, type Entry } from './hooks/useAssistant';
+import { isWorkspace, useAssistant, type Entry } from './hooks/useAssistant';
 import { useBackendHealth } from './hooks/useBackendHealth';
 import { useWorkflows } from './hooks/useWorkflows';
 
@@ -150,6 +150,7 @@ export function App({ client, account, resume, onConversation }: AppProps) {
                   feedback={entry.feedback}
                   rating={inHand ? rating : undefined}
                   onRate={inHand ? (next, reason) => void rate(entry, next, reason) : undefined}
+                  actions={isWorkspace(client) ? client : undefined}
                 />
               );
             })}

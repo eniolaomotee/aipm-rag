@@ -94,6 +94,11 @@ const ERROR_COPY: Record<ApiErrorCode, ErrorCopy> = {
     advice: 'It may have been deleted. Start a new conversation and ask again.',
     retry: false,
   },
+  action_not_pending: {
+    title: 'That has already been dealt with',
+    advice: 'It was confirmed or cancelled already, or it expired. Ask again to get a new one.',
+    retry: false,
+  },
   workflow_not_found: {
     title: 'That guided activity isn’t available',
     advice: 'It may have been switched off. You can still ask your question in the usual way.',

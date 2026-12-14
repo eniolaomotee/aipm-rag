@@ -21,6 +21,7 @@ import {
   type Progress,
   type Role,
   type Session,
+  type ConnectorAction,
   type Stage,
   type User,
   type WorkspaceClient,
@@ -28,6 +29,7 @@ import {
 } from '../types';
 
 import { declinedAnswer, followUpAnswer, generalAnswer, libraryDocuments, partialAnswer, sufficientAnswer } from './fixtures';
+import { asksForAction, proposalAnswer, proposeAction, runAction, type MockActionOutcome } from './actions';
 import {
   hasWorkflow,
   isOwnQuestion,
@@ -185,6 +187,10 @@ export function createMockClient(
     passwords?: Record<string, string>;
     /** False for a server with guided workflows switched off: none are listed and none can be started. */
     workflows?: boolean;
+    /** False for a user with no connected service: a request to create things is then an ordinary question. */
+    connectors?: boolean;
+    /** What the connected service does when an action is confirmed. Done unless told otherwise. */
+    actionOutcome?: MockActionOutcome;
     /**
      * Where to keep who is signed in and the links not yet used. A browser
      * loads the page afresh when a link is opened, and the mock would
@@ -286,6 +292,20 @@ export function createMockClient(
     const conversation = conversations.get(id);
     if (!conversation) fail('not_found', 'No such conversation.', 404);
     return conversation;
+  }
+
+  const actions = new Map<string, ConnectorAction>();
+
+  /** The action as it stands, expired if its time has passed. */
+  function action(id: string): ConnectorAction {
+    const found = actions.get(id);
+    if (!found) fail('not_found', 'No such action.', 404);
+    if (found.status === 'pending' && Date.parse(found.expires_at) <= Date.now()) {
+      const expired: ConnectorAction = { ...found, status: 'expired' };
+      actions.set(id, expired);
+      return expired;
+    }
+    return found;
   }
 
   function findAnswer(messageId: string): Message {
@@ -565,7 +585,13 @@ export function createMockClient(
         answer = started.answer;
       } else if (asked === LEAVE_WORKFLOW || !conversation?.run) {
         if (conversation) conversation.run = null;
-        answer = ordinary();
+        if (options.connectors !== false && asksForAction(question)) {
+          const action = proposeAction(question, newId('action'), conversation?.id ?? null);
+          actions.set(action.id, action);
+          answer = proposalAnswer(structuredClone(action));
+        } else {
+          answer = ordinary();
+        }
       } else if (isOwnQuestion(question)) {
         // A question of the user's own: answered the ordinary way, and the workflow stays where it was.
         answer = { ...ordinary(), workflow: stateOf(conversation.run)! };
@@ -583,6 +609,10 @@ export function createMockClient(
       if (conversation) {
         const at = now();
         answer.message_id = newId('message');
+        if (answer.proposed_action) {
+          answer.proposed_action.message_id = answer.message_id;
+          actions.set(answer.proposed_action.id, structuredClone(answer.proposed_action));
+        }
 
         conversation.messages.push(
           {
@@ -687,6 +717,34 @@ export function createMockClient(
       await wait(delayMs / 3, signal);
       checkAccess();
       owned(id).run = null;
+    },
+
+    async getAction(id, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      return structuredClone(action(id));
+    },
+
+    async confirmAction(id, signal) {
+      await wait(delayMs, signal);
+      checkAccess();
+      const pending = action(id);
+      if (pending.status !== 'pending') fail('action_not_pending', 'The action is no longer pending.', 409);
+      const after = runAction(pending, options.actionOutcome ?? 'done');
+      actions.set(id, after);
+      return structuredClone(after);
+    },
+
+    async cancelAction(id, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      const pending = action(id);
+      if (pending.status !== 'pending' && pending.status !== 'cancelled') {
+        fail('action_not_pending', 'The action is no longer pending.', 409);
+      }
+      const after: ConnectorAction = { ...pending, status: 'cancelled' };
+      actions.set(id, after);
+      return structuredClone(after);
     },
 
     async deleteConversation(id, signal) {

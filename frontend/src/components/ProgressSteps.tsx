@@ -8,6 +8,8 @@ export const STAGE_LABELS: Array<[Stage, string]> = [
   ['checking_citations', 'Checking the sources'],
 ];
 
+const CONNECTOR_STEP: [Stage, string] = ['using_connector', 'Reading from your connected tools'];
+
 type StepState = 'done' | 'current' | 'waiting';
 
 const STATE_WORDS: Record<StepState, string> = { done: 'done', current: 'in progress', waiting: 'not started' };
@@ -19,7 +21,10 @@ const STATE_WORDS: Record<StepState, string> = { done: 'done', current: 'in prog
  */
 export function ProgressSteps({ progress }: { progress: Progress }) {
   const queued = progress.kind === 'queued';
-  const reached = queued ? -1 : STAGE_LABELS.findIndex(([stage]) => stage === progress.stage);
+  // Reading a connected service comes before everything else, and only for some questions.
+  const connecting = !queued && progress.stage === 'using_connector';
+  const labels = connecting ? [CONNECTOR_STEP, ...STAGE_LABELS] : STAGE_LABELS;
+  const reached = queued ? -1 : labels.findIndex(([stage]) => stage === progress.stage);
   const attempt = queued ? 1 : progress.attempt;
 
   return (
@@ -33,7 +38,7 @@ export function ProgressSteps({ progress }: { progress: Progress }) {
       )}
 
       <ol className="progress__steps">
-        {STAGE_LABELS.map(([stage, label], index) => {
+        {labels.map(([stage, label], index) => {
           const state: StepState = index < reached ? 'done' : index === reached ? 'current' : 'waiting';
 
           return (
