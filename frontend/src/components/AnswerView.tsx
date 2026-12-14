@@ -1,6 +1,7 @@
 import { basisOf, GENERAL_GUIDANCE_NOTICE, type AssistantAnswer, type Feedback, type Rating } from '../api/types';
 import type { RatingState } from '../hooks/useAssistant';
 import { plural } from '../lib/format';
+import { ActionCard, ConnectorReads, type ActionClient } from './ActionCard';
 import { AnswerActions } from './AnswerActions';
 import { Icon } from './Icon';
 import { Sources } from './Sources';
@@ -22,6 +23,8 @@ interface AnswerViewProps {
   rating?: RatingState;
   /** Left out when the answer cannot be rated. */
   onRate?: (rating: Rating | null, reason?: string) => void;
+  /** For confirming or cancelling an action the answer proposes. Left out when the backend cannot. */
+  actions?: ActionClient;
 }
 
 const NOT_RATING: RatingState = { status: 'idle' };
@@ -35,6 +38,7 @@ export function AnswerView({
   feedback = null,
   rating = NOT_RATING,
   onRate,
+  actions,
 }: AnswerViewProps) {
   const basis = basisOf(answer);
 
@@ -72,6 +76,16 @@ export function AnswerView({
             <span>{answer.limitation}</span>
           </p>
         )}
+
+        {/* An answer about the user's own tools: it says what was read, and is not a checked document answer. */}
+        {answer.connector_reads && <ConnectorReads reads={answer.connector_reads} />}
+        {basis === 'connectors' && !answer.proposed_action && (
+          <p className="guidance" role="note">
+            <Icon name="info" />
+            <span>This comes from your connected tools, not from your course documents.</span>
+          </p>
+        )}
+        {answer.proposed_action && <ActionCard action={answer.proposed_action} client={actions} />}
 
         {basis === 'documents' && <Sources sources={answer.sources} />}
 

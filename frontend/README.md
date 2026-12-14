@@ -67,6 +67,18 @@ The Ask page offers the guided workflows the backend lists (`GET /workflows`), s
 
 In mock mode `src/api/mock/scrum.ts` plays the same five workflows in the same shapes, with fixed wording where the backend has a model write. It takes a message ending in a question mark as a question of the user's own. It creates nothing in Jira.
 
+## Actions that need confirming
+
+When the signed-in user has connected a service such as Jira, the backend may answer a request like "create these backlog items in Jira project DEMO" with a *proposed action* (`docs/api.md`, "Connectors and actions"). The page shows it as a card under the answer:
+
+- **Before:** the server's one-sentence summary, every argument it will send (the project, and each issue with its type, title and description), **Confirm** and **Cancel**, and the time the offer ends. Nothing runs until Confirm is pressed.
+- **After Confirm:** what the service reports, with a link to each thing it created. A failure says so; if part of it was applied, the card lists what already exists so it is not asked for twice; if the outcome is unknown, it says to check the service first.
+- **Cancelled or expired:** the card says so and offers nothing to press.
+
+The answer carries the action as it was proposed, so the card always asks `GET /actions/{id}` where it stands now; a conversation reopened from History therefore shows the result, not the buttons again. If a Confirm or Cancel request fails on the way, the card asks the same route before reporting a problem, because the server may have acted on it. A line above the card says what was read from the service to write the answer. Links are made only from `https` addresses.
+
+The mock proposes an action for any question that asks to create something in Jira (`src/api/mock/actions.ts`); nothing leaves the browser. Connecting a service from the Account page is not built yet.
+
 ## Structure
 
 ```

@@ -1,8 +1,11 @@
 import {
   AssistantApiError,
+  type ActionStatus,
   type AdminFeedback,
   type AdminMetrics,
   type AssistantAnswer,
+  type ConnectorAction,
+  type ConnectorRead,
   type Conversation,
   type ConversationDetail,
   type EvidenceLevel,
@@ -133,6 +136,41 @@ export function parseWorkflows(body: unknown): Workflow[] {
   });
 }
 
+const ACTION_STATUSES: readonly ActionStatus[] = ['pending', 'running', 'done', 'failed', 'cancelled', 'expired'];
+
+/**
+ * An action is something the user is asked to approve, so one that cannot be
+ * read in full is refused: the page must not offer to confirm what it cannot show.
+ */
+export function parseAction(body: unknown): ConnectorAction {
+  if (!isRecord(body)) fail('an action is not an object');
+  const { status, details, result } = body;
+  if (typeof status !== 'string' || !ACTION_STATUSES.includes(status as ActionStatus)) {
+    fail('an action has a status this page does not know');
+  }
+  if (!isRecord(details)) fail('an action must say what it will send');
+  if (typeof body.summary !== 'string' || !body.summary.trim()) fail('an action must say what it does');
+  if (result !== null && result !== undefined && !isRecord(result)) fail('an action result must be an object or null');
+  return {
+    id: text(body, 'id'),
+    connector: text(body, 'connector'),
+    operation: text(body, 'operation'),
+    summary: text(body, 'summary'),
+    details,
+    status: status as ActionStatus,
+    result: result ?? null,
+    conversation_id: optionalText(body, 'conversation_id'),
+    message_id: optionalText(body, 'message_id'),
+    created_at: text(body, 'created_at'),
+    expires_at: text(body, 'expires_at'),
+  };
+}
+
+function parseRead(value: unknown): ConnectorRead {
+  if (!isRecord(value)) fail('a connector read is not an object');
+  return { connector: text(value, 'connector'), operation: text(value, 'operation'), summary: text(value, 'summary') };
+}
+
 export function parseAnswer(body: unknown): AssistantAnswer {
   if (!isRecord(body)) fail('it is not an object');
 
@@ -181,6 +219,13 @@ export function parseAnswer(body: unknown): AssistantAnswer {
     answer.basis = body.basis;
   }
   if (body.workflow !== undefined && body.workflow !== null) answer.workflow = parseWorkflowState(body.workflow);
+  if (body.connector_reads !== undefined && body.connector_reads !== null) {
+    if (!Array.isArray(body.connector_reads)) fail('connector_reads must be a list');
+    answer.connector_reads = body.connector_reads.map(parseRead);
+  }
+  if (body.proposed_action !== undefined && body.proposed_action !== null) {
+    answer.proposed_action = parseAction(body.proposed_action);
+  }
   if (answer.basis === 'general_knowledge' && answer.sources.length > 0) {
     fail('a general answer cannot have sources');
   }
@@ -217,7 +262,7 @@ function oneOf<T extends string>(value: Record<string, unknown>, key: string, al
 
 const ROLES: readonly Role[] = ['student', 'admin'];
 const RATINGS: readonly Rating[] = ['up', 'down'];
-const STAGES: readonly Stage[] = ['searching', 'reading', 'writing', 'checking_citations'];
+const STAGES: readonly Stage[] = ['using_connector', 'searching', 'reading', 'writing', 'checking_citations'];
 
 export function parseUser(body: unknown): User {
   const value = record(body, 'the user');

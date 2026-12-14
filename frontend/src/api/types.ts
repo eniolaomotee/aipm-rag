@@ -57,6 +57,37 @@ export interface WorkflowState {
   done: boolean;
 }
 
+/** Something read from a connected service, such as Jira, to write an answer. The summary is the server's. */
+export interface ConnectorRead {
+  connector: string;
+  operation: string;
+  summary: string;
+}
+
+export type ActionStatus = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'expired';
+
+/**
+ * A change to a connected service that the assistant proposes and only the
+ * user can make happen, by confirming it. `summary` and `details` are written
+ * by the server from the exact arguments it will send.
+ */
+export interface ConnectorAction {
+  id: string;
+  connector: string;
+  operation: string;
+  summary: string;
+  /** The arguments that will be sent. Their shape depends on the operation. */
+  details: Record<string, unknown>;
+  status: ActionStatus;
+  /** Done: `{summary, data}`. Failed: `{code, message}` and `partial` when part of it was applied. */
+  result: Record<string, unknown> | null;
+  conversation_id: string | null;
+  message_id: string | null;
+  created_at: string;
+  /** A pending action not confirmed by then can no longer run. */
+  expires_at: string;
+}
+
 /** Sent as `workflow` to leave the one in progress. */
 export const LEAVE_WORKFLOW = 'none';
 
@@ -73,6 +104,13 @@ export interface AssistantAnswer {
   basis?: AnswerBasis;
   /** Present on every answer given while a guided workflow is in progress, and on the one that ends it. */
   workflow?: WorkflowState;
+  /** What was read from connected services for this answer, in order. */
+  connector_reads?: ConnectorRead[];
+  /**
+   * A change the user is asked to confirm, as it stood when the answer was
+   * written. Its status afterwards is read from `getAction`.
+   */
+  proposed_action?: ConnectorAction | null;
   /** The answer, or a fixed sentence when the assistant declines. */
   answer: string;
   /** Cited passages in citation order. Empty when declining. */
@@ -123,6 +161,8 @@ export type ApiErrorCode =
   | 'not_found'
   /** The workflow named does not exist, or workflows are switched off on the server. */
   | 'workflow_not_found'
+  /** The action has already been confirmed or cancelled, or has expired. */
+  | 'action_not_pending'
   | 'question_in_progress'
   | 'rate_limited'
   /** The sign-in link has been used, has expired or was never issued. */
@@ -214,7 +254,8 @@ export interface AskOptions {
   onProgress?: (progress: Progress) => void;
 }
 
-export type Stage = 'searching' | 'reading' | 'writing' | 'checking_citations';
+/** `using_connector` is reported only while a connected service is being read. */
+export type Stage = 'using_connector' | 'searching' | 'reading' | 'writing' | 'checking_citations';
 
 /** What the backend reports before the answer. No answer text is ever part of it. */
 export type Progress =
@@ -371,6 +412,17 @@ export interface WorkspaceClient extends AssistantClient {
   listWorkflows(signal?: AbortSignal): Promise<Workflow[]>;
   /** Leave the workflow in progress in a conversation. Nothing is added to the thread. Safe when there is none. */
   leaveWorkflow(conversationId: string, signal?: AbortSignal): Promise<void>;
+
+  /** A proposed action as it stands now. */
+  getAction(id: string, signal?: AbortSignal): Promise<ConnectorAction>;
+  /**
+   * Run a pending action, once, and wait for the service. Resolves with the
+   * action `done` or `failed`; rejects with `action_not_pending` when it has
+   * already been confirmed or cancelled, or has expired.
+   */
+  confirmAction(id: string, signal?: AbortSignal): Promise<ConnectorAction>;
+  /** Cancel a pending action. Nothing is changed in the service. */
+  cancelAction(id: string, signal?: AbortSignal): Promise<ConnectorAction>;
 
   /**
    * Ask for a sign-in link to be emailed. Resolves in the same way whether
