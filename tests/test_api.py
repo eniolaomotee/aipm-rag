@@ -809,6 +809,11 @@ def test_the_api_has_no_route_that_changes_the_documents(pipeline):
         ("GET", "/conversations"),
         ("GET", "/conversations/{conversation_id}"),
         ("DELETE", "/conversations/{conversation_id}"),
+        # Guided workflows: the list is fixed text, and leaving one marks a
+        # stored answer in the application database. Without AIPM_WORKFLOWS
+        # the list is empty.
+        ("GET", "/workflows"),
+        ("DELETE", "/conversations/{conversation_id}/workflow"),
         # The caller's rating of one of their own answers, and, for an admin,
         # every rating. In the application database.
         ("PUT", "/messages/{message_id}/feedback"),
