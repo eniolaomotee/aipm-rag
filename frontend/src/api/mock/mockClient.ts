@@ -21,6 +21,7 @@ import {
   type Progress,
   type Role,
   type Session,
+  type Connector,
   type ConnectorAction,
   type Stage,
   type User,
@@ -119,6 +120,9 @@ export interface MockClient extends WorkspaceClient {
 
 /** Invited from the start, so the mock can be signed in to without an admin. */
 export const MOCK_STUDENT_EMAIL = 'student@example.edu';
+/** The one API token the mock's Jira refuses. Any other is accepted. */
+export const MOCK_REJECTED_TOKEN = 'rejected';
+
 export const MOCK_ADMIN_EMAIL = 'admin@example.edu';
 
 /** Where the emailed link points; the token travels in the fragment. */
@@ -187,8 +191,10 @@ export function createMockClient(
     passwords?: Record<string, string>;
     /** False for a server with guided workflows switched off: none are listed and none can be started. */
     workflows?: boolean;
-    /** False for a user with no connected service: a request to create things is then an ordinary question. */
+    /** False for a server with no connectors switched on: none are listed. */
     connectors?: boolean;
+    /** True for a user who has already connected Jira. Nobody has otherwise. */
+    connected?: boolean;
     /** What the connected service does when an action is confirmed. Done unless told otherwise. */
     actionOutcome?: MockActionOutcome;
     /**
@@ -293,6 +299,21 @@ export function createMockClient(
     if (!conversation) fail('not_found', 'No such conversation.', 404);
     return conversation;
   }
+
+  const connectorsOn = options.connectors !== false;
+  const jira: Connector = {
+    name: 'jira',
+    title: 'Jira',
+    connected: connectorsOn && options.connected === true,
+    account: connectorsOn && options.connected === true ? 'Ada Student' : null,
+    connected_at: connectorsOn && options.connected === true ? '2026-12-13T09:12:00Z' : null,
+    fields: [
+      { name: 'site', label: 'Jira site', secret: false },
+      { name: 'email', label: 'Email', secret: false },
+      { name: 'token', label: 'API token', secret: true },
+    ],
+  };
+  let connectTries = 0;
 
   const actions = new Map<string, ConnectorAction>();
 
@@ -585,7 +606,7 @@ export function createMockClient(
         answer = started.answer;
       } else if (asked === LEAVE_WORKFLOW || !conversation?.run) {
         if (conversation) conversation.run = null;
-        if (options.connectors !== false && asksForAction(question)) {
+        if (jira.connected && asksForAction(question)) {
           const action = proposeAction(question, newId('action'), conversation?.id ?? null);
           actions.set(action.id, action);
           answer = proposalAnswer(structuredClone(action));
@@ -717,6 +738,42 @@ export function createMockClient(
       await wait(delayMs / 3, signal);
       checkAccess();
       owned(id).run = null;
+    },
+
+    async listConnectors(signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      return connectorsOn ? [structuredClone(jira)] : [];
+    },
+
+    async connect(name, credentials, signal) {
+      await wait(delayMs, signal);
+      checkAccess();
+      if (!connectorsOn || name !== jira.name) fail('not_found', 'No such connector.', 404);
+      const { site = '', email = '', token = '' } = credentials;
+      if (!/^https:\/\/[a-z0-9-]+\.atlassian\.net$/i.test(site) || !/^\S+@\S+\.\S+$/.test(email) || !token || /\s/.test(token)) {
+        fail('invalid_request', 'The request was not valid.', 422);
+      }
+      // Ten tries, as the backend allows in ten minutes; the mock does not let them lapse.
+      if (++connectTries > 10) fail('rate_limited', 'Too many attempts. Try again later.', 429);
+      if (token === MOCK_REJECTED_TOKEN) fail('connector_rejected_credentials', 'The service refused the credentials.', 422);
+      jira.connected = true;
+      jira.account = 'Ada Student';
+      jira.connected_at = now();
+      return structuredClone(jira);
+    },
+
+    async disconnect(name, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      if (!connectorsOn || name !== jira.name) fail('not_found', 'No such connector.', 404);
+      jira.connected = false;
+      jira.account = null;
+      jira.connected_at = null;
+      // The user's pending actions on it are cancelled.
+      for (const [id, waiting] of actions) {
+        if (waiting.connector === name && waiting.status === 'pending') actions.set(id, { ...waiting, status: 'cancelled' });
+      }
     },
 
     async getAction(id, signal) {

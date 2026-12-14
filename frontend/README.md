@@ -77,7 +77,18 @@ When the signed-in user has connected a service such as Jira, the backend may an
 
 The answer carries the action as it was proposed, so the card always asks `GET /actions/{id}` where it stands now; a conversation reopened from History therefore shows the result, not the buttons again. If a Confirm or Cancel request fails on the way, the card asks the same route before reporting a problem, because the server may have acted on it. A line above the card says what was read from the service to write the answer. Links are made only from `https` addresses.
 
-The mock proposes an action for any question that asks to create something in Jira (`src/api/mock/actions.ts`); nothing leaves the browser. Connecting a service from the Account page is not built yet.
+The mock proposes an action for any question that asks to create something in Jira (`src/api/mock/actions.ts`); nothing leaves the browser.
+
+### Connecting a tool
+
+The Account page has a **Connected tools** section, listing what `GET /connectors` returns; it is absent when the server lists none. Each tool shows whether it is connected and as whom, with **Connect** (or **Change details**) and **Disconnect**.
+
+- The form is built from the fields the server lists; a field marked secret is a password box. Browser autofill is off for all of them, since they are not a sign-in to this site.
+- What is typed is trimmed, sent once to `PUT /connectors/{name}/credentials`, and dropped as soon as the form closes. The page never stores it and the backend never returns it.
+- A refusal says which kind it was: details the service refused, a value in the wrong form, too many tries (with the wait), or a service that could not be reached. Nothing is saved in any of them.
+- Disconnecting cancels that tool's pending actions and changes nothing in the tool itself.
+
+In the mock, Jira accepts any address of the form `https://<name>.atlassian.net`, any email and any token except `rejected`.
 
 ## Structure
 

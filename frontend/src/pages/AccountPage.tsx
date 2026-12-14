@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { AssistantApiError, MAX_PASSWORD_CHARS, MIN_PASSWORD_CHARS, passwordLength, type User, type WorkspaceClient } from '../api/types';
+import { Connections } from '../components/Connections';
 import { saysNoSuchRoute } from '../hooks/useSession';
 import { errorCopy, plural } from '../lib/format';
 
@@ -171,6 +172,8 @@ export function AccountPage({ client, user, viaLink, onSet }: AccountPageProps) 
             {saving ? 'Saving…' : has ? 'Change password' : 'Set password'}
           </button>
         </form>
+
+        <Connections client={client} />
       </section>
     </main>
   );

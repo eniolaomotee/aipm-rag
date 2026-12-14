@@ -47,7 +47,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('an action a connector proposes', () => {
   it('shows exactly what will be sent, and what was read, before anything runs', async () => {
-    const client = createMockClient({ delayMs: 0 });
+    const client = createMockClient({ delayMs: 0, connected: true });
     const confirm = vi.spyOn(client, 'confirmAction');
     const { card } = await propose(client);
 
@@ -68,7 +68,7 @@ describe('an action a connector proposes', () => {
   });
 
   it('runs on Confirm, once, and links to what was created', async () => {
-    const client = createMockClient({ delayMs: 0 });
+    const client = createMockClient({ delayMs: 0, connected: true });
     const confirm = vi.spyOn(client, 'confirmAction');
     const { user, card } = await propose(client);
 
@@ -88,7 +88,7 @@ describe('an action a connector proposes', () => {
   });
 
   it('cancels without changing anything', async () => {
-    const client = createMockClient({ delayMs: 0 });
+    const client = createMockClient({ delayMs: 0, connected: true });
     const confirm = vi.spyOn(client, 'confirmAction');
     const { user, card } = await propose(client);
 
@@ -100,7 +100,7 @@ describe('an action a connector proposes', () => {
   });
 
   it('says what was created when the service stopped part way', async () => {
-    const { user, card } = await propose(createMockClient({ delayMs: 0, actionOutcome: 'partial' }));
+    const { user, card } = await propose(createMockClient({ delayMs: 0, connected: true, actionOutcome: 'partial' }));
     await user.click(within(card).getByRole('button', { name: 'Confirm' }));
 
     expect(await within(card).findByText(/This was not completed/)).toBeInTheDocument();
@@ -110,13 +110,13 @@ describe('an action a connector proposes', () => {
   });
 
   it('tells the user to check the service when the outcome is not known', async () => {
-    const { user, card } = await propose(createMockClient({ delayMs: 0, actionOutcome: 'outcome_unknown' }));
+    const { user, card } = await propose(createMockClient({ delayMs: 0, connected: true, actionOutcome: 'outcome_unknown' }));
     await user.click(within(card).getByRole('button', { name: 'Confirm' }));
     expect(await within(card).findByText(/It is not known whether this was done. Check Jira before asking again/)).toBeInTheDocument();
   });
 
   it('treats a request to create things as an ordinary question when nothing is connected', async () => {
-    render(<App client={createMockClient({ delayMs: 0, connectors: false })} />);
+    render(<App client={createMockClient({ delayMs: 0 })} />);
     await act(async () => {});
     const user = userEvent.setup();
     await user.type(screen.getByRole('textbox'), ASK);

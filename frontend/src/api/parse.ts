@@ -4,6 +4,7 @@ import {
   type AdminFeedback,
   type AdminMetrics,
   type AssistantAnswer,
+  type Connector,
   type ConnectorAction,
   type ConnectorRead,
   type Conversation,
@@ -134,6 +135,28 @@ export function parseWorkflows(body: unknown): Workflow[] {
       steps: item.steps,
     };
   });
+}
+
+export function parseConnector(body: unknown): Connector {
+  if (!isRecord(body)) fail('a connector is not an object');
+  if (typeof body.connected !== 'boolean') fail('connected must be true or false');
+  if (!Array.isArray(body.fields)) fail('fields must be a list');
+  return {
+    name: text(body, 'name'),
+    title: text(body, 'title'),
+    connected: body.connected,
+    account: optionalText(body, 'account'),
+    connected_at: optionalText(body, 'connected_at'),
+    fields: body.fields.map((field) => {
+      if (!isRecord(field)) fail('a field is not an object');
+      return { name: text(field, 'name'), label: text(field, 'label'), secret: field.secret === true };
+    }),
+  };
+}
+
+export function parseConnectors(body: unknown): Connector[] {
+  if (!isRecord(body) || !Array.isArray(body.connectors)) fail('connectors must be a list');
+  return body.connectors.map(parseConnector);
 }
 
 const ACTION_STATUSES: readonly ActionStatus[] = ['pending', 'running', 'done', 'failed', 'cancelled', 'expired'];

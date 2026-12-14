@@ -94,6 +94,16 @@ const ERROR_COPY: Record<ApiErrorCode, ErrorCopy> = {
     advice: 'It may have been deleted. Start a new conversation and ask again.',
     retry: false,
   },
+  connector_rejected_credentials: {
+    title: 'The service refused those details',
+    advice: 'Check the address, the email and the token. Nothing was saved.',
+    retry: false,
+  },
+  connector_unavailable: {
+    title: 'The service could not be reached',
+    advice: 'It did not answer in time. Nothing was saved; try again shortly.',
+    retry: true,
+  },
   action_not_pending: {
     title: 'That has already been dealt with',
     advice: 'It was confirmed or cancelled already, or it expired. Ask again to get a new one.',
