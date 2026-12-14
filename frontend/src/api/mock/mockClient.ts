@@ -27,6 +27,7 @@ import {
 } from '../types';
 
 import { declinedAnswer, followUpAnswer, generalAnswer, libraryDocuments, partialAnswer, sufficientAnswer } from './fixtures';
+import { scrumAnswer } from './scrum';
 
 /**
  * A stand-in for the backend, for building and demonstrating the interface
@@ -529,7 +530,8 @@ export function createMockClient(
 
       const isFollowUp = conversation !== null && conversation.messages.length > 0;
       const answer: AssistantAnswer = structuredClone(
-        isFollowUp && chosen === 'sufficient' ? followUpAnswer : (ANSWERS[chosen] ?? sufficientAnswer),
+        scrumAnswer(question, conversation?.messages ?? []) ??
+          (isFollowUp && chosen === 'sufficient' ? followUpAnswer : (ANSWERS[chosen] ?? sufficientAnswer)),
       );
 
       answer.conversation_id = conversation?.id ?? null;

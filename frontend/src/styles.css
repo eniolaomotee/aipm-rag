@@ -3100,3 +3100,80 @@ button.cite[aria-expanded='true'] .cite__n {
   margin-top: 0.125rem;
   color: var(--accent);
 }
+
+/* Scrum workflow selector */
+.scrum-workflow {
+  margin: 28px 0;
+  padding: 24px;
+  background: var(--paper-raised);
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+}
+
+.scrum-workflow h2 {
+  margin: 0 0 8px;
+  color: var(--ink);
+  font-size: 22px;
+}
+
+.scrum-workflow p {
+  margin: 0 0 20px;
+  color: var(--ink-soft);
+}
+
+.scrum-workflow__options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.scrum-workflow__option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 18px;
+  text-align: left;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.scrum-workflow__option strong {
+  font-size: 16px;
+}
+
+.scrum-workflow__option span {
+  color: var(--ink-soft);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.scrum-workflow__option:hover {
+  border-color: var(--accent);
+}
+
+.scrum-workflow__option.is-selected {
+  border: 2px solid var(--accent);
+  background: var(--accent-wash);
+}
+
+.scrum-workflow__option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.scrum-workflow__option:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 600px) {
+  .scrum-workflow__options {
+    grid-template-columns: 1fr;
+  }
+}
