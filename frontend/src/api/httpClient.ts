@@ -4,6 +4,7 @@ import {
   parseAnswer,
   parseConversation,
   parseConversationDetail,
+  parseWorkflows,
   parseConversationPage,
   parseDocumentPage,
   parseFeedback,
@@ -36,6 +37,8 @@ import {
 /** Relative to the base URL. */
 export const ROUTES = {
   ask: '/ask',
+  /** The guided workflows on offer. Empty when the server has them off. */
+  workflows: '/workflows',
   /** The process is up. Touches neither the database nor the model. */
   health: '/health',
   /** A question can be answered now. Loads the model, so it can be slow. */
@@ -56,6 +59,7 @@ export const ROUTES = {
   adminInvite: (id: string) => `/admin/invites/${encodeURIComponent(id)}`,
   conversations: '/conversations',
   conversation: (id: string) => `/conversations/${encodeURIComponent(id)}`,
+  conversationWorkflow: (id: string) => `/conversations/${encodeURIComponent(id)}/workflow`,
   feedback: (messageId: string) => `/messages/${encodeURIComponent(messageId)}/feedback`,
   adminFeedback: '/admin/feedback',
   adminMetrics: '/admin/metrics',
@@ -159,6 +163,7 @@ const BACKEND_CODES: Record<string, ApiErrorCode> = {
   forbidden: 'forbidden',
   auth_unavailable: 'auth_unavailable',
   storage_unavailable: 'storage_unavailable',
+  workflow_not_found: 'workflow_not_found',
   conversation_not_found: 'not_found',
   message_not_found: 'not_found',
   invite_not_found: 'not_found',
@@ -472,8 +477,9 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
   }
 
   async function ask(question: string, askOptions: AskOptions = {}): Promise<AssistantAnswer> {
-    const payload: { question: string; k?: number; conversation_id?: string } = { question };
+    const payload: { question: string; k?: number; conversation_id?: string; workflow?: string } = { question };
     if (askOptions.k !== undefined) payload.k = askOptions.k;
+    if (askOptions.workflow !== undefined) payload.workflow = askOptions.workflow;
     if (askOptions.conversationId !== undefined) payload.conversation_id = askOptions.conversationId;
 
     const post = (accept: string): RequestInit => ({
@@ -608,6 +614,18 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
     },
     createInvite: (email, signal) => call('POST', ROUTES.adminInvites, parseInvite, { body: { email: email.trim() }, signal }),
     revokeInvite: (id, signal) => call('DELETE', ROUTES.adminInvite(id), nothing, { signal }),
+
+    async listWorkflows(signal) {
+      try {
+        return await call('GET', ROUTES.workflows, parseWorkflows, { signal });
+      } catch (error) {
+        // A backend from before workflows has no such route: it offers none.
+        if (error instanceof AssistantApiError && (error.status === 404 || error.status === 405)) return [];
+        throw error;
+      }
+    },
+
+    leaveWorkflow: (id, signal) => call('DELETE', ROUTES.conversationWorkflow(id), nothing, { signal }),
 
     async listConversations(page = {}) {
       return call('GET', ROUTES.conversations + pageQuery(page), parseConversationPage, { signal: page.signal });

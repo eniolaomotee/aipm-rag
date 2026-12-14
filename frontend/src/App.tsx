@@ -1,14 +1,15 @@
-import { ScrumWorkflow } from './components/ScrumWorkflow';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { MockClient } from './api/mock/mockClient';
-import type { AssistantClient, ConversationDetail } from './api/types';
+import type { AssistantClient, ConversationDetail, Workflow } from './api/types';
 import { AnswerView } from './components/AnswerView';
 import { Composer } from './components/Composer';
 import { MockNotice } from './components/MockNotice';
 import { PageFrame } from './components/PageFrame';
 import { BackendBanner, EmptyState, ErrorState, LoadingState } from './components/States';
+import { WorkflowPicker, WorkflowStrip } from './components/Workflows';
 import { useAssistant, type Entry } from './hooks/useAssistant';
 import { useBackendHealth } from './hooks/useBackendHealth';
+import { useWorkflows } from './hooks/useWorkflows';
 
 interface AppProps {
   client: AssistantClient;
@@ -22,10 +23,25 @@ interface AppProps {
 
 /** The page that asks questions and shows answers. */
 export function App({ client, account, resume, onConversation }: AppProps) {
-  const { view, history, ask, cancel, show, startOver, rate, rating, followUps, conversationId } = useAssistant(
-    client,
-    resume,
-  );
+  const {
+    view,
+    history,
+    ask,
+    cancel,
+    show,
+    startOver,
+    rate,
+    rating,
+    followUps,
+    conversationId,
+    workflow,
+    leaveWorkflow,
+    leaveError,
+  } = useAssistant(client, resume);
+  // A workflow lives in a conversation, so a backend without conversations offers none.
+  const offered = useWorkflows(client);
+  const workflows = followUps ? offered : [];
+  const busy = view.status === 'loading';
 
   // Told again after each answer: by then the conversation has a title and a
   // new place in the list of recent ones.
@@ -70,6 +86,10 @@ export function App({ client, account, resume, onConversation }: AppProps) {
     if (asking !== null) waiting.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' });
   }, [asking]);
 
+  function startWorkflow(chosen: Workflow) {
+    setDraft('');
+    void ask(chosen.starter, chosen);
+  }
   function pickExample(question: string) {
     // With follow-ups the field is for the next question, so it stays empty.
     setDraft(followUps ? '' : question);
@@ -87,15 +107,6 @@ export function App({ client, account, resume, onConversation }: AppProps) {
       )}
 
       <main className="main">
-        {import.meta.env.VITE_FEATURE_SCRUM === 'true' && (
-          <ScrumWorkflow
-            onSend={(question) => {
-              setDraft('');
-              void ask(question);
-            }}
-            disabled={view.status === 'loading'}
-          />
-        )}
         <Composer
           value={draft}
           onChange={setDraft}
@@ -107,9 +118,19 @@ export function App({ client, account, resume, onConversation }: AppProps) {
           busy={view.status === 'loading'}
           followUp={followUps && history.length > 0}
           followUps={followUps}
+          reply={workflow !== null}
+          // The activity's state sits with the field its replies are typed into.
+          lead={
+            workflow && (
+              <WorkflowStrip workflow={workflow} onLeave={() => void leaveWorkflow()} busy={busy} error={leaveError} />
+            )
+          }
         />
-
         {view.status === 'idle' && history.length === 0 && <EmptyState onPick={pickExample} />}
+        {/* Offered before anything is asked; in a conversation, at its foot (below). */}
+        {view.status === 'idle' && history.length === 0 && (
+          <WorkflowPicker workflows={workflows} onStart={startWorkflow} />
+        )}
 
         {/* The whole conversation, oldest first. The turn in hand carries the
             tools for rating, copying and inspecting; the others offer to become it. */}
@@ -150,6 +171,10 @@ export function App({ client, account, resume, onConversation }: AppProps) {
           />
         )}
 
+        {/* Once a conversation has no activity in progress, another can be started from its foot. */}
+        {history.length > 0 && !workflow && !busy && view.status !== 'failed' && (
+          <WorkflowPicker workflows={workflows} onStart={startWorkflow} compact />
+        )}
         {history.length > 0 && (
           <div
             className="thread__foot"

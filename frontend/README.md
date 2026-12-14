@@ -54,28 +54,18 @@ Other commands:
 - **Limits per person.** When the backend says an asker has reached their limit, "Ask again" stays disabled for the wait it gives, shown in minutes.
 - **Earlier questions.** Every turn of the current conversation stays on the page as a thread. After a reload the Ask page starts empty; the conversation is in the side panel and on the History page.
 
-## Guided Scrum workflows
+## Guided activities
 
-The Ask page includes an optional guided Scrum workflow panel. It is controlled by the `VITE_FEATURE_SCRUM` feature flag and is disabled by default.
+The Ask page offers the guided workflows the backend lists (`GET /workflows`), such as sprint planning or writing a user story. It follows docs/api.md, "Guided workflows". There is no build flag: a backend that lists none, or has no such route, shows none. They need conversations, so a backend without those shows none either.
 
-When enabled, users can select one of five workflows:
+- **Starting.** One press on a card. A conversation is created first if there is none, and the workflow's starter is sent as the user's turn with `workflow` set to its name. The answer is the first question.
+- **While one is in progress.** The reply box carries a strip with the activity's title, "Step 2 of 4", the question waiting, and **Leave**. The field is labelled "Your reply". A message is sent without `workflow`, so the backend reads it as the reply. A question of the user's own is answered as usual and the step does not move.
+- **The result.** The last reply is answered with the result. Text a workflow wrote carries the backend's notice that it is built from the user's own answers and not from the course documents; no sources are shown. The first question is fixed text and carries no notice.
+- **Leaving.** `DELETE /conversations/{id}/workflow`. Nothing is added to the thread. If it fails, the strip stays and says so, because the next message would still be read as a reply.
+- **Reopening.** A conversation opened from History shows where it stands from the conversation's own `workflow` field, not from its messages.
+- **Afterwards.** With no activity in progress, the foot of the conversation offers the activities again as a row of chips.
 
-- **Sprint Planning:** Define the sprint goal, tasks and priorities.
-- **Daily Stand-up:** Review progress, plans and blockers.
-- **Sprint Review:** Review completed work and collect feedback.
-- **Sprint Retrospective:** Identify improvements for the next sprint.
-- **User Stories:** Create user stories with acceptance criteria.
-
-Selecting a workflow sends its starter prompt through the existing chat interface. The workflows reuse the existing chat rather than creating a separate assistant interface.
-
-In mock mode the workflows give guided example responses, from `src/api/mock/scrum.ts`:
-
-- A workflow starts only from its card's starter prompt. An ordinary question such as "What is sprint planning?" is answered as usual.
-- It asks its questions in order and ends after the last one.
-- A reply that ends in a question mark leaves the workflow, and the chat answers as usual from then on.
-- The user-story workflow writes the story and example acceptance criteria from the role, goal and benefit given.
-
-The mock does not create or update Jira issues. With the real backend a card sends its starter prompt and gets one ordinary answer: the backend does not lead a workflow step by step yet (issue #168).
+In mock mode `src/api/mock/scrum.ts` plays the same five workflows in the same shapes, with fixed wording where the backend has a model write. It takes a message ending in a question mark as a question of the user's own. It creates nothing in Jira.
 
 ## Structure
 

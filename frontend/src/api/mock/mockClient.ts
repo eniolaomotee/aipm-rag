@@ -1,5 +1,6 @@
 import {
   AssistantApiError,
+  LEAVE_WORKFLOW,
   MAX_FEEDBACK_REASON_CHARS,
   MAX_PASSWORD_CHARS,
   MIN_PASSWORD_CHARS,
@@ -27,7 +28,15 @@ import {
 } from '../types';
 
 import { declinedAnswer, followUpAnswer, generalAnswer, libraryDocuments, partialAnswer, sufficientAnswer } from './fixtures';
-import { scrumAnswer } from './scrum';
+import {
+  hasWorkflow,
+  isOwnQuestion,
+  MOCK_WORKFLOWS,
+  replyToWorkflow,
+  startWorkflow,
+  stateOf,
+  type WorkflowRun,
+} from './scrum';
 
 /**
  * A stand-in for the backend, for building and demonstrating the interface
@@ -136,6 +145,8 @@ function progressFor(scenario: MockScenario): Progress[] {
 
 interface StoredConversation extends Conversation {
   messages: Message[];
+  /** The workflow in progress, with the replies given so far. */
+  run?: WorkflowRun | null;
 }
 
 /** An answer as an admin sees it: without the identifiers of where it is stored. */
@@ -172,6 +183,8 @@ export function createMockClient(
     signedIn?: boolean;
     /** Passwords already set, by address. Nobody has one otherwise. */
     passwords?: Record<string, string>;
+    /** False for a server with guided workflows switched off: none are listed and none can be started. */
+    workflows?: boolean;
     /**
      * Where to keep who is signed in and the links not yet used. A browser
      * loads the page afresh when a link is opened, and the mock would
@@ -193,6 +206,7 @@ export function createMockClient(
   const links = new Map<string, string>();
   let lastLink: string | null = null;
   /** The password of each address that has one. Mock data: kept as typed. */
+  const workflowsOn = options.workflows ?? true;
   const passwords = new Map<string, string>(Object.entries(options.passwords ?? {}));
   /** The password chosen at sign-up, waiting for its confirmation link to be opened. */
   const pending = new Map<string, string>();
@@ -283,7 +297,7 @@ export function createMockClient(
   }
 
   function summary(conversation: StoredConversation): Conversation {
-    const { messages, ...fields } = conversation;
+    const { messages, run: _run, ...fields } = conversation;
     return { ...fields, message_count: messages.length };
   }
 
@@ -514,6 +528,16 @@ export function createMockClient(
 
       const conversation = askOptions.conversationId === undefined ? null : owned(askOptions.conversationId);
 
+      if (askOptions.workflow !== undefined && askOptions.workflow !== LEAVE_WORKFLOW) {
+        await wait(delayMs, askOptions.signal);
+        if (!workflowsOn || !hasWorkflow(askOptions.workflow)) {
+          throw new AssistantApiError('workflow_not_found', 'No such workflow.', 404);
+        }
+        if (!conversation) {
+          throw new AssistantApiError('invalid_request', 'A workflow is started in a conversation.', 422);
+        }
+      }
+
       const error = ERRORS[chosen];
       if (error) {
         await wait(delayMs, askOptions.signal);
@@ -529,10 +553,27 @@ export function createMockClient(
       }
 
       const isFollowUp = conversation !== null && conversation.messages.length > 0;
-      const answer: AssistantAnswer = structuredClone(
-        scrumAnswer(question, conversation?.messages ?? []) ??
-          (isFollowUp && chosen === 'sufficient' ? followUpAnswer : (ANSWERS[chosen] ?? sufficientAnswer)),
-      );
+      const ordinary = (): AssistantAnswer =>
+        structuredClone(isFollowUp && chosen === 'sufficient' ? followUpAnswer : (ANSWERS[chosen] ?? sufficientAnswer));
+
+      let answer: AssistantAnswer;
+      const asked = askOptions.workflow;
+      if (asked !== undefined && asked !== LEAVE_WORKFLOW) {
+        // Start: the answer is the first question. A workflow already in progress is dropped.
+        const started = startWorkflow(asked);
+        conversation!.run = started.run;
+        answer = started.answer;
+      } else if (asked === LEAVE_WORKFLOW || !conversation?.run) {
+        if (conversation) conversation.run = null;
+        answer = ordinary();
+      } else if (isOwnQuestion(question)) {
+        // A question of the user's own: answered the ordinary way, and the workflow stays where it was.
+        answer = { ...ordinary(), workflow: stateOf(conversation.run)! };
+      } else {
+        const replied = replyToWorkflow(conversation.run, question);
+        answer = replied.answer;
+        conversation.run = answer.workflow!.done ? null : replied.run;
+      }
 
       answer.conversation_id = conversation?.id ?? null;
       answer.message_id = null;
@@ -632,7 +673,20 @@ export function createMockClient(
       return structuredClone({
         ...summary(conversation),
         messages: conversation.messages,
+        workflow: conversation.run ? stateOf(conversation.run) : null,
       });
+    },
+
+    async listWorkflows(signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      return workflowsOn ? structuredClone(MOCK_WORKFLOWS) : [];
+    },
+
+    async leaveWorkflow(id, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      owned(id).run = null;
     },
 
     async deleteConversation(id, signal) {

@@ -7,6 +7,8 @@ import {
   type Feedback,
   type Progress,
   type Rating,
+  type Workflow,
+  type WorkflowState,
   type WorkspaceClient,
 } from '../api/types';
 
@@ -97,9 +99,14 @@ export function useAssistant(client: AssistantClient, resume?: ConversationDetai
   const nextId = useRef(initial.length + 1);
   const conversationId = useRef<string | null>(resume?.id ?? null);
   const noConversations = useRef(false);
+  /**
+   * The guided workflow in progress in this conversation, or null. A reopened
+   * conversation says where it stands; after that each answer does.
+   */
+  const [workflow, setWorkflow] = useState<WorkflowState | null>(resume?.workflow ?? null);
 
   const ask = useCallback(
-    async (rawQuestion: string) => {
+    async (rawQuestion: string, start?: Workflow) => {
       const question = rawQuestion.trim();
       if (!question) return;
 
@@ -132,6 +139,8 @@ export function useAssistant(client: AssistantClient, resume?: ConversationDetai
           answer = await client.ask(question, {
             signal,
             conversationId: conversationId.current ?? undefined,
+            // A workflow lives in a conversation: without one it cannot be started, and the starter is just asked.
+            workflow: start && conversationId.current !== null ? start.name : undefined,
             onProgress: (progress) => {
               if (!signal.aborted) setView({ status: 'loading', question, progress });
             },
@@ -142,6 +151,8 @@ export function useAssistant(client: AssistantClient, resume?: ConversationDetai
 
         if (signal.aborted) return;
 
+        // Every answer given during a workflow says where it stands; any other answer means there is none.
+        setWorkflow(answer.workflow && !answer.workflow.done ? answer.workflow : null);
         const entry: Entry = { id: nextId.current++, question, answer, feedback: null };
         setHistory((entries) => [entry, ...entries]);
         setView({ status: 'answered', entry });
@@ -154,6 +165,7 @@ export function useAssistant(client: AssistantClient, resume?: ConversationDetai
         if (failure.code === 'not_found') {
           conversationId.current = null;
           setActiveId(null);
+          setWorkflow(null);
         }
         setView({ status: 'failed', question, error: failure });
       } finally {
@@ -182,6 +194,7 @@ export function useAssistant(client: AssistantClient, resume?: ConversationDetai
     inFlight.current = null;
     conversationId.current = null;
     setActiveId(null);
+    setWorkflow(null);
     setHistory([]);
     setRating({ status: 'idle' });
     setView({ status: 'idle' });
@@ -215,7 +228,41 @@ export function useAssistant(client: AssistantClient, resume?: ConversationDetai
     [client],
   );
 
+  /**
+   * Leave the workflow in progress. The strip goes at once; if the backend
+   * could not be told, it comes back with the reason, since the next message
+   * would still be read as a reply.
+   */
+  const [leaveError, setLeaveError] = useState<AssistantApiError | null>(null);
+  const leaveWorkflow = useCallback(async () => {
+    const id = conversationId.current;
+    const was = workflow;
+    if (!isWorkspace(client) || id === null || was === null) return;
+    setLeaveError(null);
+    setWorkflow(null);
+    try {
+      await client.leaveWorkflow(id);
+    } catch (error) {
+      setWorkflow((now) => now ?? was);
+      setLeaveError(toApiError(error));
+    }
+  }, [client, workflow]);
+
   useEffect(() => () => inFlight.current?.abort(), []);
 
-  return { view, history, ask, cancel, show, startOver, rate, rating, followUps, conversationId: activeId };
+  return {
+    view,
+    history,
+    ask,
+    cancel,
+    show,
+    startOver,
+    rate,
+    rating,
+    followUps,
+    conversationId: activeId,
+    workflow,
+    leaveWorkflow,
+    leaveError,
+  };
 }
