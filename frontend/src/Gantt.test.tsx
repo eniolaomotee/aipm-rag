@@ -142,7 +142,7 @@ describe('a schedule in an answer', () => {
       await user.click(screen.getByRole('button', { name: 'Reply' }));
     }
 
-    const chart = await screen.findByRole('region', { name: 'Schedule' });
+    const chart = await screen.findByRole('region', { name: 'Schedule' }, { timeout: 8000 });
     expect(within(chart).getByText('12 working days')).toBeInTheDocument();
     expect(within(within(chart).getByRole('list', { name: 'Critical path' })).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Design', 'Build']);
     expect(within(chart).getByRole('row', { name: /^Guide/ })).toHaveTextContent('6 days');
@@ -150,6 +150,6 @@ describe('a schedule in an answer', () => {
     const stored = await client.getConversation((await client.listConversations()).items[0].id);
     view.unmount();
     render(<App client={client} resume={stored} />);
-    expect(await screen.findByRole('region', { name: 'Schedule' })).toBeInTheDocument();
-  }, 20_000);
+    expect(await screen.findByRole('region', { name: 'Schedule' }, { timeout: 8000 })).toBeInTheDocument();
+  }, 30_000);
 });

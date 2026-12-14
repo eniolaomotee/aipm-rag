@@ -145,8 +145,12 @@ export function tasksFromReplies(listed: string, dependencies: string): Schedule
   return tasks;
 }
 
-const long = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function long(date: string): string {
+  const day = new Date(`${date}T00:00:00Z`);
+  return `${day.getUTCDate()} ${MONTHS[day.getUTCMonth()]} ${day.getUTCFullYear()}`;
+}
 
 /** The sentence that goes with a schedule, as the server writes it from the figures. */
 export function describeSchedule(schedule: Schedule): string {

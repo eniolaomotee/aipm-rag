@@ -2,11 +2,14 @@ import { useId } from 'react';
 import type { Schedule, ScheduledTask } from '../api/types';
 import { plural } from '../lib/format';
 
-const UTC = { timeZone: 'UTC' } as const;
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+// Written out here, not left to the browser's locale data, so that a date reads the same everywhere.
 const at = (date: string) => new Date(`${date}T00:00:00Z`);
-const short = (date: string) => at(date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...UTC });
+const short = (date: string) => `${at(date).getUTCDate()} ${MONTHS[at(date).getUTCMonth()].slice(0, 3)}`;
 const full = (date: string) =>
-  at(date).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', ...UTC });
+  `${WEEKDAYS[at(date).getUTCDay()]} ${at(date).getUTCDate()} ${MONTHS[at(date).getUTCMonth()]} ${at(date).getUTCFullYear()}`;
 
 /** The calendar date of each working day of the project, day 1 first. Weekends are skipped, as the server skips them. */
 function workingDates(start: string, days: number): string[] {
