@@ -94,6 +94,11 @@ const ERROR_COPY: Record<ApiErrorCode, ErrorCopy> = {
     advice: 'It may have been deleted. Start a new conversation and ask again.',
     retry: false,
   },
+  workflow_not_found: {
+    title: 'That guided activity isn’t available',
+    advice: 'It may have been switched off. You can still ask your question in the usual way.',
+    retry: false,
+  },
   question_in_progress: {
     title: 'Your earlier question is still being answered',
     advice: 'One question at a time. That includes one you stopped waiting for: the service finishes it first.',

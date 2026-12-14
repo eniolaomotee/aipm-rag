@@ -1,91 +1,132 @@
 /**
- * The mock's guided Scrum workflows.
+ * The mock's guided workflows, in the shapes of docs/api.md, "Guided workflows".
  *
- * A workflow starts only from its own starter prompt, the one its card on the
- * Ask page sends. It then asks its questions in order and ends after the last
- * one. A reply that is itself a question ("What does a charter contain?")
- * leaves the workflow, so the conversation is never trapped in it.
+ * A workflow is started by name in a conversation. It asks its fixed
+ * questions in order; each reply moves it on, and the last reply is answered
+ * with the result. A message that is itself a question ("what is a sprint
+ * goal?") is answered the ordinary way and the workflow stays where it was.
  *
- * This is example behaviour for building the page. The backend does not lead
- * a workflow step by step yet.
+ * The real backend has a model write the notes and the result. The mock
+ * writes them from the replies with fixed wording, enough to build the page.
  */
-import type { AssistantAnswer, Message } from '../types';
+import type { AssistantAnswer, Workflow, WorkflowState } from '../types';
 
-/** Shown with every workflow answer, and how a workflow answer is recognised. */
-export const SCRUM_NOTICE =
-  'This is a guided mock Scrum workflow, not an answer retrieved from course documents.';
+/** Carried by every workflow answer the model would have written part of. */
+export const WORKFLOW_NOTICE =
+  'This is built from your own answers and general practice. It does not come from your course documents.';
 
-interface Workflow {
-  /** How the card's prompt begins, in lower case. */
-  starter: string;
-  /** The answer to the starter, then to each reply in turn. Null ends the workflow. */
-  step: (replies: string[]) => string | null;
+interface Script extends Workflow {
+  questions: string[];
+  /** The result, written from the replies in the order the questions were asked. */
+  result: (replies: string[]) => string;
 }
 
-/** A workflow that asks fixed questions in order and then says it is finished. */
-function inOrder(name: string, questions: string[]): Workflow['step'] {
-  return (replies) => {
-    if (replies.length < questions.length) return questions[replies.length];
-    if (replies.length === questions.length) {
-      return `That completes the ${name} walkthrough. Ask anything else, or start another workflow.`;
-    }
-    return null;
-  };
-}
+const listed = (label: string, value: string) => `${label}: ${value.trim()}`;
 
-const WORKFLOWS: Workflow[] = [
+const SCRIPTS: Script[] = [
   {
-    starter: 'help me conduct sprint planning',
-    step: inOrder('Sprint Planning', [
-      'Welcome to Sprint Planning! Let’s build your sprint step by step.\n\nFirst, what is your sprint goal? Describe what your team wants to achieve by the end of this sprint.',
-      'Next, identify the team capacity and review the product backlog. Which tasks can your team realistically complete during this sprint?',
-    ]),
+    name: 'sprint_planning',
+    title: 'Sprint planning',
+    description: 'Ends with a sprint plan: the goal, the capacity and the work taken on.',
+    starter: 'Help me plan a sprint.',
+    steps: 4,
+    questions: [
+      'What is the sprint goal? Say in a sentence what the team wants to have achieved by the end of the sprint.',
+      'How many people are on the team, how long is the sprint, and roughly how much time can each person give?',
+      'Which backlog items do you want to bring into this sprint? List them, one per line.',
+      'Is anything likely to get in the way: dependencies, absences, unknowns?',
+    ],
+    result: ([goal, capacity, items, risks]) =>
+      [
+        'Here is your sprint plan.',
+        listed('Sprint goal', goal),
+        listed('Capacity', capacity),
+        `Work taken on:\n${items.trim()}`,
+        listed('Risks to watch', risks),
+        'To put these into Jira, ask "create these in Jira".',
+      ].join('\n\n'),
   },
   {
-    starter: 'help me prepare for a daily scrum stand-up',
-    step: inOrder('Daily Stand-up', [
-      'Welcome to your Daily Stand-up!\n\nFirst: What did you complete since your last stand-up?',
-      'What will you work on next, and is anything blocking your progress?',
-    ]),
+    name: 'daily_standup',
+    title: 'Daily stand-up',
+    description: 'Ends with a stand-up update you can read out or post.',
+    starter: 'Help me prepare my stand-up update.',
+    steps: 3,
+    questions: [
+      'What did you finish since the last stand-up?',
+      'What will you work on next?',
+      'Is anything blocking you, or likely to?',
+    ],
+    result: ([done, next, blockers]) =>
+      ['Here is your stand-up update.', listed('Done', done), listed('Next', next), listed('Blockers', blockers)].join(
+        '\n\n',
+      ),
   },
   {
-    starter: 'help me conduct a sprint review',
-    step: inOrder('Sprint Review', [
-      'Welcome to your Sprint Review!\n\nFirst, what work did your team complete during this sprint? Tell me about the completed features or deliverables.',
-      'What feedback did stakeholders provide, and what changes should be considered for the product backlog?',
-    ]),
+    name: 'sprint_review',
+    title: 'Sprint review',
+    description: 'Ends with a summary of the sprint for stakeholders.',
+    starter: 'Help me run a sprint review.',
+    steps: 3,
+    questions: [
+      'What did the team complete this sprint? List the finished work.',
+      'Was the sprint goal met? Say what was left out, if anything.',
+      'What feedback did stakeholders give, and what should change in the backlog because of it?',
+    ],
+    result: ([completed, goal, feedback]) =>
+      [
+        'Here is your sprint review summary.',
+        `Completed:\n${completed.trim()}`,
+        listed('Sprint goal', goal),
+        listed('Feedback and backlog changes', feedback),
+      ].join('\n\n'),
   },
   {
-    starter: 'help me conduct a sprint retrospective',
-    step: inOrder('Sprint Retrospective', [
-      'Welcome to your Sprint Retrospective!\n\nFirst, what went well during this sprint? Share the practices or teamwork that helped you succeed.',
-      'What is one concrete action the team can take to improve the next sprint?',
-    ]),
+    name: 'sprint_retrospective',
+    title: 'Sprint retrospective',
+    description: 'Ends with what to keep, what to change and one action to take.',
+    starter: 'Help me run a sprint retrospective.',
+    steps: 3,
+    questions: [
+      'What went well this sprint?',
+      'What did not go well?',
+      'What is one concrete thing the team will do differently next sprint, and who will see to it?',
+    ],
+    result: ([well, badly, action]) =>
+      [
+        'Here is your retrospective summary.',
+        listed('Keep doing', well),
+        listed('Change', badly),
+        listed('Action for next sprint', action),
+      ].join('\n\n'),
   },
-  { starter: 'help me write a user story', step: userStory },
+  {
+    name: 'user_story',
+    title: 'User story',
+    description: 'Ends with a user story and acceptance criteria to adapt.',
+    starter: 'Help me write a user story.',
+    steps: 3,
+    questions: [
+      'Who is the user that needs this? For example, a student, a project manager or a team member.',
+      'What does this user want to do? Describe the feature or goal.',
+      'Why does it matter to them? What do they gain from it?',
+    ],
+    result: userStory,
+  },
 ];
 
-function userStory(replies: string[]): string | null {
-  if (replies.length === 0) {
-    return (
-      'Let’s create your user story!\n\n' +
-      'First, who is the user or person who needs this feature? ' +
-      'For example, a student, project manager or team member.'
-    );
-  }
-  if (replies.length === 1) {
-    return 'What does this user want to achieve? Describe the feature or goal they need.';
-  }
-  if (replies.length === 2) {
-    return 'Why is this feature valuable to the user? What benefit will they get from it?';
-  }
-  if (replies.length > 3) return null;
-
-  const role = replies[0].trim().replace(/^(a|an|the)\s+/i, '').toLowerCase();
+function userStory(replies: string[]): string {
+  const role = replies[0]
+    .trim()
+    .replace(/^(a|an|the)\s+/i, '')
+    .toLowerCase();
   const article = /^[aeiou]/.test(role) ? 'an' : 'a';
   // What the user does, without a leading "to" or "be able to".
   const action = lowerFirst(
-    replies[1].trim().replace(/[.!?]+$/, '').replace(/^(i want )?(to )?(be able to )?/i, ''),
+    replies[1]
+      .trim()
+      .replace(/[.!?]+$/, '')
+      .replace(/^(i want )?(to )?(be able to )?/i, ''),
   );
   const benefit = lowerFirst(
     replies[2]
@@ -97,9 +138,9 @@ function userStory(replies: string[]): string | null {
   );
 
   return (
-    'Here is your completed user story:\n\n' +
+    'Here is your user story.\n\n' +
     `As ${article} ${role}, I want to ${action}, so that I can ${benefit}.\n\n` +
-    'Example acceptance criteria to adapt:\n\n' +
+    'Acceptance criteria to adapt:\n\n' +
     `1. Given ${article} ${role} is signed in, when they choose to ${theirs(action)}, then it completes and they see a confirmation.\n\n` +
     `2. Given it has completed, then the ${role} can ${theirs(benefit)}.\n\n` +
     `3. Given it cannot be completed, when the ${role} tries, then they see what went wrong and what to do next.`
@@ -119,47 +160,79 @@ function theirs(text: string): string {
     .replace(/\bI\b/g, 'they');
 }
 
-function startedBy(question: string): Workflow | undefined {
-  const text = question.trim().toLowerCase();
-  return WORKFLOWS.find((workflow) => text.startsWith(workflow.starter));
+/** What `GET /workflows` returns. */
+export const MOCK_WORKFLOWS: Workflow[] = SCRIPTS.map(({ name, title, description, starter, steps }) => ({
+  name,
+  title,
+  description,
+  starter,
+  steps,
+}));
+
+/** A workflow in progress in one conversation: which one, and the replies so far. */
+export interface WorkflowRun {
+  name: string;
+  replies: string[];
+}
+
+const scriptOf = (name: string) => SCRIPTS.find((script) => script.name === name);
+
+/** Whether the mock offers a workflow of this name. */
+export function hasWorkflow(name: string): boolean {
+  return scriptOf(name) !== undefined;
+}
+
+/** Where a run stands, as every answer given during it says. Null for a run of an unknown workflow. */
+export function stateOf(run: WorkflowRun): WorkflowState | null {
+  const script = scriptOf(run.name);
+  if (!script) return null;
+  const done = run.replies.length >= script.steps;
+  return {
+    name: script.name,
+    title: script.title,
+    step: Math.min(run.replies.length + 1, script.steps),
+    steps: script.steps,
+    question: done ? null : script.questions[run.replies.length],
+    done,
+  };
+}
+
+function workflowAnswer(answer: string, run: WorkflowRun, written: boolean): AssistantAnswer {
+  return {
+    basis: 'workflow',
+    answer,
+    sources: [],
+    insufficient_context: false,
+    evidence_level: 'none',
+    // The first question is fixed text; everything after it the model had a hand in.
+    limitation: written ? WORKFLOW_NOTICE : null,
+    retrieved_chunk_ids: [],
+    rejected_citations: [],
+    workflow: stateOf(run)!,
+  };
+}
+
+/** Start a workflow: the run, and the answer that asks its first question. */
+export function startWorkflow(name: string): { run: WorkflowRun; answer: AssistantAnswer } {
+  const run: WorkflowRun = { name, replies: [] };
+  return { run, answer: workflowAnswer(scriptOf(name)!.questions[0], run, false) };
 }
 
 /**
- * The workflow's answer to this question, or null when the question is not
- * part of a workflow and the mock should answer as usual.
- *
- * `earlier` is the conversation so far, oldest first, without this question.
+ * A message that is the user's own question and not a reply. The backend has
+ * a model judge this; the mock goes by the question mark.
  */
-export function scrumAnswer(question: string, earlier: Message[]): AssistantAnswer | null {
-  let workflow = startedBy(question);
-  let replies: string[] = [];
+export function isOwnQuestion(message: string): boolean {
+  return message.trim().endsWith('?');
+}
 
-  if (!workflow) {
-    // Only a conversation whose last answer was a workflow's is in one, and
-    // a question leaves it.
-    if (earlier[earlier.length - 1]?.answer?.limitation !== SCRUM_NOTICE) return null;
-    if (question.trim().endsWith('?')) return null;
-
-    replies = [question];
-    for (let index = earlier.length - 1; index >= 0 && !workflow; index -= 1) {
-      const message = earlier[index];
-      if (message.role !== 'user') continue;
-      workflow = startedBy(message.content);
-      if (!workflow) replies.unshift(message.content);
-    }
-    if (!workflow) return null;
-  }
-
-  const answer = workflow.step(replies);
-  if (answer === null) return null;
-  return {
-    basis: 'general_knowledge',
-    answer,
-    sources: [],
-    insufficient_context: true,
-    evidence_level: 'none',
-    limitation: SCRUM_NOTICE,
-    retrieved_chunk_ids: [],
-    rejected_citations: [],
-  };
+/** Take a reply: the run moved on, and the note with the next question, or the result. */
+export function replyToWorkflow(run: WorkflowRun, reply: string): { run: WorkflowRun; answer: AssistantAnswer } {
+  const script = scriptOf(run.name)!;
+  const next: WorkflowRun = { name: run.name, replies: [...run.replies, reply] };
+  const answer =
+    next.replies.length >= script.steps
+      ? script.result(next.replies)
+      : `Noted.\n\n${script.questions[next.replies.length]}`;
+  return { run: next, answer: workflowAnswer(answer, next, true) };
 }

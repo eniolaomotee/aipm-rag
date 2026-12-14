@@ -3101,79 +3101,175 @@ button.cite[aria-expanded='true'] .cite__n {
   color: var(--accent);
 }
 
-/* Scrum workflow selector */
-.scrum-workflow {
-  margin: 28px 0;
-  padding: 24px;
-  background: var(--paper-raised);
-  border: 1px solid var(--rule);
-  border-radius: 16px;
-}
+/* --- Guided activities: the cards that start one, and the strip while one is in progress -- */
 
-.scrum-workflow h2 {
-  margin: 0 0 8px;
-  color: var(--ink);
-  font-size: 22px;
-}
-
-.scrum-workflow p {
-  margin: 0 0 20px;
-  color: var(--ink-soft);
-}
-
-.scrum-workflow__options {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 20px;
-}
-
-.scrum-workflow__option {
+.guides {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 18px;
-  text-align: left;
-  background: var(--paper);
+  gap: var(--space-sm);
+  width: 100%;
+  max-width: 46rem;
+  margin-inline: auto;
+}
+
+.guides__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: var(--space-sm);
+}
+
+.guides__list > li {
+  display: flex;
+}
+
+.guide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  width: 100%;
+  padding: var(--space-md);
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: 0.875rem;
+  background: var(--paper-raised);
   color: var(--ink);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
-  transition: border-color 0.2s, background 0.2s;
+  transition:
+    border-color 160ms var(--ease-out),
+    box-shadow 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
 }
 
-.scrum-workflow__option strong {
-  font-size: 16px;
-}
-
-.scrum-workflow__option span {
-  color: var(--ink-soft);
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-.scrum-workflow__option:hover {
+.guide:hover:not(:disabled) {
   border-color: var(--accent);
+  box-shadow: var(--lift);
+  transform: translateY(-1px);
 }
 
-.scrum-workflow__option.is-selected {
-  border: 2px solid var(--accent);
-  background: var(--accent-wash);
-}
-
-.scrum-workflow__option:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-
-.scrum-workflow__option:disabled {
-  opacity: 0.6;
+.guide:disabled {
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
-@media (max-width: 600px) {
-  .scrum-workflow__options {
-    grid-template-columns: 1fr;
-  }
+.guide__title {
+  font-weight: 650;
+}
+
+.guide__text {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.guide__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  padding-top: var(--space-xs);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.guide__foot .icon {
+  width: 1rem;
+  height: 1rem;
+  transition: transform 240ms var(--ease-expo);
+}
+
+.guide:hover:not(:disabled) .guide__foot .icon {
+  transform: translateX(3px);
+}
+
+/* Inside a conversation the activities are a quiet row of chips. */
+.guides--compact {
+  max-width: var(--measure);
+  margin-inline: 0;
+}
+
+.guides--compact .guides__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.guides--compact .guide {
+  width: auto;
+  padding: 0.3125rem 0.875rem;
+  border-radius: 2rem;
+  font-size: var(--text-sm);
+}
+
+.guides--compact .guide__title {
+  font-weight: 500;
+}
+
+.guiding {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+  padding: var(--space-sm) var(--space-md) var(--space-md);
+  border-radius: 0.75rem;
+  background: var(--accent-wash);
+  animation: rise 400ms var(--ease-expo) both;
+}
+
+.guiding__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.guiding__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-xs) var(--space-sm);
+}
+
+.guiding__title span {
+  color: var(--accent-strong);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.guiding__steps {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.guiding__steps li {
+  flex: 1;
+  height: 0.25rem;
+  border-radius: 1rem;
+  background: color-mix(in oklch, var(--accent) 18%, var(--paper));
+  transition: background-color 300ms var(--ease-out);
+}
+
+.guiding__steps li.is-done {
+  background: var(--accent);
+}
+
+.guiding__steps li.is-now {
+  background: color-mix(in oklch, var(--accent) 55%, var(--paper));
+}
+
+.guiding__question {
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.guiding__help {
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+}
+
+.guiding__error {
+  color: var(--error);
+  font-size: var(--text-sm);
 }

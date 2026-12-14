@@ -29,7 +29,36 @@ export interface Source {
 }
 
 /** What an answer rests on: the documents, the model's own knowledge (unchecked), or nothing. */
-export type AnswerBasis = 'documents' | 'general_knowledge' | 'none';
+export type AnswerBasis = 'documents' | 'general_knowledge' | 'none' | 'workflow' | 'connectors';
+
+/** A guided activity the backend offers, such as planning a sprint. From `GET /workflows`. */
+export interface Workflow {
+  /** What to send as `workflow` to start it. */
+  name: string;
+  title: string;
+  /** One sentence saying what it produces. */
+  description: string;
+  /** What to send as the question when starting it, shown as the user's turn. */
+  starter: string;
+  /** How many questions it asks. */
+  steps: number;
+}
+
+/** Where a conversation stands in a workflow. Carried by every answer given while one is in progress. */
+export interface WorkflowState {
+  name: string;
+  title: string;
+  /** The number of the question now waiting for a reply, from 1. Equal to `steps` once done. */
+  step: number;
+  steps: number;
+  /** The question waiting for a reply. Null once done. */
+  question: string | null;
+  /** True on the answer that carries the result. The conversation is then no longer in a workflow. */
+  done: boolean;
+}
+
+/** Sent as `workflow` to leave the one in progress. */
+export const LEAVE_WORKFLOW = 'none';
 
 export const GENERAL_GUIDANCE_NOTICE =
   'This is general guidance. It does not come from your course documents, so check it against them.';
@@ -42,6 +71,8 @@ export function basisOf(answer: Pick<AssistantAnswer, 'basis' | 'insufficient_co
 export interface AssistantAnswer {
   /** Left out by older backends and older stored answers; read it with `basisOf`. */
   basis?: AnswerBasis;
+  /** Present on every answer given while a guided workflow is in progress, and on the one that ends it. */
+  workflow?: WorkflowState;
   /** The answer, or a fixed sentence when the assistant declines. */
   answer: string;
   /** Cited passages in citation order. Empty when declining. */
@@ -90,6 +121,8 @@ export type ApiErrorCode =
   | 'storage_unavailable'
   /** `conversation_not_found` and `message_not_found`. */
   | 'not_found'
+  /** The workflow named does not exist, or workflows are switched off on the server. */
+  | 'workflow_not_found'
   | 'question_in_progress'
   | 'rate_limited'
   /** The sign-in link has been used, has expired or was never issued. */
@@ -167,6 +200,12 @@ export interface AskOptions {
   signal?: AbortSignal;
   /** Answer as the next turn of this conversation, and store it there. */
   conversationId?: string;
+  /**
+   * A workflow's name starts it in the conversation (which must be given);
+   * `LEAVE_WORKFLOW` leaves the one in progress. Left out, the conversation
+   * carries on as it is, and the question is the reply to a waiting one.
+   */
+  workflow?: string;
   /**
    * Called with what the backend is doing while the question waits and is
    * answered. Giving it asks through `POST /ask/events`; a backend without
@@ -253,6 +292,12 @@ export interface Message {
 /** `GET /conversations/{id}`: the conversation and all its messages, oldest first. */
 export interface ConversationDetail extends Conversation {
   messages: Message[];
+  /**
+   * The workflow in progress in this conversation, or null. This is where a
+   * reopened conversation stands; the copies on its messages are for display.
+   * Left out by a backend from before workflows.
+   */
+  workflow?: WorkflowState | null;
 }
 
 /** One entry of `GET /admin/feedback`. It never says who the student is. */
@@ -321,6 +366,11 @@ export interface PageOptions {
  */
 export interface WorkspaceClient extends AssistantClient {
   me(signal?: AbortSignal): Promise<User>;
+
+  /** The guided workflows on offer, in the order to show them. Empty when the server has none. */
+  listWorkflows(signal?: AbortSignal): Promise<Workflow[]>;
+  /** Leave the workflow in progress in a conversation. Nothing is added to the thread. Safe when there is none. */
+  leaveWorkflow(conversationId: string, signal?: AbortSignal): Promise<void>;
 
   /**
    * Ask for a sign-in link to be emailed. Resolves in the same way whether

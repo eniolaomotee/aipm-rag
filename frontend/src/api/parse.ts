@@ -20,6 +20,8 @@ import {
   type Stage,
   type TimingSummary,
   type User,
+  type Workflow,
+  type WorkflowState,
 } from './types';
 
 /**
@@ -101,6 +103,36 @@ function parseSource(value: unknown): Source {
   return source as unknown as Source;
 }
 
+function wholeNumber(value: unknown, least: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= least;
+}
+
+function parseWorkflowState(body: unknown): WorkflowState {
+  if (!isRecord(body)) fail('workflow is not an object');
+  const { step, steps, question, done } = body;
+  if (!wholeNumber(steps, 1) || !wholeNumber(step, 1) || step > steps) fail('workflow step must be within its steps');
+  if (typeof done !== 'boolean') fail('workflow done must be true or false');
+  if (question !== null && typeof question !== 'string') fail('workflow question must be text or null');
+  // A workflow still in progress has a question waiting; without one there is nothing to reply to.
+  if (!done && !question) fail('a workflow in progress must have a question');
+  return { name: text(body, 'name'), title: text(body, 'title'), step, steps, question: done ? null : question, done };
+}
+
+export function parseWorkflows(body: unknown): Workflow[] {
+  if (!isRecord(body) || !Array.isArray(body.workflows)) fail('workflows must be a list');
+  return body.workflows.map((item) => {
+    if (!isRecord(item)) fail('a workflow is not an object');
+    if (!wholeNumber(item.steps, 1)) fail('a workflow must ask at least one question');
+    return {
+      name: text(item, 'name'),
+      title: text(item, 'title'),
+      description: text(item, 'description'),
+      starter: text(item, 'starter'),
+      steps: item.steps,
+    };
+  });
+}
+
 export function parseAnswer(body: unknown): AssistantAnswer {
   if (!isRecord(body)) fail('it is not an object');
 
@@ -139,16 +171,26 @@ export function parseAnswer(body: unknown): AssistantAnswer {
   copyOptional(body, planned, 'retrieval_query', 'text', false);
 
   // A value this page does not know is left out, and the answer is then read by its other fields.
-  if (body.basis === 'documents' || body.basis === 'general_knowledge' || body.basis === 'none') {
+  if (
+    body.basis === 'documents' ||
+    body.basis === 'general_knowledge' ||
+    body.basis === 'none' ||
+    body.basis === 'workflow' ||
+    body.basis === 'connectors'
+  ) {
     answer.basis = body.basis;
   }
+  if (body.workflow !== undefined && body.workflow !== null) answer.workflow = parseWorkflowState(body.workflow);
   if (answer.basis === 'general_knowledge' && answer.sources.length > 0) {
     fail('a general answer cannot have sources');
   }
 
   // The backend guarantees both; a response that breaks either would be
   // shown wrongly, so it is refused.
-  if (answer.insufficient_context !== (answer.evidence_level === 'none')) {
+  // A workflow's own answer, and one from a connected tool, cite nothing and
+  // decline nothing: their evidence level is "none" by design.
+  const fromDocuments = answer.basis !== 'workflow' && answer.basis !== 'connectors';
+  if (fromDocuments && answer.insufficient_context !== (answer.evidence_level === 'none')) {
     fail('insufficient_context and evidence_level disagree');
   }
   if (answer.insufficient_context && answer.sources.length > 0) {
@@ -234,7 +276,13 @@ function parseMessage(body: unknown): Message {
 export function parseConversationDetail(body: unknown): ConversationDetail {
   const value = record(body, 'a conversation');
   if (!Array.isArray(value.messages)) fail('messages must be a list');
-  return { ...parseConversation(value), messages: value.messages.map(parseMessage) };
+  const detail: ConversationDetail = { ...parseConversation(value), messages: value.messages.map(parseMessage) };
+  if (value.workflow !== undefined) {
+    // The state in hand is one still in progress; a finished one is no state at all.
+    const state = value.workflow === null ? null : parseWorkflowState(value.workflow);
+    detail.workflow = state?.done ? null : state;
+  }
+  return detail;
 }
 
 function parseAdminFeedback(body: unknown): AdminFeedback {

@@ -64,6 +64,15 @@ export function AnswerView({
           </p>
         )}
 
+        {/* A guided activity's text is built from the user's replies, not from the documents. Its first
+            question is fixed text and carries no notice. */}
+        {basis === 'workflow' && answer.limitation && (
+          <p className="guidance" role="note">
+            <Icon name="info" />
+            <span>{answer.limitation}</span>
+          </p>
+        )}
+
         {basis === 'documents' && <Sources sources={answer.sources} />}
 
         {answer.rejected_citations.length > 0 && (

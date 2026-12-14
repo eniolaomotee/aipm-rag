@@ -1,4 +1,4 @@
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef } from 'react';
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from 'react';
 import { MAX_QUESTION_CHARS } from '../api/types';
 
 interface ComposerProps {
@@ -10,12 +10,25 @@ interface ComposerProps {
   followUp?: boolean;
   /** Whether questions asked after the first will be read that way at all. */
   followUps?: boolean;
+  /** A guided activity is waiting for an answer: the next message is the reply to its question. */
+  reply?: boolean;
+  /** Shown at the head of the box, above the field. */
+  lead?: ReactNode;
 }
 
 // The count appears only when it starts to matter.
 const SHOW_COUNT_FROM = MAX_QUESTION_CHARS - 500;
 
-export function Composer({ value, onChange, onAsk, busy, followUp = false, followUps = false }: ComposerProps) {
+export function Composer({
+  value,
+  onChange,
+  onAsk,
+  busy,
+  followUp = false,
+  followUps = false,
+  reply = false,
+  lead,
+}: ComposerProps) {
   const fieldId = useId();
   const helpId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
@@ -57,8 +70,9 @@ export function Composer({ value, onChange, onAsk, busy, followUp = false, follo
 
   return (
     <form className="composer" onSubmit={submit}>
+      {lead}
       <label className="composer__label" htmlFor={fieldId}>
-        {followUp ? 'Your follow-up question' : 'Your question'}
+        {reply ? 'Your reply' : followUp ? 'Your follow-up question' : 'Your question'}
       </label>
 
       <div className="composer__desk">
@@ -70,7 +84,11 @@ export function Composer({ value, onChange, onAsk, busy, followUp = false, follo
           value={value}
           rows={3}
           placeholder={
-            followUp ? 'For example: Explain that more simply' : 'For example: What does a project charter contain?'
+            reply
+              ? 'Type your reply'
+              : followUp
+                ? 'For example: Explain that more simply'
+                : 'For example: What does a project charter contain?'
           }
           aria-describedby={helpId}
           aria-invalid={tooLong || undefined}
@@ -90,7 +108,9 @@ export function Composer({ value, onChange, onAsk, busy, followUp = false, follo
             ? `Questions can be at most ${MAX_QUESTION_CHARS.toLocaleString('en')} characters. This one has ${value.length.toLocaleString('en')}.`
             : value.length >= SHOW_COUNT_FROM
               ? `${value.length.toLocaleString('en')} of ${MAX_QUESTION_CHARS.toLocaleString('en')} characters`
-              : followUp
+              : reply
+                ? 'Enter to send, Shift+Enter for a new line.'
+                : followUp
                 ? 'Enter to ask, Shift+Enter for a new line. Read together with your earlier questions; answered from the documents only.'
                 : followUps
                   ? 'Enter to ask, Shift+Enter for a new line. You can ask follow-up questions afterwards.'
@@ -98,7 +118,7 @@ export function Composer({ value, onChange, onAsk, busy, followUp = false, follo
         </p>
 
         <button type="submit" className="button button--primary" disabled={!canAsk}>
-          {busy ? 'Answering…' : 'Ask'}
+          {busy ? 'Answering…' : reply ? 'Reply' : 'Ask'}
         </button>
       </div>
     </form>

@@ -201,6 +201,8 @@ describe('being signed in', () => {
     const client = createMockClient({ delayMs: 0 });
     saveSession({ token: 'kept', expires_at: '2999-01-01T00:00:00Z' });
     const user = await open(client);
+    // The page's own requests on opening have finished; the next one is the question.
+    await screen.findByRole('region', { name: 'Guided activities' });
     client.setScenario('signed_out');
 
     await user.type(screen.getByLabelText('Your question'), 'A question');
@@ -223,6 +225,8 @@ describe('being signed in', () => {
     try {
       const client = signedOutMock();
       const link = await linkFor(client, MOCK_STUDENT_EMAIL);
+      // The session below is made up, so the mock itself would refuse the page's opening request.
+      vi.spyOn(client, 'listWorkflows').mockResolvedValue([]);
       vi.spyOn(client, 'startSession').mockResolvedValue({
         token: 'short',
         expires_at: new Date(Date.now() + 60_000).toISOString(),
