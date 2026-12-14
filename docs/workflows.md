@@ -43,12 +43,12 @@ It starts the workflow in a new conversation, sends an example reply to each que
 
 ## Not from the documents
 
-The knowledge database has no material on Scrum: on 14 December 2026 none of its 193 passages mentioned sprint, Scrum, backlog, user story, retrospective, stand-up, Kanban or agile. A workflow therefore searches nothing and cites nothing, and says so:
+A workflow's own turns (the questions, the notes and the result) search nothing and cite nothing, and say so:
 
 - `basis` is `workflow`, never `documents`, and `sources` is empty;
 - anything the model wrote carries a fixed notice, written by the server: "This is built from your own answers and general practice. It does not come from your course documents."
 
-If Scrum material is added to the library, grounding the notes and the result in it is a change to this module and to the contract.
+When this was built the library had no material on Scrum. The Scrum Guide and the Kanban Guide were added to the live library on 14 December 2026 ([ingestion.md](ingestion.md#the-scrum-and-kanban-guides)), so a question the student asks in the middle of a workflow is now answered from them with citations. Grounding the notes and the result themselves in the guides is not built; it would be a change to this module and to the contract.
 
 A question the student asks in the middle ("what is a sprint goal?") is not part of the workflow: it is answered the ordinary way, from the documents with checked citations, or as general guidance when that is switched on, and the workflow waits on the same question.
 

@@ -53,7 +53,7 @@ BENCHMARK_DATABASE = "aipm_rag"
 # Fingerprint of the reviewed approval decisions (see approvals_fingerprint).
 # Changing which documents are approved means reviewing the change, writing a
 # new reviewed_approvals.json and updating this value in a reviewed commit.
-REVIEWED_APPROVALS_SHA256 = "0d9ebd34bdfb1924a57e149840e2afe393aecd0cca2e7c1eb2c4fa8059db12d6"
+REVIEWED_APPROVALS_SHA256 = "bef607f3f07fe89189fe31ac6798f75d393a9d265d98a33aec682d3c0541f29d"
 
 INVENTORY_NAME = "sha256_inventory.json"
 APPROVALS_NAME = "reviewed_approvals.json"
