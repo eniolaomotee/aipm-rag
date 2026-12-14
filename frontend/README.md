@@ -53,6 +53,7 @@ Other commands:
 - **Copy with sources.** Copies the question, the answer and its sources as plain text, with each source's attribution and terms of use.
 - **Limits per person.** When the backend says an asker has reached their limit, "Ask again" stays disabled for the wait it gives, shown in minutes.
 - **Earlier questions.** Every turn of the current conversation stays on the page as a thread. After a reload the Ask page starts empty; the conversation is in the side panel and on the History page.
+
 ## Guided Scrum workflows
 
 The Ask page includes an optional guided Scrum workflow panel. It is controlled by the `VITE_FEATURE_SCRUM` feature flag and is disabled by default.
@@ -67,7 +68,15 @@ When enabled, users can select one of five workflows:
 
 Selecting a workflow sends its starter prompt through the existing chat interface. The workflows reuse the existing chat rather than creating a separate assistant interface.
 
-The current mock implementation provides guided example responses. It does not create or update Jira issues. Integration with the live AI prompts and backend requires coordination with the prompt-engineering and backend workstreams.
+In mock mode the workflows give guided example responses, from `src/api/mock/scrum.ts`:
+
+- A workflow starts only from its card's starter prompt. An ordinary question such as "What is sprint planning?" is answered as usual.
+- It asks its questions in order and ends after the last one.
+- A reply that ends in a question mark leaves the workflow, and the chat answers as usual from then on.
+- The user-story workflow writes the story and example acceptance criteria from the role, goal and benefit given.
+
+The mock does not create or update Jira issues. With the real backend a card sends its starter prompt and gets one ordinary answer: the backend does not lead a workflow step by step yet (issue #168).
+
 ## Structure
 
 ```

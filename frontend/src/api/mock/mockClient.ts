@@ -27,6 +27,7 @@ import {
 } from '../types';
 
 import { declinedAnswer, followUpAnswer, generalAnswer, libraryDocuments, partialAnswer, sufficientAnswer } from './fixtures';
+import { scrumAnswer } from './scrum';
 
 /**
  * A stand-in for the backend, for building and demonstrating the interface
@@ -526,183 +527,12 @@ export function createMockClient(
         askOptions.onProgress?.(step);
         await wait(total / steps.length, askOptions.signal);
       }
-const isFollowUp = conversation !== null && conversation.messages.length > 0;
 
-const previousAssistantMessage = [...(conversation?.messages ?? [])]
-  .reverse()
-  .find((message) => message.role === 'assistant');
-
-const previousAnswerWasScrum =
-  previousAssistantMessage?.answer?.limitation?.includes(
-    'guided mock Scrum workflow',
-  ) ?? false;
-
-const workflowStarters = [
-  'help me conduct sprint planning',
-  'help me prepare for a daily scrum stand-up',
-  'help me conduct a sprint review',
-  'help me conduct a sprint retrospective',
-  'help me write a user story',
-];
-const isNewWorkflow = workflowStarters.some((starter) =>
-  question.toLowerCase().includes(starter),
-);
-const isScrumFollowUp = previousAnswerWasScrum && !isNewWorkflow;
-const previousWorkflowRequest = isScrumFollowUp
-  ? [...(conversation?.messages ?? [])]
-      .reverse()
-      .find(
-        (message) =>
-          message.role === 'user' &&
-          workflowStarters.some((starter) =>
-            message.content.toLowerCase().includes(starter),
-          ),
-      )
-  : undefined;
-const workflowText = [
-  question,
-  previousWorkflowRequest?.content ?? '',
-].join(' ').toLowerCase();
-let scrumAnswer: AssistantAnswer | null = null;
-if (workflowText.includes('sprint planning')) {
-  scrumAnswer = {
-    basis: 'general_knowledge',
-    answer: isScrumFollowUp
-      ? 'Next, identify the team capacity and review the product backlog. Which tasks can your team realistically complete during this sprint?'
-      : 'Welcome to Sprint Planning! Let’s build your sprint step by step.\n\nFirst, what is your sprint goal? Describe what your team wants to achieve by the end of this sprint.',
-    sources: [],
-    insufficient_context: true,
-    evidence_level: 'none',
-    limitation: 'This is a guided mock Scrum workflow, not an answer retrieved from course documents.',
-    retrieved_chunk_ids: [],
-    rejected_citations: [],
-  };
-} else if (workflowText.includes('stand-up')) {
-  scrumAnswer = {
-    basis: 'general_knowledge',
-    answer: isScrumFollowUp
-      ? 'What will you work on next, and is anything blocking your progress?'
-      : 'Welcome to your Daily Stand-up!\n\nFirst: What did you complete since your last stand-up?',
-    sources: [],
-    insufficient_context: true,
-    evidence_level: 'none',
-    limitation: 'This is a guided mock Scrum workflow, not an answer retrieved from course documents.',
-    retrieved_chunk_ids: [],
-    rejected_citations: [],
-  };
-} else if (workflowText.includes('sprint review')) {
-  scrumAnswer = {
-    basis: 'general_knowledge',
-    answer: isScrumFollowUp
-      ? 'What feedback did stakeholders provide, and what changes should be considered for the product backlog?'
-      : 'Welcome to your Sprint Review!\n\nFirst, what work did your team complete during this sprint? Tell me about the completed features or deliverables.',
-    sources: [],
-    insufficient_context: true,
-    evidence_level: 'none',
-    limitation: 'This is a guided mock Scrum workflow, not an answer retrieved from course documents.',
-    retrieved_chunk_ids: [],
-    rejected_citations: [],
-  };
-} else if (workflowText.includes('user story')) {
-  const isStoryStart = question
-    .toLowerCase()
-    .includes('help me write a user story');
-   const previousStoryInputs = isScrumFollowUp
-    ? [...(conversation?.messages ?? [])]
-        .reverse()
-        .slice(1)
-        .filter((message) => message.role === 'user')
-        .map((message) => message.content)
-        .reverse()
-        .slice(1)
-    : [];
-  const storyInputs = [
-    ...previousStoryInputs,
-    ...(isStoryStart ? [] : [question]),
-  ];
-
-  const userRole = storyInputs[0] ?? '';
-  const userGoal = storyInputs[1] ?? '';
-  const userBenefit = storyInputs[2] ?? '';
-
-  let storyResponse: string;
-
-  if (storyInputs.length === 0) {
-    storyResponse =
-      'Let’s create your user story!\n\n' +
-      'First, who is the user or person who needs this feature? ' +
-      'For example, a student, project manager or team member.';
-  } else if (storyInputs.length === 1) {
-    storyResponse =
-      'What does this user want to achieve? ' +
-      'Describe the feature or goal they need.';
-  } else if (storyInputs.length === 2) {
-    storyResponse =
-      'Why is this feature valuable to the user? ' +
-      'What benefit will they get from it?';
-  } else {
-
-const cleanRole = userRole.trim().replace(/^(a|an|the)\s+/i, '');
-const cleanGoal = userGoal.trim().replace(/[.!?]+$/, '');
-const cleanBenefit = userBenefit.trim().replace(/[.!?]+$/, '');
-
-const article = /^[aeiou]/i.test(cleanRole) ? 'an' : 'a';
-
-const goal = /^(to |be able to )/i.test(cleanGoal)
-  ? cleanGoal
-  : `to ${cleanGoal.charAt(0).toLowerCase()}${cleanGoal.slice(1)}`;
-
-const benefitDetail = cleanBenefit
-  .replace(/^(it|this feature|this)\s+helps?\s+(me|the user)\s+/i, '')
-  .replace(/^i can\s+/i, '')
-  .replace(/^to\s+/i, '');
-
-const benefit =
-  `I can ${benefitDetail.charAt(0).toLowerCase()}${benefitDetail.slice(1)}`;
-
-storyResponse =
-  `Here is your completed user story:\n\n` +
-  `As ${article} ${cleanRole.toLowerCase()}, I want ${goal}, so that ${benefit}.\n\n` +
-  'Acceptance Criteria:\n\n' +
-  '1. Given the project manager has access to a project, when they open its task list, then all project tasks are displayed.\n\n' +
-  '2. Given a task exists, when its status changes, then the updated status is displayed.\n\n' +
-  '3. Given a task has a deadline, when the deadline passes, then the task is identified as delayed.\n\n' +
-  '4. Given multiple tasks are delayed, when the project manager views the project, then all delayed tasks are identifiable.';
-
-  }
-
-  scrumAnswer = {
-    basis: 'general_knowledge',
-    answer: storyResponse,
-    sources: [],
-    insufficient_context: true,
-    evidence_level: 'none',
-    limitation:
-      'This is a guided mock Scrum workflow, not an answer retrieved from course documents.',
-    retrieved_chunk_ids: [],
-    rejected_citations: [],
-  };
-} else if (workflowText.includes('retrospective')) {
-
-  scrumAnswer = {
-    basis: 'general_knowledge',
-    answer: isScrumFollowUp
-      ? 'What is one concrete action the team can take to improve the next sprint?'
-      : 'Welcome to your Sprint Retrospective!\n\nFirst, what went well during this sprint? Share the practices or teamwork that helped you succeed.',
-    sources: [],
-    insufficient_context: true,
-    evidence_level: 'none',
-    limitation: 'This is a guided mock Scrum workflow, not an answer retrieved from course documents.',
-    retrieved_chunk_ids: [],
-    rejected_citations: [],
-  };
-}
-
-const answer: AssistantAnswer = structuredClone(
-  scrumAnswer ?? (isFollowUp && chosen === 'sufficient'
-    ? followUpAnswer
-    : (ANSWERS[chosen] ?? sufficientAnswer)),
-);
+      const isFollowUp = conversation !== null && conversation.messages.length > 0;
+      const answer: AssistantAnswer = structuredClone(
+        scrumAnswer(question, conversation?.messages ?? []) ??
+          (isFollowUp && chosen === 'sufficient' ? followUpAnswer : (ANSWERS[chosen] ?? sufficientAnswer)),
+      );
 
       answer.conversation_id = conversation?.id ?? null;
       answer.message_id = null;
