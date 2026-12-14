@@ -75,7 +75,7 @@ describe('an action a connector proposes', () => {
     await user.click(within(card).getByRole('button', { name: 'Confirm' }));
 
     expect(await within(card).findByText('Created 3 issues in Jira project DEMO')).toBeInTheDocument();
-    const made = within(within(card).getByRole('list', { name: 'What was created' })).getAllByRole('link');
+    const made = within(within(card).getByRole('list', { name: 'What was changed' })).getAllByRole('link');
     expect(made.map((link) => link.getAttribute('href'))).toEqual([
       'https://example.atlassian.net/browse/DEMO-1',
       'https://example.atlassian.net/browse/DEMO-2',
@@ -190,6 +190,20 @@ describe('the action card', () => {
     render(<ActionCard action={done} />);
     expect(screen.getByText('DEMO-1')).toBeInTheDocument();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('links to the one thing an operation on one thing changed', () => {
+    const moved = {
+      ...action,
+      operation: 'move_issue',
+      summary: 'Move DEMO-4 to Done',
+      details: { issue: 'DEMO-4', status: 'Done' },
+      status: 'done' as const,
+      result: { summary: 'Moved DEMO-4 to Done', data: { key: 'DEMO-4', url: 'https://x.atlassian.net/browse/DEMO-4' } },
+    };
+    render(<ActionCard action={moved} />);
+    expect(screen.getByText('Issue')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /DEMO-4/ })).toHaveAttribute('href', 'https://x.atlassian.net/browse/DEMO-4');
   });
 
   it('offers nothing to press when the backend has no action routes', () => {

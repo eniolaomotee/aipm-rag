@@ -70,10 +70,14 @@ interface Made {
   url: string | null;
 }
 
-/** What the service says it made. A link is kept only when it is an https address. */
+/**
+ * What the service says it made or changed: a list for an operation on
+ * several things, one object for an operation on one. A link is kept only
+ * when it is an https address.
+ */
 function madeFrom(value: unknown): Made[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry) => {
+  const entries = Array.isArray(value) ? value : isRecord(value) ? [value] : [];
+  return entries.flatMap((entry) => {
     if (!isRecord(entry) || typeof entry.key !== 'string' || !entry.key) return [];
     const url = typeof entry.url === 'string' && /^https:\/\//i.test(entry.url) ? entry.url : null;
     return [{ key: entry.key, url }];
@@ -247,7 +251,7 @@ export function ActionCard({ action: proposed, client }: { action: ConnectorActi
               <Icon name="check" />
               <span>{typeof result.summary === 'string' ? result.summary : 'Done.'}</span>
             </p>
-            <MadeList made={madeFrom(result.data)} label="What was created" />
+            <MadeList made={madeFrom(result.data)} label="What was changed" />
           </>
         )}
 
