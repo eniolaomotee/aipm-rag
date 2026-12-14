@@ -60,6 +60,7 @@ from aipm_rag.api_connectors import ConnectorResult, ConnectorSetup, connector_c
 from aipm_rag.connector_answer import ConnectorTurnFailed, connector_turn
 from aipm_rag.api_connectors import register as register_connectors
 from aipm_rag.api_conversations import register as register_conversations
+from aipm_rag.schedule import InvalidSchedule, build as build_schedule, parse_request as parse_schedule_request
 from aipm_rag.workflows import (
     LEAVE,
     State as WorkflowState,
@@ -307,6 +308,10 @@ def describe_failure(error: Exception) -> tuple[int, str, str]:
     for kind, status, code, message in _FAILURES:
         if isinstance(error, kind):
             return status, code, message
+
+    if isinstance(error, InvalidSchedule):
+        # Written by `schedule` from task ids it has checked.
+        return 422, "invalid_schedule", str(error)
 
     if isinstance(error, ValueError):
         return 422, "invalid_question", str(error)
@@ -929,6 +934,7 @@ def create_app(
     @app.exception_handler(ConnectorUnavailable)
     @app.exception_handler(ActionNotFound)
     @app.exception_handler(ActionNotPending)
+    @app.exception_handler(InvalidSchedule)
     async def stored_data_failure(request: Request, error: Exception):
         status, code, message = describe_failure(error)
         # Types only: a driver's message can name the host and the user.
@@ -1330,6 +1336,21 @@ def create_app(
         are switched off."""
 
         return {"workflows": workflow_catalogue() if workflows else []}
+
+    @app.post("/schedules")
+    async def compute_schedule(request: Request):
+        """A schedule with its critical path, computed from a task list. No
+        model is asked and nothing is stored."""
+
+        try:
+            payload = await request.json()
+        except ValueError:
+            raise InvalidSchedule("The request must be JSON with start_date and tasks.") from None
+
+        start, tasks = parse_schedule_request(payload)
+
+        return {"schedule": build_schedule(tasks, start)}
+
     register_feedback(app)
     register_library(app)
     shared = shared_state()

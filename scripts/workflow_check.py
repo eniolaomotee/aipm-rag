@@ -51,6 +51,11 @@ REPLIES = {
         "Split large tasks before the sprint starts",
     ],
     "user_story": ["a student", "export my notes as a PDF", "I can revise offline"],
+    "project_schedule": [
+        "5 January 2026",
+        "Design, 5 days\nBuild, 10 days\nDocs, 3 days\nTest, 4 days",
+        "Build and Docs wait for Design. Test waits for Build and Docs.",
+    ],
 }
 
 

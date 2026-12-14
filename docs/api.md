@@ -835,7 +835,7 @@ Needs sign-in, like every route except `GET /health`. Response, status 200: `{"w
 | `starter` | string | What to send as `question` when starting it, shown as the user's turn: "Help me plan a sprint." |
 | `steps` | integer | How many questions it asks. |
 
-The workflows are `sprint_planning` (4 questions), `daily_standup` (3), `sprint_review` (3), `sprint_retrospective` (3) and `user_story` (3). A client should build its list from this route and not from these names: more may be added.
+One more workflow, `project_schedule`, ends with a computed schedule and not a written result; see [Schedules and the critical path](#schedules-and-the-critical-path). The others are `sprint_planning` (4 questions), `daily_standup` (3), `sprint_review` (3), `sprint_retrospective` (3) and `user_story` (3). A client should build its list from this route and not from these names: more may be added.
 
 #### Starting, replying and leaving
 
@@ -929,7 +929,7 @@ Everything else is as for [`POST /ask`](#post-ask).
 
 ### Schedules and the critical path
 
-**Planned, not built.** A schedule says when each task of a project can start and finish, when the project ends, and which tasks cannot slip without delaying it: the critical path. It is the data for a Gantt chart.
+**Built.** See [schedules.md](schedules.md). A schedule says when each task of a project can start and finish, when the project ends, and which tasks cannot slip without delaying it: the critical path. It is the data for a Gantt chart.
 
 **The server does the arithmetic, never the model.** Dates, slack and the critical path are computed by the critical path method from the tasks' durations and dependencies. The model is used only in the workflow below, to turn what the user typed into a task list, and that list is returned so the user can see and correct it.
 
@@ -1213,7 +1213,7 @@ This section does not change silently. After it is merged, any change to a shape
 | 9 | Library | `GET /documents` | Built; see [`GET /documents`](#get-documents) |
 | 10 | Connectors and actions | `GET /connectors`; `PUT`, `DELETE /connectors/{name}/credentials`; `GET /actions/{id}`; `POST /actions/{id}/confirm`, `/cancel`; `POST /ask` gains `connector_reads`, `proposed_action` and `basis` `"connectors"` | Planned; off unless `AIPM_CONNECTORS` is set. See [Connectors and actions](#connectors-and-actions) |
 | 11 | Guided workflows | `GET /workflows`; `POST /ask` gains `workflow`; `DELETE /conversations/{id}/workflow` | Built; see [Guided workflows](#guided-workflows) |
-| 12 | Schedules and the critical path | `POST /schedules`; one more workflow, `project_schedule`, whose last answer gains `schedule` | Planned; see [Schedules and the critical path](#schedules-and-the-critical-path) |
+| 12 | Schedules and the critical path | `POST /schedules`; one more workflow, `project_schedule`, whose last answer gains `schedule` | Built; see [Schedules and the critical path](#schedules-and-the-critical-path) |
 
 ### Conventions for the planned routes
 
