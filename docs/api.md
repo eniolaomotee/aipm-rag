@@ -683,6 +683,8 @@ Field:
 
 For Jira the fields are `site` (the address of the Jira Cloud site, `https://…atlassian.net`), `email` and `token` (a personal API token, secret).
 
+**`site` is checked before the server calls it.** It must be an `https` address with no user, password, port, path, query or fragment, whose host ends in `.atlassian.net`. Anything else is 422 `invalid_request`, and no request is made. The server calls only that host, and does not follow a redirect to another one. This is what stops a user from making the server call an address inside its own network.
+
 #### `GET /connectors`
 
 The connectors switched on, with this user's state. Status 200, `{"connectors": [Connector, …]}`. An empty list when none is switched on. Not paged.
@@ -705,9 +707,11 @@ Errors: `storage_unavailable`, and those of sign-in.
 
 Request: `{"credentials": {"site": "…", "email": "…", "token": "…"}}`, with exactly the connector's `fields`, each a non-blank string of at most 1,000 characters.
 
-The server checks the credentials with the service by one read before storing them. Accepted: they replace any stored before, and the response is status 200, the Connector. Refused by the service: nothing is stored or changed, `connector_rejected_credentials`.
+The values are checked against the connector's own rules first (for Jira, the rule on `site` above); one that breaks them is 422 `invalid_request`, and the service is not called. The server then checks the credentials with the service by one read before storing them. Accepted: they replace any stored before, and the response is status 200, the Connector. Refused by the service: nothing is stored or changed, `connector_rejected_credentials`.
 
-Errors: 404 `connector_not_found`; 422 `invalid_request`; 422 `connector_rejected_credentials`; 503 `connector_unavailable`; `storage_unavailable`; and those of sign-in.
+One user may try to connect 10 times in any 10 minutes, since each attempt makes the server call the service; after that the request is 429 `rate_limited` with `Retry-After`, and the service is not called. A body refused as `invalid_request` does not count.
+
+Errors: 404 `connector_not_found`; 422 `invalid_request`; 422 `connector_rejected_credentials`; 429 `rate_limited`; 503 `connector_unavailable`; `storage_unavailable`; and those of sign-in.
 
 #### `DELETE /connectors/{name}/credentials`
 
@@ -779,6 +783,7 @@ No body. Runs the action, once, with the user's current credentials, and waits f
 - **Once only.** An action that is not `pending` is refused with `action_not_pending`, whatever its status. Two confirmations sent at the same time run it once; the other is refused.
 - `failed` is still status 200: the confirmation was accepted and the service then refused or failed. `result` says why. Nothing is retried automatically. A failed write may have been partly applied by the service (for example 3 of 5 issues created); `result` lists what was created.
 - Credentials forgotten or refused since the action was proposed: `failed`, with `result.code` `connector_not_connected` or `connector_rejected_credentials`.
+- **An action never stays `running`.** If the server stops while one runs, nobody knows whether the service did it. An action still `running` 10 minutes after it was confirmed is reported as `failed`, with `result.code` `outcome_unknown`, and is never run again. A client tells the user to check the service before asking again.
 
 Errors: 404 `action_not_found`; 409 `action_not_pending`; `storage_unavailable`; and those of sign-in.
 
@@ -1086,6 +1091,7 @@ Added to the table under [Errors](#errors). The body shape is the same.
 |---|---|---|
 | 2026-12-09 | First version. | #43 |
 | 2026-12-12 | **Added: connectors and actions (item 10).** Planned, not built; off unless `AIPM_CONNECTORS` is set, and with it unset no existing route, shape, status or code changes. Added: `GET /connectors`, `PUT` and `DELETE /connectors/{name}/credentials`, `GET /actions/{id}`, `POST /actions/{id}/confirm` and `/cancel`; on `POST /ask` and the final event of `POST /ask/events`, the fields `connector_reads` and `proposed_action` and the `basis` value `"connectors"`; the stage `using_connector`; the codes `connector_not_found`, `connector_rejected_credentials`, `connector_unavailable`, `action_not_found`, `action_not_pending`; the settings `AIPM_CONNECTORS` and `AIPM_CONNECTOR_KEY`. | this pull request |
+| 2026-12-12 | **Added to the planned connectors (item 10), before anything is built against it.** `PUT /connectors/{name}/credentials` checks the values against the connector's own rules before calling the service: for Jira, `site` must be an `https` address whose host ends in `.atlassian.net`, with nothing else in it, or the request is 422 `invalid_request` and no call is made. An action left `running` for 10 minutes is reported as `failed` with `result.code` `outcome_unknown` and never runs again. Connecting is limited to 10 attempts per user in 10 minutes (429 `rate_limited`). No built route changes. | this pull request |
 | 2026-12-11 | Passwords built as specified in #118. Made explicit, not changed: `has_password` is always present, and false with sign-in disabled; a pending password that is not confirmed within 15 minutes is deleted; the registration email has the same text as a sign-in email; the `message` of `weak_password` is `password: use 10 to 128 characters`. | the password pull request |
 | 2026-12-11 | **Sign-in changed after it was built: a password can be used beside the emailed link.** This reverses two earlier promises, that no password is stored and that there is one sign-in method. Planned, not built. Added: `POST /auth/register`, `POST /auth/password-sessions`, `PUT /me/password`; the codes `invalid_credentials` (401) and `weak_password` (422); `has_password` on `GET /me` and on a session's `user`. Changed wording only: "the three routes under `/auth`" is now "the routes under `/auth`". No existing route, shape, status or code changes; the emailed link works as before for every account. | this pull request |
 | 2026-12-10 | Several workers. No route, shape, status or code changes. Made explicit: with `AIPM_API_SHARED_STATE=database`, `POST /ask` and `POST /ask/events` can answer `storage_unavailable` before any work, when the queue cannot be reached. | #99 |
