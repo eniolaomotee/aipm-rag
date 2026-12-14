@@ -975,13 +975,15 @@ Request: `{"start_date": "2026-01-05", "tasks": [Task, ...]}`. Any other field i
 
 Response, status 200: `{"schedule": Schedule}`.
 
-Errors, all 422 `invalid_schedule`, with a message that names the task and says what to correct:
+Errors, all 422 `invalid_schedule`, with a message that names the task and says what to correct. Positions are counted from 0, as in `invalid_request`:
 
 | When | Message, for example |
 |---|---|
 | A field is missing or out of range | `tasks.2.duration_days: must be between 1 and 365` |
 | Two tasks share an `id` | `Two tasks have the id "B".` |
 | A dependency names no task | `Task "C" depends on "X", which is not in the list.` |
+| A task depends on itself | `Task "C" depends on itself.` |
+| The body is not JSON, or has a field other than `start_date` and `tasks` | `Only start_date and tasks are accepted.` |
 | The dependencies form a loop | `Tasks "B" and "D" depend on each other, directly or through other tasks.` |
 | The list is empty or has more than 60 tasks | `Give between 1 and 60 tasks.` |
 
@@ -999,7 +1001,9 @@ After the last reply the model turns the replies into a task list and the server
 
 Its `answer` is written by the server from the schedule, not by the model: the finish date, the number of working days, the critical path by task name, and the tasks with slack. Its `limitation` is the workflow notice, because the task list was read from the replies by the model: the user should check the tasks shown against what they meant.
 
-If the replies cannot be turned into a schedule (no tasks found, a loop, a dependency on an unknown task), the workflow is **not** finished: the answer says what is wrong in the same words as `invalid_schedule`, `workflow.done` is false, the last question is still waiting, and the next reply replaces the last one.
+If the replies cannot be turned into a schedule (no tasks found, a loop, a dependency on an unknown task), the workflow is **not** finished: the answer says what is wrong in the words of `invalid_schedule`, naming tasks by the names the user gave, `workflow.done` is false and the last question is still waiting. The next reply is read as a correction to what was said before, not in place of it, so the user types only what to change.
+
+This workflow's questions come without the model's short note: its replies are data for a program.
 
 The stored answer keeps `schedule`, so a reopened conversation can draw the chart again. A page that lets the user edit a task sends the edited list to `POST /schedules`; the edit is not stored in the conversation.
 
