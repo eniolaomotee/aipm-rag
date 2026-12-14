@@ -824,7 +824,7 @@ Rules that hold for every workflow:
 
 #### `GET /workflows`
 
-Response, status 200: `{"workflows": [Workflow]}`, in the order to show them. Empty when workflows are off.
+Needs sign-in, like every route except `GET /health`. Response, status 200: `{"workflows": [Workflow]}`, in the order to show them. Empty when workflows are off.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -847,7 +847,8 @@ The workflows are `sprint_planning` (4 questions), `daily_standup` (3), `sprint_
 - **Start.** Send `workflow` with a name, a `conversation_id` (required: 422 `invalid_request` without one) and any `question`, normally the workflow's `starter`. The answer is the first question. No model is asked. Starting a workflow in a conversation that is already in one starts the new one and drops the old.
 - **Reply.** While a workflow is in progress, a question sent to that conversation without `workflow` is read as the reply to the question that is waiting. The answer is a short note on the reply, written by the model, followed by the next question. After the last reply the answer is the result, and the workflow is done.
 - **Ask something else.** If the model judges that the user asked a question of their own instead of replying ("what is a sprint goal?"), that question is answered the ordinary way, from the documents, and the workflow stays where it was: the same question is still waiting.
-- **Leave.** Send `"workflow": "none"` with a question. The workflow ends and the question is answered the ordinary way. With no workflow in progress, `"none"` changes nothing.
+- **Leave with a question.** Send `"workflow": "none"` with a question. The workflow ends and the question is answered the ordinary way. With no workflow in progress, `"none"` changes nothing.
+- **Leave without one.** [`DELETE /conversations/{id}/workflow`](#delete-conversationsidworkflow), for a Leave button.
 
 A reply that fails (for example 503 `model_unavailable`) stores nothing and moves nothing: the same reply can be sent again.
 
@@ -859,7 +860,7 @@ Every answer given while a workflow is in progress, including the one that finis
 |---|---|---|
 | `name` | string | The workflow. |
 | `title` | string | Its title. |
-| `step` | integer | The number of the question now waiting for a reply, from 1. Equal to `steps` once done. |
+| `step` | integer | The number of the question now waiting for a reply, from 1. Never more than `steps`, and equal to it once done. |
 | `steps` | integer | How many questions the workflow asks. |
 | `question` | string or null | The question waiting for a reply. Null once done. |
 | `done` | boolean | True on the answer that carries the result. The conversation is then no longer in a workflow. |
@@ -878,7 +879,15 @@ The other fields of a workflow's own answers (the questions, the notes and the r
 
 An answer to a question of the user's own is an ordinary answer (`basis` `documents`, `general_knowledge`, `none` or `connectors`) with `workflow` added, unchanged from the turn before.
 
-The stored answer of each assistant message in [`GET /conversations/{id}`](#conversations) carries the same `workflow` field. A conversation is in a workflow exactly when its last assistant message has `workflow` with `done` false, so a page that reopens a conversation can show where it stands.
+**Where a conversation stands.** [`GET /conversations/{id}`](#conversations) has one more top-level field, `workflow`: the object above while a workflow is in progress (`done` is then false), otherwise null. It is null when workflows are off. This field is the only statement of the current state; a page that reopens a conversation reads it there.
+
+The stored answer of each assistant message also carries the `workflow` it was returned with. Those copies say what was shown at that turn and are for display only: after a leave, the copy on the last turn still says `done` false, and gains `"left": true`.
+
+#### `DELETE /conversations/{id}/workflow`
+
+Leaves the workflow the conversation is in. Status 204, no body. Idempotent: 204 as well when no workflow is in progress or workflows are off. Nothing is added to the conversation, no model is asked, and it does not count towards the limits. The next question sent to the conversation is an ordinary one.
+
+Errors: 404 `conversation_not_found` for a conversation that does not exist or is not the caller's; `storage_unavailable`; and those of sign-in.
 
 On `POST /ask/events`, a workflow's own turn sends the stage `writing` when the model is asked and no `searching`; the first question sends no stage at all. A question of the user's own then goes through the usual stages.
 
@@ -1219,6 +1228,6 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-10 | Feedback built as specified. Made explicit, not changed: a reason is stored trimmed; rating again keeps `created_at`; the admin list is ordered by `created_at`; an admin cannot rate a student's answer. | the feedback pull request |
 | 2026-12-10 | Follow-ups built as specified. Added, not changed: the stored `answer` of a message is the full response body, so it includes `conversation_id`, `message_id` and `retrieval_query`; and `conversation_not_found` is also returned when a conversation is deleted while its question is being answered. | the follow-up pull request |
 | 2026-12-09 | Conversations built as specified. Made explicit, not changed: identifiers are lower-case UUIDs with hyphens, and times are to the second. `DELETE /conversations/{id}` does not yet return `question_in_progress`; that arrives with item 8. | the conversations pull request |
-| 2026-12-14 | **Added: guided workflows (item 11).** Planned, not built; off unless `AIPM_WORKFLOWS=on`, and with it unset no existing route, shape, code or status changes. `GET /workflows` lists them. `POST /ask` and `POST /ask/events` gain the optional request field `workflow` (a name starts one, `"none"` leaves it). While a conversation is in a workflow, its answers gain the field `workflow` (name, title, step, steps, question, done), and a workflow's own answers have the new `basis` value `"workflow"`. One new code, 404 `workflow_not_found`. A client that sends no `workflow` and ignores unknown fields is unaffected. | this pull request |
+| 2026-12-14 | **Added: guided workflows (item 11).** Planned, not built; off unless `AIPM_WORKFLOWS=on`, and with it unset no existing route, shape, code or status changes. `GET /workflows` lists them. `POST /ask` and `POST /ask/events` gain the optional request field `workflow` (a name starts one, `"none"` leaves it). `DELETE /conversations/{id}/workflow` leaves one without a question, and `GET /conversations/{id}` gains the top-level field `workflow` (the current state, or null). While a conversation is in a workflow, its answers gain the field `workflow` (name, title, step, steps, question, done), and a workflow's own answers have the new `basis` value `"workflow"`. One new code, 404 `workflow_not_found`. A client that sends no `workflow` and ignores unknown fields is unaffected. | this pull request |
 | 2026-12-09 | `GET /me` documents `storage_unavailable` among its errors: it stores the user, so it needs the application database. No shape changed. | the sign-in pull request |
 | 2026-12-11 | **Changed, at the owner's decision:** a question the documents do not cover may now be answered from the model's general knowledge. `POST /ask` and the final event of `POST /ask/events` gain `basis` (`documents`, `general_knowledge`, `none`). Before this, `insufficient_context: true` always meant the fixed sentence; it now also covers a general answer, and `limitation` then carries a fixed notice. Off unless `AIPM_GENERAL_ANSWERS=on`. A client that ignores `basis` still shows the answer and the notice. | the general-answers pull request |
