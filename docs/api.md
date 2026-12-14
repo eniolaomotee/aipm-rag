@@ -965,6 +965,8 @@ A ScheduledTask has the four fields of a Task and:
 | `slack_days` | integer | `latest_start - earliest_start`: how many working days it can slip. |
 | `critical` | boolean | True when `slack_days` is 0. Every task on `critical_path` is critical; when two chains are equally long, tasks of both are. |
 
+Start and finish are both inclusive: a 3-day task that starts on day 1 has `earliest_finish` 3, its `finish_date` is its last working day, and a task that depends on it has `earliest_start` 4. A 1-day task starts and finishes on the same date.
+
 A start date that falls on a weekend is moved to the following Monday.
 
 #### `POST /schedules`
