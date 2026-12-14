@@ -375,6 +375,42 @@ def append_turn(
     return message_id
 
 
+def leave_workflow(
+    SessionLocal: sessionmaker | None, user_id: uuid.UUID, conversation_id: uuid.UUID
+) -> None:
+    """Mark the workflow this user's conversation is in as left. Nothing is
+    added to the conversation: the stored copy of the last answer's
+    `workflow` gains `left`. Does nothing when that answer carries no
+    workflow in progress. A conversation that is not this user's is not
+    found."""
+
+    try:
+        with _sessions(SessionLocal).begin() as session:
+            conversation = session.execute(
+                select(ConversationDB)
+                .where(ConversationDB.id == conversation_id, ConversationDB.user_id == user_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+
+            if conversation is None:
+                raise ConversationNotFound()
+
+            last = session.execute(
+                select(MessageDB)
+                .where(MessageDB.conversation_id == conversation_id, MessageDB.role == "assistant")
+                .order_by(MessageDB.position.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            answer = last.answer if last is not None else None
+            stored = answer.get("workflow") if isinstance(answer, dict) else None
+
+            if isinstance(stored, dict) and stored.get("done") is False and stored.get("left") is not True:
+                # A new object: a change inside the stored one is not seen.
+                last.answer = {**answer, "workflow": {**stored, "left": True}}
+    except SQLAlchemyError as error:
+        raise StorageUnavailable() from error
+
+
 # --- Feedback --------------------------------------------------------------------
 
 
