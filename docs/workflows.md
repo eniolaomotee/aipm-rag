@@ -27,6 +27,7 @@ A note the model returns in a form that cannot be read is left out and the reply
 | `sprint_review` | Completed work; goal met or not; feedback | A review summary with changes to the backlog |
 | `sprint_retrospective` | Went well; did not go well; what to change | A summary with at most five actions |
 | `user_story` | Who; what; why | The story in one sentence, and three to five acceptance criteria |
+| `project_schedule` | Start date; tasks with durations; which tasks wait for which | A schedule with the critical path, computed by the server. Different from the others: see [schedules.md](schedules.md) |
 
 Adding one is a new `Workflow` in `WORKFLOWS`: a name, a title, a description, a starter, the questions and what the result must contain. Nothing else changes, and `GET /workflows` lists it.
 
@@ -57,6 +58,7 @@ There is no table for it. Every answer given during a workflow is stored with th
 
 - the conversation is in a workflow when its last answer carries one that is not done and has not been left;
 - the replies so far are the messages that each of the workflow's own answers moved on from, back to the answer that started it.
+- when an answer asked the same question again because a reply could not be used (only `project_schedule` does this), that reply is kept as an attempt: the next reply is read as a correction to it.
 
 Anything that does not add up (a workflow that no longer exists, a step out of range, steps that do not follow one another) is read as "not in a workflow", and the conversation carries on as an ordinary one. Leaving without a question marks the stored copy of the last answer with `left`.
 
