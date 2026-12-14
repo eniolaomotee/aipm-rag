@@ -26,7 +26,7 @@ Live at https://web-production-10226a38.up.railway.app. Merging to `main` redepl
 | Area | What works | Read more |
 |---|---|---|
 | Answers | A question is searched in the library, the model answers only from the passages found, and every citation is checked before the answer is shown. If the documents do not cover it, a labelled general answer or a fixed sentence. | `docs/assistant.md` |
-| Library | 42 approved documents (193 passages), many of them the course's project-management templates. A read-only list in the page. | `docs/ingestion.md` |
+| Library | 44 approved documents (231 passages) on the live site: the course's project-management material and templates, plus the Scrum Guide and the Kanban Guide (added 14 December 2026). The development machine's copy holds the first 42; see `docs/ingestion.md`. A read-only list in the page. | `docs/ingestion.md` |
 | Search | Vector search, keyword search, a fusion of both and a reranker, measured on a test set. | `docs/retrieval.md`, `docs/knowledge-evaluation.md` |
 | Conversations | History per user; follow-up questions ("explain that more simply") are understood from earlier turns. | `docs/assistant.md` |
 | Sign-in | Email link or password. Two roles: student and admin. One user can never read another user's data. | `docs/sign-in.md`, `docs/auth-threat-model.md` |

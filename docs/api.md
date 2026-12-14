@@ -819,7 +819,7 @@ A guided workflow leads the user through a fixed activity, such as planning a sp
 Rules that hold for every workflow:
 
 - **It lives in a conversation.** A workflow is started in one of the caller's [conversations](#conversations), its turns are stored there like any others, and nobody else can see or continue it.
-- **Not a document answer.** The library has no material on Scrum, so a workflow answer cites nothing: `basis` is `"workflow"`, `sources` is empty, and text the model wrote carries a fixed notice in `limitation`. It is never shown as a checked document answer.
+- **Not a document answer.** A workflow's own turns search nothing, so a workflow answer cites nothing: `basis` is `"workflow"`, `sources` is empty, and text the model wrote carries a fixed notice in `limitation`. It is never shown as a checked document answer.
 - **Nothing is written anywhere.** A workflow never calls a connector. Putting a finished plan into Jira is an ordinary question asked afterwards ("create these in Jira"), which a connected user gets back as a [proposed action](#connectors-and-actions) to confirm.
 - **Counted like a question.** Every turn of a workflow counts towards [the limits](#the-queue-and-the-limits). None is cached.
 
