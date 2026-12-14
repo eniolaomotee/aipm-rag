@@ -3470,3 +3470,96 @@ button.cite[aria-expanded='true'] .cite__n {
 .action__made a:hover {
   text-decoration: underline;
 }
+
+/* --- Account: connected tools --------------------------------------------------------- */
+
+.connections {
+  width: 100%;
+  max-width: 38rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  margin-top: var(--space-xl, 2rem);
+  padding-top: var(--space-lg);
+  border-top: 1px solid var(--rule);
+}
+
+.connections__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+  border: 1px solid var(--rule);
+  border-radius: 1rem;
+  background: var(--paper-raised);
+}
+
+.connection__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm) var(--space-lg);
+}
+
+.connection__title {
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+
+.connection__state {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.connection__on {
+  color: var(--ok);
+  font-weight: 650;
+}
+
+.connection__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.connection__form {
+  max-width: none;
+  gap: var(--space-md);
+}
+
+.connection__form .button {
+  margin-top: 0;
+}
+
+.connection__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.connection__said,
+.connection__problem {
+  font-size: var(--text-sm);
+}
+
+.connection__said:empty {
+  display: none;
+}
+
+.connection__said {
+  color: var(--ok);
+}
+
+.connection__problem {
+  color: var(--error);
+}

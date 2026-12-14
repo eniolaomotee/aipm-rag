@@ -2,6 +2,8 @@ import {
   parseAdminFeedbackPage,
   parseAdminMetrics,
   parseAction,
+  parseConnector,
+  parseConnectors,
   parseAnswer,
   parseConversation,
   parseConversationDetail,
@@ -61,6 +63,8 @@ export const ROUTES = {
   conversations: '/conversations',
   conversation: (id: string) => `/conversations/${encodeURIComponent(id)}`,
   conversationWorkflow: (id: string) => `/conversations/${encodeURIComponent(id)}/workflow`,
+  connectors: '/connectors',
+  connectorCredentials: (name: string) => `/connectors/${encodeURIComponent(name)}/credentials`,
   /** An action a connector proposed: read it, confirm it or cancel it. */
   action: (id: string) => `/actions/${encodeURIComponent(id)}`,
   actionConfirm: (id: string) => `/actions/${encodeURIComponent(id)}/confirm`,
@@ -172,6 +176,9 @@ const BACKEND_CODES: Record<string, ApiErrorCode> = {
   auth_unavailable: 'auth_unavailable',
   storage_unavailable: 'storage_unavailable',
   workflow_not_found: 'workflow_not_found',
+  connector_not_found: 'not_found',
+  connector_rejected_credentials: 'connector_rejected_credentials',
+  connector_unavailable: 'connector_unavailable',
   action_not_found: 'not_found',
   action_not_pending: 'action_not_pending',
   conversation_not_found: 'not_found',
@@ -636,6 +643,19 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
     },
 
     leaveWorkflow: (id, signal) => call('DELETE', ROUTES.conversationWorkflow(id), nothing, { signal }),
+
+    async listConnectors(signal) {
+      try {
+        return await call('GET', ROUTES.connectors, parseConnectors, { signal });
+      } catch (error) {
+        // A backend from before connectors has no such route: it offers none.
+        if (error instanceof AssistantApiError && (error.status === 404 || error.status === 405)) return [];
+        throw error;
+      }
+    },
+    connect: (name, credentials, signal) =>
+      call('PUT', ROUTES.connectorCredentials(name), parseConnector, { body: { credentials }, signal }),
+    disconnect: (name, signal) => call('DELETE', ROUTES.connectorCredentials(name), nothing, { signal }),
 
     getAction: (id, signal) => call('GET', ROUTES.action(id), parseAction, { signal }),
     // Confirming waits while the service does the work, which for a list of issues is one request each.

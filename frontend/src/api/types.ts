@@ -57,6 +57,30 @@ export interface WorkflowState {
   done: boolean;
 }
 
+/** One value a connector needs from the user to connect, such as a site address or a token. */
+export interface ConnectorField {
+  /** The key in the request. */
+  name: string;
+  label: string;
+  /** Shown as a password field. The backend never returns a secret. */
+  secret: boolean;
+}
+
+/** An outside service the assistant can use for the signed-in user, and whether they have connected it. */
+export interface Connector {
+  /** Used in paths: "jira". */
+  name: string;
+  title: string;
+  connected: boolean;
+  /** How the service names the connected account, for display. */
+  account: string | null;
+  connected_at: string | null;
+  fields: ConnectorField[];
+}
+
+/** The longest value the backend accepts for one field. */
+export const MAX_CREDENTIAL_CHARS = 1000;
+
 /** Something read from a connected service, such as Jira, to write an answer. The summary is the server's. */
 export interface ConnectorRead {
   connector: string;
@@ -161,6 +185,10 @@ export type ApiErrorCode =
   | 'not_found'
   /** The workflow named does not exist, or workflows are switched off on the server. */
   | 'workflow_not_found'
+  /** The service refused the credentials given. Nothing was stored. */
+  | 'connector_rejected_credentials'
+  /** The service could not be reached, or did not answer in time. */
+  | 'connector_unavailable'
   /** The action has already been confirmed or cancelled, or has expired. */
   | 'action_not_pending'
   | 'question_in_progress'
@@ -412,6 +440,16 @@ export interface WorkspaceClient extends AssistantClient {
   listWorkflows(signal?: AbortSignal): Promise<Workflow[]>;
   /** Leave the workflow in progress in a conversation. Nothing is added to the thread. Safe when there is none. */
   leaveWorkflow(conversationId: string, signal?: AbortSignal): Promise<void>;
+
+  /** The connectors switched on, with this user's state. Empty when the server has none. */
+  listConnectors(signal?: AbortSignal): Promise<Connector[]>;
+  /**
+   * Connect with the values for the connector's fields. The backend checks
+   * them with the service before storing them, and replaces any stored before.
+   */
+  connect(name: string, credentials: Record<string, string>, signal?: AbortSignal): Promise<Connector>;
+  /** Forget this user's credentials. Nothing is changed in the service. Safe when there were none. */
+  disconnect(name: string, signal?: AbortSignal): Promise<void>;
 
   /** A proposed action as it stands now. */
   getAction(id: string, signal?: AbortSignal): Promise<ConnectorAction>;
