@@ -104,6 +104,9 @@ export function useAssistant(client: AssistantClient, resume?: ConversationDetai
    * conversation says where it stands; after that each answer does.
    */
   const [workflow, setWorkflow] = useState<WorkflowState | null>(resume?.workflow ?? null);
+  const [leaveError, setLeaveError] = useState<AssistantApiError | null>(null);
+  /** Rises with every question asked, so that a slow "leave" can tell the conversation has moved on. */
+  const turn = useRef(0);
 
   const ask = useCallback(
     async (rawQuestion: string, start?: Workflow) => {
@@ -117,7 +120,8 @@ export function useAssistant(client: AssistantClient, resume?: ConversationDetai
 
       setView({ status: 'loading', question, progress: null });
       setRating({ status: 'idle' });
-
+      turn.current += 1;
+      setLeaveError(null);
       try {
         let answer: AssistantAnswer;
 
@@ -229,21 +233,32 @@ export function useAssistant(client: AssistantClient, resume?: ConversationDetai
   );
 
   /**
-   * Leave the workflow in progress. The strip goes at once; if the backend
-   * could not be told, it comes back with the reason, since the next message
-   * would still be read as a reply.
+   * Leave the workflow in progress. The strip goes at once. If the request
+   * fails, the conversation is asked where it stands: a request that timed
+   * out may still have been carried out. Only if the workflow is still in
+   * progress does the strip come back, with the reason, since the next
+   * message would then be read as a reply.
    */
-  const [leaveError, setLeaveError] = useState<AssistantApiError | null>(null);
   const leaveWorkflow = useCallback(async () => {
     const id = conversationId.current;
     const was = workflow;
     if (!isWorkspace(client) || id === null || was === null) return;
+    const asked = turn.current;
     setLeaveError(null);
     setWorkflow(null);
     try {
       await client.leaveWorkflow(id);
     } catch (error) {
-      setWorkflow((now) => now ?? was);
+      let still: WorkflowState | null = was;
+      try {
+        const stands = (await client.getConversation(id)).workflow;
+        if (stands !== undefined) still = stands;
+      } catch {
+        // Not known: assume it is still in progress, which is the safe reading.
+      }
+      // A question asked meanwhile has its own answer to say where things stand.
+      if (turn.current !== asked || conversationId.current !== id || still === null) return;
+      setWorkflow(still);
       setLeaveError(toApiError(error));
     }
   }, [client, workflow]);

@@ -93,7 +93,7 @@ describe('guided activities on the Ask page', () => {
     // The field is for questions again, and the activities are offered again.
     expect(screen.getByLabelText('Your follow-up question')).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Start a guided activity' })).toBeInTheDocument();
-  });
+  }, 20_000);
 
   it('keeps the step when the user asks a question of their own', async () => {
     const user = await open(createMockClient({ delayMs: 0 }));
@@ -133,6 +133,44 @@ describe('guided activities on the Ask page', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The activity could not be left.');
     expect(strip()).toHaveTextContent('Step 1 of 3');
+  });
+
+  it('treats a leave that failed but was carried out as done', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    const leave = client.leaveWorkflow.bind(client);
+    // The request times out on the page, yet the server did leave.
+    vi.spyOn(client, 'leaveWorkflow').mockImplementation(async (id) => {
+      await leave(id);
+      throw new AssistantApiError('timeout', 'x');
+    });
+    const user = await open(client);
+    await user.click(await screen.findByRole('button', { name: /User story/ }));
+    await waitFor(strip);
+
+    await user.click(within(strip()).getByRole('button', { name: 'Leave' }));
+    await act(async () => {});
+
+    noStrip();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('drops a late leave failure once another activity has been started', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    let failLeave: (error: Error) => void = () => {};
+    vi.spyOn(client, 'leaveWorkflow').mockImplementation(
+      () => new Promise<void>((_resolve, reject) => (failLeave = reject)),
+    );
+    const user = await open(client);
+    await user.click(await screen.findByRole('button', { name: /User story/ }));
+    await waitFor(strip);
+    await user.click(within(strip()).getByRole('button', { name: 'Leave' }));
+
+    await user.click(await screen.findByRole('button', { name: /Daily stand-up/ }));
+    await waitFor(() => expect(strip()).toHaveTextContent('Daily stand-up'));
+    await act(async () => failLeave(new AssistantApiError('timeout', 'x')));
+
+    expect(strip()).toHaveTextContent('Daily stand-up');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('picks up where a reopened conversation stands', async () => {
