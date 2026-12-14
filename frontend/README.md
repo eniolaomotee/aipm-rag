@@ -67,6 +67,18 @@ The Ask page offers the guided workflows the backend lists (`GET /workflows`), s
 
 In mock mode `src/api/mock/scrum.ts` plays the same five workflows in the same shapes, with fixed wording where the backend has a model write. It takes a message ending in a question mark as a question of the user's own. It creates nothing in Jira.
 
+### Schedule and critical path
+
+One activity, "Schedule and critical path", ends with a schedule the server computes (`docs/api.md`, "Schedules and the critical path"). The page draws it under that answer as a Gantt chart (`src/components/Gantt.tsx`):
+
+- the start, the finish and the length in working days, and the critical path as a chain of task names;
+- one row per task with its dates, how far it can slip, what it waits for, and a bar on an axis of working days labelled by week;
+- critical tasks in violet **and** tagged "Critical" in words; the others in blue with a hatched tail for the room they have to slip.
+
+The chart is a table, so it reads the same without the bars, and it scrolls sideways inside its own frame on a narrow screen. A schedule whose figures do not hold together is not drawn; the answer's text, which says the same in words, is still shown. A reopened conversation draws the chart again from the stored answer.
+
+The page does not yet let a task be edited (`POST /schedules`). The mock schedules what it can read from replies such as "Design, 4 days" and "Build after Design", and a sample project otherwise (`src/api/mock/schedule.ts`).
+
 ## Actions that need confirming
 
 When the signed-in user has connected a service such as Jira, the backend may answer a request like "create these backlog items in Jira project DEMO" with a *proposed action* (`docs/api.md`, "Connectors and actions"). The page shows it as a card under the answer:

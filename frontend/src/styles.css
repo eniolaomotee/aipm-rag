@@ -3563,3 +3563,269 @@ button.cite[aria-expanded='true'] .cite__n {
 .connection__problem {
   color: var(--error);
 }
+
+/* --- Gantt chart: a schedule as a table with a bar per task -------------------------- */
+
+.gantt {
+  --gantt-critical: #5b2bb5;
+  --gantt-other: #0b8fc4;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  /* Wider than the reading measure: a chart needs the room. */
+  width: 100%;
+  max-width: 56rem;
+  min-width: 0;
+  padding: var(--space-lg);
+  border: 1px solid var(--rule);
+  border-radius: 1rem;
+  background: var(--paper-raised);
+  box-shadow: var(--lift);
+  animation: rise 400ms var(--ease-expo) both;
+}
+
+.gantt__title {
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+
+.gantt__figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-xl, 2rem);
+}
+
+.gantt__figures dt,
+.gantt__path-label {
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.gantt__figures dd {
+  margin: 0;
+  font-weight: 650;
+}
+
+.gantt__path ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: var(--space-xs) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gantt__path li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-weight: 650;
+}
+
+.gantt__path li + li::before {
+  content: '→';
+  color: var(--ink-soft);
+  font-weight: 400;
+}
+
+.gantt__path-note,
+.gantt__note {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.gantt__scroll {
+  /* Contains the table's visually hidden caption, which would otherwise widen the page. */
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: 0.5rem;
+}
+
+.gantt__scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.gantt__table {
+  width: 100%;
+  min-width: 36rem;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.gantt__table th,
+.gantt__table td {
+  padding: var(--space-sm) var(--space-sm) var(--space-sm) 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: middle;
+  font-weight: 400;
+}
+
+.gantt__table thead th {
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.gantt__table th:nth-child(1) {
+  width: 12.5rem;
+}
+
+.gantt__table th:nth-child(2) {
+  width: 7.5rem;
+}
+
+.gantt__table th:nth-child(3) {
+  width: 4.5rem;
+}
+
+.gantt__name {
+  display: inline;
+  margin-right: var(--space-xs);
+  color: var(--ink);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.gantt__tag {
+  display: inline-block;
+  padding: 0 0.5rem;
+  border-radius: 999px;
+  background: var(--accent-wash);
+  color: var(--accent-strong);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  vertical-align: 0.0625rem;
+}
+
+.gantt__after,
+.gantt__days {
+  display: block;
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+}
+
+.gantt__dates,
+.gantt__slip {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.gantt__table .gantt__axis-cell,
+.gantt__table .gantt__chart-cell {
+  padding-right: 0;
+}
+
+.gantt__axis {
+  position: relative;
+  height: 1.25rem;
+}
+
+.gantt__axis span {
+  position: absolute;
+  bottom: 0;
+  padding-left: 0.25rem;
+  border-left: 1px solid var(--rule-strong, var(--rule));
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.gantt__track {
+  position: relative;
+  height: 1.5rem;
+  /* A faint line at the start of each working week, in step with the axis. */
+  background-image: linear-gradient(to right, var(--rule) 1px, transparent 1px);
+  background-size: calc(100% / var(--weeks)) 100%;
+}
+
+.gantt__bar,
+.gantt__slack {
+  position: absolute;
+  top: 0.25rem;
+  height: 1rem;
+}
+
+.gantt__bar {
+  min-width: 4px;
+  border-radius: 4px;
+  background: var(--gantt-other);
+  /* A sliver of the surface between a bar and whatever follows it. */
+  box-shadow: 0 0 0 1px var(--paper-raised);
+}
+
+.gantt__bar--critical {
+  background: var(--gantt-critical);
+}
+
+.gantt__slack {
+  border-radius: 0 4px 4px 0;
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--gantt-other) 38%, transparent) 0 3px,
+    color-mix(in oklch, var(--gantt-other) 12%, transparent) 3px 6px
+  );
+}
+
+.gantt__row:hover .gantt__track {
+  background-color: var(--accent-wash);
+}
+
+.gantt__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-lg);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+.gantt__legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.gantt__swatch {
+  width: 1.5rem;
+  height: 0.75rem;
+  border-radius: 3px;
+  background: var(--gantt-other);
+}
+
+.gantt__swatch--critical {
+  background: var(--gantt-critical);
+}
+
+.gantt__swatch--slack {
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--gantt-other) 38%, transparent) 0 3px,
+    color-mix(in oklch, var(--gantt-other) 12%, transparent) 3px 6px
+  );
+}
+
+@media (forced-colors: active) {
+  .gantt__bar {
+    background: CanvasText;
+  }
+
+  .gantt__bar--critical {
+    background: Highlight;
+  }
+
+  .gantt__slack {
+    border: 1px solid CanvasText;
+    background: none;
+  }
+}

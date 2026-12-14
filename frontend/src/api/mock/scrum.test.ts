@@ -16,7 +16,7 @@ async function started(name: string) {
 }
 
 describe('the mock’s guided workflows', () => {
-  it('lists the five workflows of the contract, and none when they are off', async () => {
+  it('lists the workflows of the contract, and none when they are off', async () => {
     const listed = await createMockClient({ delayMs: 0 }).listWorkflows();
     expect(listed.map((workflow) => [workflow.name, workflow.steps])).toEqual([
       ['sprint_planning', 4],
@@ -24,6 +24,7 @@ describe('the mock’s guided workflows', () => {
       ['sprint_review', 3],
       ['sprint_retrospective', 3],
       ['user_story', 3],
+      ['project_schedule', 3],
     ]);
     // What the mock sends is what the page's parser accepts.
     expect(parseWorkflows({ workflows: listed })).toEqual(listed);

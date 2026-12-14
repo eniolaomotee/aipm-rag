@@ -3,6 +3,7 @@ import type { RatingState } from '../hooks/useAssistant';
 import { plural } from '../lib/format';
 import { ActionCard, ConnectorReads, type ActionClient } from './ActionCard';
 import { AnswerActions } from './AnswerActions';
+import { Gantt } from './Gantt';
 import { Icon } from './Icon';
 import { Sources } from './Sources';
 import { AssistantLabel } from './Speaker';
@@ -76,6 +77,8 @@ export function AnswerView({
             <span>{answer.limitation}</span>
           </p>
         )}
+
+        {answer.schedule && <Gantt schedule={answer.schedule} />}
 
         {/* An answer about the user's own tools: it says what was read, and is not a checked document answer. */}
         {answer.connector_reads && <ConnectorReads reads={answer.connector_reads} />}
