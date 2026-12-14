@@ -250,7 +250,9 @@ def test_a_conversation_is_read_with_its_messages_oldest_first(http, app_session
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"id", "title", "created_at", "updated_at", "message_count", "messages"}
+    # `workflow` says where it stands in a guided workflow: null in none.
+    assert set(body) == {"id", "title", "created_at", "updated_at", "message_count", "messages", "workflow"}
+    assert body["workflow"] is None
     assert body["message_count"] == 4
 
     messages = body["messages"]

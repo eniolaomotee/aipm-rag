@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from aipm_rag.api_queue import QuestionInProgress
 from aipm_rag.app_models import TITLE_MAX_LENGTH
+from aipm_rag.workflows import state_of
 from aipm_rag.app_store import (
     ConversationNotFound,
     StoredConversation,
@@ -26,6 +27,7 @@ from aipm_rag.app_store import (
     create_conversation,
     delete_conversation,
     get_conversation,
+    leave_workflow,
     list_conversations,
     remember_user,
 )
@@ -149,7 +151,24 @@ def register(app: FastAPI) -> None:
         identifier = conversation_id_of(conversation_id)
         user = current_user(request)
 
-        return conversation_body(get_conversation(request.app.state.storage, user.id, identifier))
+        conversation = get_conversation(request.app.state.storage, user.id, identifier)
+        # Where it stands in a guided workflow: the only statement of that.
+        state = state_of(conversation.messages) if request.app.state.workflows else None
+
+        return {**conversation_body(conversation), "workflow": state.public() if state else None}
+
+
+    @app.delete("/conversations/{conversation_id}/workflow", status_code=204)
+    def leave(conversation_id: str, request: Request):
+        """Leave the guided workflow the conversation is in. The same
+        answer when it is in none."""
+
+        identifier = conversation_id_of(conversation_id)
+        user = current_user(request)
+
+        leave_workflow(request.app.state.storage, user.id, identifier)
+
+        return Response(status_code=204)
 
 
     @app.delete("/conversations/{conversation_id}", status_code=204)

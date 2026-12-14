@@ -37,7 +37,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -60,6 +60,21 @@ from aipm_rag.api_connectors import ConnectorResult, ConnectorSetup, connector_c
 from aipm_rag.connector_answer import ConnectorTurnFailed, connector_turn
 from aipm_rag.api_connectors import register as register_connectors
 from aipm_rag.api_conversations import register as register_conversations
+from aipm_rag.workflows import (
+    LEAVE,
+    State as WorkflowState,
+    Workflow,
+    WorkflowAnswer,
+    WorkflowConfigurationError,
+    WorkflowNotFound,
+    WorkflowResultFailed,
+    catalogue as workflow_catalogue,
+    enabled as workflows_enabled,
+    find as find_workflow,
+    first_question,
+    reply_to,
+    state_of,
+)
 from aipm_rag.api_feedback import register as register_feedback
 from aipm_rag.api_library import register as register_library
 from aipm_rag.api_queue import Busy, QuestionInProgress, QuestionQueue, RateLimited
@@ -68,6 +83,7 @@ from aipm_rag.api_progress import (
     KEEPALIVE,
     KEEPALIVE_S,
     SEARCHING,
+    WRITING,
     ProgressClient,
     first_token_client,
     sse,
@@ -164,6 +180,16 @@ class AskRequest(BaseModel):
     # One of the caller's conversations. The question is answered as its
     # next turn and stored in it.
     conversation_id: str | None = None
+    # A guided workflow's name starts it in the conversation; "none" leaves
+    # the one in progress.
+    workflow: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def _a_workflow_lives_in_a_conversation(self):
+        if self.workflow not in (None, LEAVE) and self.conversation_id is None:
+            raise ValueError("workflow: starting one needs a conversation_id")
+
+        return self
 
 
 class SourceResponse(BaseModel):
@@ -253,6 +279,7 @@ _FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
      "The service refused these credentials. Nothing was stored."),
     (ConnectorUnavailable, 503, "connector_unavailable",
      "The service could not be reached right now. Nothing was stored."),
+    (WorkflowNotFound, 404, "workflow_not_found", "No such workflow."),
     (ActionNotFound, 404, "action_not_found", "No such action."),
     (ActionNotPending, 409, "action_not_pending",
      "This action has already been confirmed, cancelled or has expired."),
@@ -532,6 +559,7 @@ def create_app(
     auth: Authenticator | None = None,
     email: EmailSender | None = None,
     connectors: ConnectorSetup | None = None,
+    workflows: bool | None = None,
 ) -> FastAPI:
     """The API as an ASGI application.
 
@@ -608,6 +636,12 @@ def create_app(
         except ConnectorConfigurationError as error:
             raise AssistantConfigurationError(str(error)) from error
 
+    if workflows is None:
+        try:
+            workflows = workflows_enabled()
+        except WorkflowConfigurationError as error:
+            raise AssistantConfigurationError(str(error)) from error
+
     if connectors.on:
         logger.warning(
             "Connectors are on (%s): users may connect outside services; a write runs only "
@@ -628,13 +662,45 @@ def create_app(
     metrics = Metrics()
 
     def answered(context, steps: StepTimes, body, turns, conversation_id, config, model, on_read=None,
-                 documents_model=None):
-        """-> (result, retrieval_query). For a user connected to a connector,
-        the model may first read from it, or propose a write; otherwise, and
-        whenever it leaves the question to the documents, exactly the
-        ordinary answer, from `documents_model` when one is given."""
+                 documents_model=None, flow=None, on_stage=None):
+        """-> (result, retrieval_query, waiting). For a user connected to a
+        connector, the model may first read from it, or propose a write;
+        otherwise, and whenever it leaves the question to the documents,
+        exactly the ordinary answer, from `documents_model` when one is given.
+
+        `flow` is a workflow to start, or the one the conversation is in. A
+        workflow's own answer is returned at once. If the user asked a
+        question of their own instead of replying, it is answered as above
+        and `waiting` is the workflow, still where it was."""
 
         searches = app.state.searches
+        waiting = None
+
+        if isinstance(flow, Workflow):
+            return first_question(flow), body.question, None
+
+        if isinstance(flow, WorkflowState):
+            if on_stage is not None:
+                on_stage(WRITING)
+
+            began = time.monotonic()
+
+            try:
+                own = reply_to(flow, body.question.strip(), model or default_client(config), config)
+            except GenerationUnavailable as error:
+                raise ModelUnavailableError(str(error)) from error
+            except WorkflowResultFailed as error:
+                raise InvalidGenerationOutputError(str(error)) from error
+            finally:
+                steps.answering_ms += (time.monotonic() - began) * 1000
+
+            if own is not None:
+                return own, body.question, None
+
+            waiting = flow.public()
+
+            if on_stage is not None:
+                on_stage(SEARCHING)
 
         if context is not None:
             began = time.monotonic()
@@ -659,12 +725,12 @@ def create_app(
                         app.state.storage, context.user.id, outcome.proposed, conversation_id=conversation_id
                     )
 
-                return ConnectorResult(outcome, action), body.question
+                return ConnectorResult(outcome, action), body.question, waiting
 
-        return answered_timed(
+        return (*answered_timed(
             steps, searches, body.question, turns, searches, body.k, config=config,
             client=documents_model or model,
-        )
+        ), waiting)
 
     def connector_payload(context, result, payload):
         """Link a proposed action to the answer stored for it."""
@@ -776,6 +842,7 @@ def create_app(
     app.state.storage = storage
     app.state.keepalive_s = KEEPALIVE_S
     app.state.questions = questions
+    app.state.workflows = workflows
     app.state.asker = asker
 
     if pipeline is not None:
@@ -888,12 +955,21 @@ def create_app(
     }
 
     def prepare(body: AskRequest, request: Request):
-        """Whose conversation the question continues and what was said in
-        it. Before a slot is taken: someone else's is refused without the
+        """Whose conversation the question continues, what was said in it
+        and the workflow it starts or is in. Before a slot is taken: someone else's is refused without the
         model being touched."""
 
+        start = None
+
+        if body.workflow not in (None, LEAVE):
+            # Refused before anything else: off, or no such workflow.
+            if not workflows:
+                raise WorkflowNotFound()
+
+            start = find_workflow(body.workflow)
+
         if body.conversation_id is None:
-            return None, None, []
+            return None, None, [], None
 
         conversation_id = as_uuid(body.conversation_id)
 
@@ -902,10 +978,18 @@ def create_app(
 
         storage = request.app.state.storage
         user = remember_user(storage, request.state.principal.identity)
+        conversation = get_conversation(storage, user.id, conversation_id)
+        # A workflow to start, the one the conversation is in, or None:
+        # also None when the request leaves it, or workflows are off.
+        flow = start
 
-        return conversation_id, user, earlier_turns(get_conversation(storage, user.id, conversation_id))
+        if flow is None and workflows and body.workflow != LEAVE:
+            flow = state_of(conversation.messages)
 
-    def complete(body: AskRequest, storage, conversation_id, user, result, retrieval_query, kept_as=None) -> dict:
+        return conversation_id, user, earlier_turns(conversation), flow
+
+    def complete(body: AskRequest, storage, conversation_id, user, result, retrieval_query, kept_as=None,
+                 waiting=None) -> dict:
         """The response body, stored first when the question continues a
         conversation. If it cannot be stored it is not returned, so the page
         and the conversation never differ."""
@@ -916,6 +1000,8 @@ def create_app(
                 "conversation_id": str(conversation_id) if conversation_id else None,
                 "message_id": str(message_id) if message_id else None,
                 "retrieval_query": retrieval_query,
+                # An ordinary answer given while a workflow waits says so.
+                **({"workflow": waiting} if waiting is not None else {}),
             }
 
         if conversation_id is None:
@@ -993,7 +1079,7 @@ def create_app(
         steps = StepTimes()
 
         try:
-            conversation_id, user, turns = prepare(body, request)
+            conversation_id, user, turns, flow = prepare(body, request)
             # A question that would be refused anyway is refused before it
             # takes a place or counts towards the asker's limit.
             check_before_answering(body.question, request.app.state.searches, settings)
@@ -1002,8 +1088,12 @@ def create_app(
             # An identical first question answered before is answered from
             # what was kept: no place in the queue, no search, no model. Not
             # for a connected user: their answer can depend on their own data.
-            kept_as, result = kept_answer(body, turns, request) if context is None else (None, None)
+            # Nor for a workflow's turn: it is not an answer to keep.
+            kept_as, result = (
+                kept_answer(body, turns, request) if context is None and flow is None else (None, None)
+            )
             from_cache = result is not None
+            waiting_flow = None
 
             if from_cache:
                 retrieval_query = body.question
@@ -1019,8 +1109,8 @@ def create_app(
                     # With no earlier turns this is `answer(question, ...)` and
                     # nothing more. With some, the question is first rewritten
                     # to stand on its own; the answer never sees the history.
-                    result, retrieval_query = answered(
-                        context, steps, body, turns, conversation_id, settings, client
+                    result, retrieval_query, waiting_flow = answered(
+                        context, steps, body, turns, conversation_id, settings, client, flow=flow
                     )
                 finally:
                     ticket.release()
@@ -1030,7 +1120,7 @@ def create_app(
 
             payload = connector_payload(context, result, complete(
                 body, request.app.state.storage, conversation_id, user, result, retrieval_query,
-                kept_as=kept_as,
+                kept_as=kept_as, waiting=waiting_flow,
             ))
         except Exception as error:
             status, code, message = log_failure("ask", request_id, body, started, error)
@@ -1043,9 +1133,9 @@ def create_app(
             cache="off" if kept_as is None else "hit" if from_cache else "miss", steps=steps,
         )
 
-        if isinstance(result, ConnectorResult):
-            # Its two extra fields are not in AskResponse, which lists the
-            # shape of an answer when no connector is used.
+        if isinstance(result, (ConnectorResult, WorkflowAnswer)) or "workflow" in payload:
+            # Their extra fields are not in AskResponse, which lists the
+            # shape of an answer when no connector or workflow is used.
             return JSONResponse(payload)
 
         return payload
@@ -1076,11 +1166,13 @@ def create_app(
         # Everything that refuses a question is checked before the stream
         # starts, and answered with an ordinary JSON error.
         try:
-            conversation_id, user, turns = prepare(body, request)
+            conversation_id, user, turns, flow = prepare(body, request)
             checked = check_before_answering(body.question, searches, settings)
             context = connector_context(connectors, request, user)
 
-            kept_as, kept = kept_answer(body, turns, request) if context is None else (None, None)
+            kept_as, kept = (
+                kept_answer(body, turns, request) if context is None and flow is None else (None, None)
+            )
 
             if kept is not None:
                 # Answered before: the stream is the search stage and the
@@ -1140,17 +1232,20 @@ def create_app(
                         return
 
                     steps.queue_ms = (time.monotonic() - waiting) * 1000
-                    events.put(sse("stage", {"stage": SEARCHING, "attempt": 1}))
-
                     def report(stage, attempt=1):
                         events.put(sse("stage", {"stage": stage, "attempt": attempt}))
 
+                    if flow is None:
+                        # A workflow's turn searches nothing; it reports its own stage.
+                        report(SEARCHING)
+
                     # The connector step uses the plain model: its calls are not
                     # stages of writing an answer from the documents.
-                    result, retrieval_query = answered(
+                    result, retrieval_query, waiting_flow = answered(
                         context, steps, body, turns, conversation_id, checked, model,
                         on_read=lambda: report(USING_CONNECTOR),
                         documents_model=ProgressClient(model, report),
+                        flow=flow, on_stage=report,
                     )
                 finally:
                     ticket.release()
@@ -1159,7 +1254,8 @@ def create_app(
                     AnswerCache(storage, cache_ttl_s).put(kept_as, result)
 
                 payload = connector_payload(context, result, complete(
-                    body, storage, conversation_id, user, result, retrieval_query, kept_as=kept_as
+                    body, storage, conversation_id, user, result, retrieval_query, kept_as=kept_as,
+                    waiting=waiting_flow,
                 ))
             except Exception as error:
                 status, code, message = log_failure("ask_events", request_id, body, started, error)
@@ -1227,6 +1323,13 @@ def create_app(
     app.state.metrics = metrics
     register_metrics(app, metrics, questions, answer_cache)
     register_conversations(app)
+
+    @app.get("/workflows")
+    def list_workflows():
+        """The guided workflows a conversation can start. Empty when they
+        are switched off."""
+
+        return {"workflows": workflow_catalogue() if workflows else []}
     register_feedback(app)
     register_library(app)
     shared = shared_state()

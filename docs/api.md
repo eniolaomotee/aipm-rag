@@ -44,6 +44,7 @@ Settings, in addition to those of [the assistant](assistant.md#ollama) and [the 
 | `AIPM_API_CORS_ORIGINS` | none | Comma-separated origins a browser may call from, for example `http://localhost:5173`. |
 | `AIPM_CONNECTORS` | none | **Planned.** Comma-separated connectors switched on, for example `jira`. None: no connector, and nothing below about connectors applies. See [Connectors and actions](#connectors-and-actions). |
 | `AIPM_CONNECTOR_KEY` | none | **Planned.** The key that encrypts the users' connector credentials. Required when `AIPM_CONNECTORS` names any connector; the server does not start without it. |
+| `AIPM_WORKFLOWS` | `off` | `on` switches on the [guided workflows](#guided-workflows). Off: none is offered and none can be started. Anything but `on` or `off` stops the server from starting. |
 
 ## Contract
 
@@ -455,7 +456,7 @@ Response, status 200. These are the fields of `AssistantAnswer`, unchanged, and 
 
 **Planned, with connectors switched on only:** two more fields, `connector_reads` and `proposed_action`, and a fourth `basis`, `"connectors"`. See [Connectors and actions](#connectors-and-actions). With `AIPM_CONNECTORS` unset the response is exactly as above.
 
-**Planned, with workflows switched on only:** one more request field, `workflow`, one more response field, `workflow`, and a fifth `basis`, `"workflow"`. See [Guided workflows](#guided-workflows).
+**With workflows switched on only:** one more request field, `workflow`, one more response field, `workflow`, and a fifth `basis`, `"workflow"`. See [Guided workflows](#guided-workflows).
 
 #### What an answer is based on
 
@@ -811,7 +812,7 @@ Errors: 404 `action_not_found`; 409 `action_not_pending`; `storage_unavailable`;
 
 ### Guided workflows
 
-**Planned, not built.** Off unless `AIPM_WORKFLOWS=on`; with it unset, every route and response is exactly as described elsewhere in this document, `GET /workflows` returns an empty list, and a request that names a workflow answers 404 `workflow_not_found`.
+**Built** (`src/aipm_rag/workflows.py`, [workflows.md](workflows.md)). Off unless `AIPM_WORKFLOWS=on`; with it unset, every route and response is exactly as described elsewhere in this document, `GET /workflows` returns an empty list, and a request that names a workflow answers 404 `workflow_not_found`.
 
 A guided workflow leads the user through a fixed activity, such as planning a sprint, one question at a time, inside a conversation. The server asks the questions; they are fixed text, the same for everyone. After the last reply the model writes the result (a sprint plan, a user story with acceptance criteria, a summary) from the user's own replies.
 
@@ -961,7 +962,7 @@ Branch on `code`. `message` is fixed text for display or logging, except for `in
 | 404 | `connector_not_found` | **Planned.** No connector by this name is switched on. | No |
 | 422 | `connector_rejected_credentials` | **Planned.** The service refused the credentials. Nothing was stored. | With other credentials |
 | 503 | `connector_unavailable` | **Planned.** The outside service could not be reached or did not answer in time. | Later |
-| 404 | `workflow_not_found` | **Planned.** `workflow` names no workflow, or workflows are off. | No |
+| 404 | `workflow_not_found` | `workflow` names no workflow, or workflows are off. | No |
 | 404 | `action_not_found` | **Planned.** No such action, or it is not this user's. | No |
 | 409 | `action_not_pending` | **Planned.** The action has already been confirmed, cancelled or has expired. | No |
 | 500 | `configuration_error` | A server setting is invalid. | No |
