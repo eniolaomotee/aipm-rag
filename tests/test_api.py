@@ -813,6 +813,7 @@ def test_the_api_has_no_route_that_changes_the_documents(pipeline):
         # stored answer in the application database. Without AIPM_WORKFLOWS
         # the list is empty.
         ("GET", "/workflows"),
+        ("POST", "/schedules"),
         ("DELETE", "/conversations/{conversation_id}/workflow"),
         # The caller's rating of one of their own answers, and, for an admin,
         # every rating. In the application database.

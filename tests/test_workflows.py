@@ -158,6 +158,7 @@ def test_the_list_names_every_workflow_with_what_a_page_needs(serve):
 
     assert [item["name"] for item in listed] == [
         "sprint_planning", "daily_standup", "sprint_review", "sprint_retrospective", "user_story",
+        "project_schedule",
     ]
     for item, workflow in zip(listed, WORKFLOWS, strict=True):
         assert set(item) == {"name", "title", "description", "starter", "steps"}
@@ -727,7 +728,12 @@ def through(http, who=ALICE):
 def test_the_check_script_walks_every_workflow_and_cleans_up(serve, workflow):
     from scripts import workflow_check
 
-    http, _ = serve(*[note()] * len(workflow.questions), {"result": "The result."})
+    # The last call writes the result, or for a schedule reads the task list.
+    last = {"result": "The result."} if workflow.kind == "text" else {
+        "start_date": "2026-01-05", "unclear": [],
+        "tasks": [{"id": "A", "name": "Design", "duration_days": 5, "depends_on": []}],
+    }
+    http, _ = serve(*[note()] * len(workflow.questions), last)
     said = []
 
     assert workflow_check.walk(through(http), workflow.name, said.append) is True
