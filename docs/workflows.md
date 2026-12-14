@@ -27,6 +27,7 @@ A note the model returns in a form that cannot be read is left out and the reply
 | `sprint_review` | Completed work; goal met or not; feedback | A review summary with changes to the backlog |
 | `sprint_retrospective` | Went well; did not go well; what to change | A summary with at most five actions |
 | `user_story` | Who; what; why | The story in one sentence, and three to five acceptance criteria |
+| `project_schedule` | Start date; tasks with durations; which tasks wait for which | A schedule with the critical path, computed by the server. Different from the others: see [schedules.md](schedules.md) |
 
 Adding one is a new `Workflow` in `WORKFLOWS`: a name, a title, a description, a starter, the questions and what the result must contain. Nothing else changes, and `GET /workflows` lists it.
 
@@ -42,12 +43,12 @@ It starts the workflow in a new conversation, sends an example reply to each que
 
 ## Not from the documents
 
-The knowledge database has no material on Scrum: on 14 December 2026 none of its 193 passages mentioned sprint, Scrum, backlog, user story, retrospective, stand-up, Kanban or agile. A workflow therefore searches nothing and cites nothing, and says so:
+A workflow's own turns (the questions, the notes and the result) search nothing and cite nothing, and say so:
 
 - `basis` is `workflow`, never `documents`, and `sources` is empty;
 - anything the model wrote carries a fixed notice, written by the server: "This is built from your own answers and general practice. It does not come from your course documents."
 
-If Scrum material is added to the library, grounding the notes and the result in it is a change to this module and to the contract.
+When this was built the library had no material on Scrum. The Scrum Guide and the Kanban Guide were added to the live library on 14 December 2026 ([ingestion.md](ingestion.md#the-scrum-and-kanban-guides)), so a question the student asks in the middle of a workflow is now answered from them with citations. Grounding the notes and the result themselves in the guides is not built; it would be a change to this module and to the contract.
 
 A question the student asks in the middle ("what is a sprint goal?") is not part of the workflow: it is answered the ordinary way, from the documents with checked citations, or as general guidance when that is switched on, and the workflow waits on the same question.
 
@@ -57,6 +58,7 @@ There is no table for it. Every answer given during a workflow is stored with th
 
 - the conversation is in a workflow when its last answer carries one that is not done and has not been left;
 - the replies so far are the messages that each of the workflow's own answers moved on from, back to the answer that started it.
+- when an answer asked the same question again because a reply could not be used (only `project_schedule` does this), that reply is kept as an attempt: the next reply is read as a correction to it.
 
 Anything that does not add up (a workflow that no longer exists, a step out of range, steps that do not follow one another) is read as "not in a workflow", and the conversation carries on as an ordinary one. Leaving without a question marks the stored copy of the last answer with `left`.
 
