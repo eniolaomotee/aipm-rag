@@ -19,6 +19,8 @@ import {
   type Rating,
   type RatingTotals,
   type Role,
+  type Schedule,
+  type ScheduledTask,
   type Session,
   type Source,
   type Stage,
@@ -137,6 +139,62 @@ export function parseWorkflows(body: unknown): Workflow[] {
   });
 }
 
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function day(record: Record<string, unknown>, key: string): string {
+  const value = record[key];
+  if (typeof value !== 'string' || !DAY.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) {
+    fail(`${key} must be a date`);
+  }
+  return value;
+}
+
+/** A schedule whose figures do not hold together would draw a wrong chart, so it is refused whole. */
+export function parseSchedule(body: unknown): Schedule {
+  if (!isRecord(body)) fail('a schedule is not an object');
+  if (!wholeNumber(body.duration_days, 1)) fail('a schedule must last at least a day');
+  if (!Array.isArray(body.tasks) || body.tasks.length === 0) fail('a schedule must have tasks');
+  const length = body.duration_days;
+  const ids = (value: unknown, what: string): string[] => {
+    if (!Array.isArray(value) || !value.every((id) => typeof id === 'string')) fail(`${what} must be a list of ids`);
+    return value as string[];
+  };
+
+  const tasks: ScheduledTask[] = body.tasks.map((item) => {
+    if (!isRecord(item)) fail('a task is not an object');
+    const { duration_days: days, earliest_start: es, earliest_finish: ef, latest_start: ls, latest_finish: lf, slack_days: slack } = item;
+    if (!wholeNumber(days, 1) || !wholeNumber(es, 1) || !wholeNumber(ef, 1) || !wholeNumber(ls, 1) || !wholeNumber(lf, 1)) {
+      fail('a task has a day that is not a whole number');
+    }
+    if (ef - es + 1 !== days || lf - ls + 1 !== days || ls < es || lf > length) fail('a task does not fit its schedule');
+    if (!wholeNumber(slack, 0) || slack !== ls - es) fail('a task has the wrong slack');
+    if (typeof item.critical !== 'boolean') fail('critical must be true or false');
+    return {
+      id: text(item, 'id'),
+      name: text(item, 'name'),
+      duration_days: days,
+      depends_on: ids(item.depends_on ?? [], 'depends_on'),
+      start_date: day(item, 'start_date'),
+      finish_date: day(item, 'finish_date'),
+      earliest_start: es,
+      earliest_finish: ef,
+      latest_start: ls,
+      latest_finish: lf,
+      slack_days: slack,
+      critical: item.critical,
+    };
+  });
+
+  return {
+    start_date: day(body, 'start_date'),
+    finish_date: day(body, 'finish_date'),
+    duration_days: length,
+    calendar: typeof body.calendar === 'string' ? body.calendar : 'weekdays',
+    critical_path: ids(body.critical_path ?? [], 'critical_path'),
+    tasks,
+  };
+}
+
 export function parseConnector(body: unknown): Connector {
   if (!isRecord(body)) fail('a connector is not an object');
   if (typeof body.connected !== 'boolean') fail('connected must be true or false');
@@ -242,6 +300,14 @@ export function parseAnswer(body: unknown): AssistantAnswer {
     answer.basis = body.basis;
   }
   if (body.workflow !== undefined && body.workflow !== null) answer.workflow = parseWorkflowState(body.workflow);
+  if (body.schedule !== undefined && body.schedule !== null) {
+    // The answer's text says the same in words, so a chart that cannot be drawn is left out, not fatal.
+    try {
+      answer.schedule = parseSchedule(body.schedule);
+    } catch {
+      // No chart.
+    }
+  }
   if (body.connector_reads !== undefined && body.connector_reads !== null) {
     if (!Array.isArray(body.connector_reads)) fail('connector_reads must be a list');
     answer.connector_reads = body.connector_reads.map(parseRead);

@@ -9,7 +9,8 @@
  * The real backend has a model write the notes and the result. The mock
  * writes them from the replies with fixed wording, enough to build the page.
  */
-import type { AssistantAnswer, Workflow, WorkflowState } from '../types';
+import type { AssistantAnswer, Schedule, Workflow, WorkflowState } from '../types';
+import { computeSchedule, describeSchedule, SAMPLE_TASKS, tasksFromReplies } from './schedule';
 
 /** Carried by every workflow answer the model would have written part of. */
 export const WORKFLOW_NOTICE =
@@ -19,6 +20,8 @@ interface Script extends Workflow {
   questions: string[];
   /** The result, written from the replies in the order the questions were asked. */
   result: (replies: string[]) => string;
+  /** For a workflow that ends with a schedule: computed from the replies, and described by `result`. */
+  schedule?: (replies: string[]) => Schedule;
 }
 
 const listed = (label: string, value: string) => `${label}: ${value.trim()}`;
@@ -113,7 +116,31 @@ const SCRIPTS: Script[] = [
     ],
     result: userStory,
   },
+  {
+    name: 'project_schedule',
+    title: 'Schedule and critical path',
+    description: 'Ends with a Gantt chart, the finish date and the critical path.',
+    starter: 'Help me schedule my project.',
+    steps: 3,
+    questions: [
+      'When does the project start? Give a date, for example 2026-01-05.',
+      'List the tasks, one per line, each with how many working days it takes. For example: Design, 4 days.',
+      'Which tasks must wait for others? For example: Build after Design. Write "none" if they can all start at once.',
+    ],
+    result: (replies) => describeSchedule(scheduleFrom(replies)),
+    schedule: scheduleFrom,
+  },
 ];
+
+function scheduleFrom([start, listed, dependencies]: string[]): Schedule {
+  const date = /\d{4}-\d{2}-\d{2}/.exec(start)?.[0] ?? '2026-01-05';
+  try {
+    return computeSchedule(date, tasksFromReplies(listed, dependencies));
+  } catch {
+    // The real backend asks again; the mock falls back to its sample.
+    return computeSchedule(date, structuredClone(SAMPLE_TASKS));
+  }
+}
 
 function userStory(replies: string[]): string {
   const role = replies[0]
@@ -234,5 +261,7 @@ export function replyToWorkflow(run: WorkflowRun, reply: string): { run: Workflo
     next.replies.length >= script.steps
       ? script.result(next.replies)
       : `Noted.\n\n${script.questions[next.replies.length]}`;
-  return { run: next, answer: workflowAnswer(answer, next, true) };
+  const built = workflowAnswer(answer, next, true);
+  if (next.replies.length >= script.steps && script.schedule) built.schedule = script.schedule(next.replies);
+  return { run: next, answer: built };
 }

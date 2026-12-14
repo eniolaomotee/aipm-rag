@@ -33,6 +33,7 @@ describe('guided activities on the Ask page', () => {
       expect.stringContaining('Sprint review'),
       expect.stringContaining('Sprint retrospective'),
       expect.stringContaining('User story'),
+      expect.stringContaining('Schedule and critical path'),
     ]);
     expect(within(offered).getByRole('button', { name: /Sprint planning/ })).toHaveTextContent('4 questions');
   });

@@ -57,6 +57,49 @@ export interface WorkflowState {
   done: boolean;
 }
 
+/** A task as given to the scheduler. */
+export interface ScheduleTask {
+  /** Unique in the list. */
+  id: string;
+  name: string;
+  /** Working days. */
+  duration_days: number;
+  /** The ids of the tasks that must finish before this one starts. */
+  depends_on: string[];
+}
+
+/**
+ * A task as scheduled. Day numbers count working days, the project's first
+ * being 1, and both ends are inclusive: a 3-day task starting on day 1
+ * finishes on day 3.
+ */
+export interface ScheduledTask extends ScheduleTask {
+  start_date: string;
+  finish_date: string;
+  earliest_start: number;
+  earliest_finish: number;
+  latest_start: number;
+  latest_finish: number;
+  /** How many working days it can slip without delaying the project. */
+  slack_days: number;
+  /** True when it cannot slip at all. */
+  critical: boolean;
+}
+
+/** When each task of a project can run and which cannot slip, computed by the server, never by the model. */
+export interface Schedule {
+  start_date: string;
+  finish_date: string;
+  /** Working days from start to finish, inclusive. */
+  duration_days: number;
+  /** "weekdays": Monday to Friday. Holidays are not known. */
+  calendar: string;
+  /** The ids of one longest chain of dependent tasks, in order. */
+  critical_path: string[];
+  /** In an order in which every task comes after those it depends on. */
+  tasks: ScheduledTask[];
+}
+
 /** One value a connector needs from the user to connect, such as a site address or a token. */
 export interface ConnectorField {
   /** The key in the request. */
@@ -128,6 +171,8 @@ export interface AssistantAnswer {
   basis?: AnswerBasis;
   /** Present on every answer given while a guided workflow is in progress, and on the one that ends it. */
   workflow?: WorkflowState;
+  /** The schedule a `project_schedule` workflow ends with, for the chart. */
+  schedule?: Schedule;
   /** What was read from connected services for this answer, in order. */
   connector_reads?: ConnectorRead[];
   /**
