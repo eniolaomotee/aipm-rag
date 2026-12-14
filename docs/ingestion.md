@@ -177,6 +177,24 @@ Then:
 - Running it again stores nothing new: unchanged documents are reported as already stored, and only missing or changed ones are ingested. If a manifest entry's metadata no longer matches what is stored, that document fails with a metadata conflict.
 - The stored `source` is the manifest-relative path, such as `knowledge/guide.docx`, never a path on the machine that ran the script.
 
+## The Scrum and Kanban guides
+
+Two public guides were added to the corpus on 14 December 2026, at the owner's decision, so that questions about Scrum and Kanban are answered from a source and not from the model's general knowledge:
+
+| `document_id` | Document | Pages | Chunks | Licence stated in the document |
+|---|---|---|---|---|
+| `agile/scrum-guide-2020` | The Scrum Guide (2020), Ken Schwaber and Jeff Sutherland, from scrumguides.org | 14 | 23 | Creative Commons Attribution-ShareAlike 4.0 |
+| `agile/kanban-guide-2020` | The Kanban Guide (December 2020), Orderly Disruption Limited and Daniel S. Vacanti, Inc., from kanbanguides.org | 9 | 15 | Creative Commons Attribution-ShareAlike 4.0 in the page footer; its closing note names Attribution 4.0 |
+
+Both are stored unmodified. Their attribution and licence are in the manifest and are shown with every source and in the library list. `REVIEWED_APPROVALS_SHA256` is the fingerprint of the approvals with these two added: 44 approved, 8 held.
+
+**They are in the production database only.** The live site's knowledge database holds 44 documents and 231 chunks. The development machine's `aipm_rag_knowledge` still holds the first 42 and 193, on purpose: `knowledge_questions_v1` records the fingerprint of that corpus, and `scripts/evaluate_knowledge` refuses to run against any other. Two consequences:
+
+- Running `scripts.ingest_corpus` against the development database now adds the two guides there too. Do that only together with a new version of the knowledge dataset, or the knowledge evaluation can no longer be run.
+- Production must not be reloaded from a dump of the development database without ingesting the manifest afterwards, or the guides are lost. Ingesting the manifest into production is safe to repeat: unchanged documents are skipped.
+
+The retrieval evaluations were not re-run with the guides present, so their effect on the existing questions is not measured. On the live site, after adding them, a question about a project charter still cited the charter documents, and questions about the sprint goal, the product backlog and work-in-progress limits cited the guides.
+
 ## After ingesting into a running process
 
 The BM25 index is held in memory. `RetrievalPipeline.retrieve` checks whether the searchable chunks have changed and rebuilds the index when they have, so new documents become searchable on the next question. `RetrievalPipeline.refresh()` forces a rebuild immediately.
