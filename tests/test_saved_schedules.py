@@ -13,7 +13,8 @@ from sqlalchemy import delete, func, select
 
 from aipm_rag.api import create_app
 from aipm_rag.app_models import SavedScheduleDB, UserDB
-from test_app_database import SECRET_PASSWORD, SECRET_USER, unreachable_sessions
+import test_app_database as unreachable
+from test_app_database import unreachable_sessions
 from test_assistant import CONFIG, corpus, pipeline, read_only  # noqa: F401  (fixtures)
 from test_auth import authenticator
 from test_conversations import ALICE, BOB, TIMESTAMP
@@ -21,6 +22,8 @@ from test_schedule import TASKS
 from test_workflows import serve  # noqa: F401
 
 PLAN = {"name": "Capstone plan", "start_date": "2026-01-05", "tasks": TASKS}
+# What an error must never show when the database cannot be reached.
+CONNECTION_WORDS = (unreachable.SECRET_USER, unreachable.SECRET_PASSWORD, "127.0.0.1", "psycopg", "sqlalchemy")
 
 
 def save(http, who=ALICE, **changes):
@@ -305,5 +308,5 @@ def test_when_the_application_database_is_down_the_answer_is_storage_unavailable
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "storage_unavailable"
 
-    for secret in (SECRET_USER, SECRET_PASSWORD, "127.0.0.1", "psycopg", "sqlalchemy"):
-        assert secret not in response.text
+    # Nothing of the connection: not its user, its credentials, its host or its driver.
+    assert not [word for word in CONNECTION_WORDS if word in response.text]
