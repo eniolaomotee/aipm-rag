@@ -27,17 +27,17 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('connected tools on the Account page', () => {
   it('shows nothing when the server has no connectors, or cannot say', async () => {
-    await open(createMockClient({ delayMs: 0, connectors: false }), false);
+    await open(createMockClient({ delayMs: 0, jiraAuth: 'credentials', connectors: false }), false);
     expect(screen.queryByRole('region', { name: 'Connected tools' })).not.toBeInTheDocument();
 
-    const client = createMockClient({ delayMs: 0 });
+    const client = createMockClient({ delayMs: 0, jiraAuth: 'credentials' });
     vi.spyOn(client, 'listConnectors').mockRejectedValue(new AssistantApiError('storage_unavailable', 'x', 503));
     await open(client, false);
     expect(screen.queryByRole('region', { name: 'Connected tools' })).not.toBeInTheDocument();
   });
 
   it('connects with the fields the server lists, keeps the token out of sight, and then forgets what was typed', async () => {
-    const client = createMockClient({ delayMs: 0 });
+    const client = createMockClient({ delayMs: 0, jiraAuth: 'credentials' });
     const connect = vi.spyOn(client, 'connect');
     const user = await open(client);
 
@@ -60,7 +60,7 @@ describe('connected tools on the Account page', () => {
   });
 
   it('asks for every field before sending anything', async () => {
-    const client = createMockClient({ delayMs: 0 });
+    const client = createMockClient({ delayMs: 0, jiraAuth: 'credentials' });
     const connect = vi.spyOn(client, 'connect');
     const user = await open(client);
     await user.click(screen.getByRole('button', { name: 'Connect Jira' }));
@@ -77,7 +77,7 @@ describe('connected tools on the Account page', () => {
     [{ ...GOOD, token: MOCK_REJECTED_TOKEN }, /Jira refused those details.*Nothing was saved/],
     [{ ...GOOD, site: 'https://example.com' }, /not in the form Jira expects/],
   ])('says why a connection was refused and keeps the form', async (values, message) => {
-    const user = await open(createMockClient({ delayMs: 0 }));
+    const user = await open(createMockClient({ delayMs: 0, jiraAuth: 'credentials' }));
     await user.click(screen.getByRole('button', { name: 'Connect Jira' }));
     await fill(user, values);
     await user.click(screen.getByRole('button', { name: 'Connect' }));
@@ -88,7 +88,7 @@ describe('connected tools on the Account page', () => {
   });
 
   it('says how long to wait after too many tries, and when the service cannot be reached', async () => {
-    const client = createMockClient({ delayMs: 0 });
+    const client = createMockClient({ delayMs: 0, jiraAuth: 'credentials' });
     const connect = vi.spyOn(client, 'connect');
     const user = await open(client);
     await user.click(screen.getByRole('button', { name: 'Connect Jira' }));
@@ -104,7 +104,7 @@ describe('connected tools on the Account page', () => {
   });
 
   it('disconnects, and says that nothing changed in the service', async () => {
-    const client = createMockClient({ delayMs: 0, connected: true });
+    const client = createMockClient({ delayMs: 0, jiraAuth: 'credentials', connected: true });
     const user = await open(client);
     expect(screen.getByText('Connected').closest('p')).toHaveTextContent(/^Connected as Ada Student · since /);
 
@@ -116,7 +116,7 @@ describe('connected tools on the Account page', () => {
   });
 
   it('closing the form drops what was typed', async () => {
-    const user = await open(createMockClient({ delayMs: 0 }));
+    const user = await open(createMockClient({ delayMs: 0, jiraAuth: 'credentials' }));
     await user.click(screen.getByRole('button', { name: 'Connect Jira' }));
     await fill(user, GOOD);
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -127,7 +127,7 @@ describe('connected tools on the Account page', () => {
 
 describe('connecting and the assistant', () => {
   it('proposes an action only once the user is connected, and cancels pending ones on disconnect', async () => {
-    const client = createMockClient({ delayMs: 0 });
+    const client = createMockClient({ delayMs: 0, jiraAuth: 'credentials' });
     const ask = 'Create these backlog items in Jira project DEMO';
     const id = (await client.createConversation()).id;
 
@@ -142,7 +142,7 @@ describe('connecting and the assistant', () => {
   });
 
   it('does not show the section on the Ask page', async () => {
-    render(<App client={createMockClient({ delayMs: 0 })} />);
+    render(<App client={createMockClient({ delayMs: 0, jiraAuth: 'credentials' })} />);
     await act(async () => {});
     expect(screen.queryByRole('region', { name: 'Connected tools' })).not.toBeInTheDocument();
   });
@@ -155,7 +155,7 @@ describe('reading connectors from the backend', () => {
   };
 
   it('reads the list and refuses one it cannot use', () => {
-    expect(parseConnectors({ connectors: [jira] })).toEqual([jira]);
+    expect(parseConnectors({ connectors: [jira] })).toMatchObject([jira]);
     expect(parseConnectors({ connectors: [] })).toEqual([]);
     expect(() => parseConnectors({ connectors: [{ ...jira, fields: null }] })).toThrow(AssistantApiError);
     expect(() => parseConnectors({})).toThrow(AssistantApiError);
@@ -177,7 +177,7 @@ describe('reading connectors from the backend', () => {
     }));
     const client = createHttpClient({ baseUrl: 'http://api.test' });
 
-    expect(await client.listConnectors()).toEqual([jira]);
+    expect(await client.listConnectors()).toMatchObject([jira]);
     await expect(client.connect('jira', GOOD)).rejects.toMatchObject({ code: 'connector_rejected_credentials', status: 422 });
     await client.disconnect('jira');
     listStatus = 404;

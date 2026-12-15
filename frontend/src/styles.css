@@ -4548,3 +4548,52 @@ p.plan__problems {
   transform: translateY(0);
   box-shadow: none;
 }
+
+/* --- Coming back from a connected tool's sign-in ---------------------------------------- */
+
+.connection__how {
+  margin-top: var(--space-xs);
+}
+
+.callback__sites {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.callback__site {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--paper-raised);
+  cursor: pointer;
+}
+
+.callback__site:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+
+.callback__site input {
+  margin-top: 0.3rem;
+  accent-color: var(--accent);
+}
+
+.callback__site-name,
+.callback__site-url {
+  display: block;
+}
+
+.callback__site-name {
+  font-weight: 600;
+}
+
+.callback__site-url {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}

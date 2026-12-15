@@ -121,6 +121,34 @@ export interface Connector {
   account: string | null;
   connected_at: string | null;
   fields: ConnectorField[];
+  /**
+   * How the user connects. "oauth": they approve access on the service's own
+   * page and type nothing here. "credentials": they type the `fields`. A server
+   * from before this says nothing, which means "credentials".
+   */
+  auth: 'oauth' | 'credentials';
+  /** For Jira, the site in use. Null when not connected, or when the account has several and none is chosen. */
+  site: ConnectorSite | null;
+}
+
+/** One site of the service that the approved account can reach. */
+export interface ConnectorSite {
+  id: string;
+  name: string;
+  url: string;
+}
+
+/** Where to send the browser for the user to approve access. The page must not build or change the address. */
+export interface ConnectionStart {
+  authorize_url: string;
+  expires_at: string;
+}
+
+/** What the server says once the approval has been handed to it. */
+export interface ConnectionResult {
+  connector: Connector;
+  /** The path given when the connection was started, or null. A path on this site only. */
+  return_to: string | null;
 }
 
 /** The longest value the backend accepts for one field. */
@@ -236,6 +264,14 @@ export type ApiErrorCode =
   | 'connector_rejected_credentials'
   /** The service could not be reached, or did not answer in time. */
   | 'connector_unavailable'
+  /** The approval that came back is unknown, expired, already used or another user's. */
+  | 'oauth_state_invalid'
+  /** This connector is connected through the service's sign-in, not typed details. */
+  | 'connector_uses_oauth'
+  /** This connector is connected with typed details, not the service's sign-in. */
+  | 'connector_uses_credentials'
+  /** The user has not approved access yet. */
+  | 'connector_not_connected'
   /** No such saved schedule, or it is not this user's. */
   | 'saved_schedule_not_found'
   /** The user already has as many saved schedules as are allowed. */
@@ -532,6 +568,17 @@ export interface WorkspaceClient extends AssistantClient {
   connect(name: string, credentials: Record<string, string>, signal?: AbortSignal): Promise<Connector>;
   /** Forget this user's credentials. Nothing is changed in the service. Safe when there were none. */
   disconnect(name: string, signal?: AbortSignal): Promise<void>;
+  /**
+   * Begin connecting through the service's own sign-in. `returnTo` is a path on
+   * this site to come back to afterwards; the server keeps it and hands it back.
+   */
+  startConnection(name: string, returnTo?: string, signal?: AbortSignal): Promise<ConnectionStart>;
+  /** Hand over what the service sent back with the browser. Usable once. */
+  finishConnection(name: string, code: string, state: string, signal?: AbortSignal): Promise<ConnectionResult>;
+  /** The sites the approved account can reach, asked of the service at that moment. */
+  listConnectorSites(name: string, signal?: AbortSignal): Promise<ConnectorSite[]>;
+  /** Use one of those sites. The connector comes back connected. */
+  chooseConnectorSite(name: string, id: string, signal?: AbortSignal): Promise<Connector>;
 
   /**
    * Schedule a task list by the critical path method. The server does the

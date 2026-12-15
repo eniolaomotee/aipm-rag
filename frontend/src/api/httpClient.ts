@@ -6,7 +6,10 @@ import {
   parsePlanDraft,
   parseSavedSchedule,
   parseSavedSchedules,
+  parseConnectionResult,
+  parseConnectionStart,
   parseConnector,
+  parseSites,
   parseConnectors,
   parseAnswer,
   parseConversation,
@@ -75,6 +78,11 @@ export const ROUTES = {
   savedSchedules: '/saved-schedules',
   savedSchedule: (id: string) => `/saved-schedules/${encodeURIComponent(id)}`,
   connectorCredentials: (name: string) => `/connectors/${encodeURIComponent(name)}/credentials`,
+  /** Connecting through the service's own sign-in. */
+  connectorOauthStart: (name: string) => `/connectors/${encodeURIComponent(name)}/oauth/start`,
+  connectorOauthCallback: (name: string) => `/connectors/${encodeURIComponent(name)}/oauth/callback`,
+  connectorSites: (name: string) => `/connectors/${encodeURIComponent(name)}/sites`,
+  connectorSite: (name: string) => `/connectors/${encodeURIComponent(name)}/site`,
   /** An action a connector proposed: read it, confirm it or cancel it. */
   action: (id: string) => `/actions/${encodeURIComponent(id)}`,
   actionConfirm: (id: string) => `/actions/${encodeURIComponent(id)}/confirm`,
@@ -192,6 +200,10 @@ const BACKEND_CODES: Record<string, ApiErrorCode> = {
   connector_not_found: 'not_found',
   connector_rejected_credentials: 'connector_rejected_credentials',
   connector_unavailable: 'connector_unavailable',
+  oauth_state_invalid: 'oauth_state_invalid',
+  connector_uses_oauth: 'connector_uses_oauth',
+  connector_uses_credentials: 'connector_uses_credentials',
+  connector_not_connected: 'connector_not_connected',
   action_not_found: 'not_found',
   action_not_pending: 'action_not_pending',
   conversation_not_found: 'not_found',
@@ -669,6 +681,15 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
     connect: (name, credentials, signal) =>
       call('PUT', ROUTES.connectorCredentials(name), parseConnector, { body: { credentials }, signal }),
     disconnect: (name, signal) => call('DELETE', ROUTES.connectorCredentials(name), nothing, { signal }),
+    startConnection: (name, returnTo, signal) =>
+      call('POST', ROUTES.connectorOauthStart(name), parseConnectionStart, {
+        ...(returnTo ? { body: { return_to: returnTo } } : {}),
+        signal,
+      }),
+    finishConnection: (name, code, state, signal) =>
+      call('POST', ROUTES.connectorOauthCallback(name), parseConnectionResult, { body: { code, state }, signal }),
+    listConnectorSites: (name, signal) => call('GET', ROUTES.connectorSites(name), parseSites, { signal }),
+    chooseConnectorSite: (name, id, signal) => call('PUT', ROUTES.connectorSite(name), parseConnector, { body: { id }, signal }),
 
     computeSchedule: (startDate, tasks, signal, holidays = []) =>
       call('POST', ROUTES.schedules, parseComputedSchedule, {
