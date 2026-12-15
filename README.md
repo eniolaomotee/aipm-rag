@@ -110,6 +110,10 @@ AIPM_LIVE_GEMMA=1 uv run pytest tests/test_live_gemma.py -v -s   # opt-in: needs
 
 The evaluation dataset labels chunks of one specific book by database ID, so the benchmark only reproduces with that book ingested first into an empty database.
 
+## Hermes Agent
+
+Hermes is a local agent beside this API, not part of the Railway deploy. It is installed as a command-line agent against Ollama, limited to a sandbox folder, with no messaging platform connected. The reproducible steps are in [docs/hermes.md](docs/hermes.md).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). `main` is protected: every change is a pull request that passes CI and is approved by the owner, because merging to `main` deploys to the live site.
@@ -139,6 +143,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). `main` is protected: every change is a p
 - [Generation evaluation](docs/generation-evaluation.md)
 - [Follow-up evaluation](docs/followup-evaluation.md)
 - [Connectors (Jira and other outside services)](docs/connectors.md)
+- [Hermes Agent](docs/hermes.md)
 - [Known limitations](docs/known-limitations.md)
 - [Engineering decisions](docs/engineering-decisions.md)
 

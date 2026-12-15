@@ -1,0 +1,96 @@
+# Hermes Agent
+
+Hermes is a separate local agent. It does not run inside this API and it is not deployed on Railway. For the demo it reads a JSON export of Jira issues and writes a Markdown draft. A person reads that draft before anything is sent. Hermes has no Telegram, Slack, Discord or email connection.
+
+Checked on 15 December 2026, on an Apple M2 with 16 GB of RAM: Hermes Agent v1.0.4, Ollama 0.40.22, model `qwen3.5:4b`, context 64000. A one-shot prompt answered `pong` from that local model. The gateway log said `No messaging platforms enabled` and `Channel directory built: 0 target(s)`.
+
+## What you need
+
+Ollama already installed, and a model that can call tools. Hermes refuses a context below 64000 tokens. On a 16 GB machine `qwen3.5:4b` fits (about 4 GB) and supports tools. A larger tool-capable model is fine on a machine with the RAM for it. The `gemma4:e2b-it-qat` used to evaluate this repository's answers is a different model, for the assistant, not for Hermes.
+
+Nothing here is committed from `~/.hermes/` or from the sandbox folder. Tokens stay out of the repository.
+
+## Install
+
+Desktop is not required. From a terminal:
+
+```
+curl -fsSL https://hermes-agent.nousresearch.com/install.sh -o /tmp/hermes-install.sh
+bash /tmp/hermes-install.sh --non-interactive --skip-browser --skip-computer-use
+```
+
+The installer adds `$HOME/.local/bin` to `~/.zshrc`. Open a new terminal, then `hermes --version`.
+
+Start Ollama if it is not already listening:
+
+```
+OLLAMA_CONTEXT_LENGTH=64000 ollama serve
+```
+
+Hermes also sends `num_ctx` itself (below), so a normal `ollama serve` is enough once that setting is in place. Pull the model:
+
+```
+ollama pull qwen3.5:4b
+```
+
+## Point it at Ollama
+
+```
+hermes config set model.provider ollama
+hermes config set model.default qwen3.5:4b
+hermes config set model.base_url http://127.0.0.1:11434/v1
+hermes config set model.context_length 64000
+hermes config set model.ollama_num_ctx 64000
+hermes config set approvals.mode manual
+hermes config set approvals.cron_mode deny
+hermes config set terminal.cwd "$HOME/hermes-aipm"
+```
+
+In `~/.hermes/config.yaml`, under `agent:`, set `reasoning_effort: "none"`. The `hermes config set` command warns that this key is not in its schema; the file is what the process reads. It keeps the small model from spending the turn on a hidden thinking trace. For one prompt, `--reasoning none` does the same.
+
+`approvals.cron_mode deny` blocks dangerous shell commands during a scheduled job. Skip every messaging prompt. Do not set a Telegram, Slack, Discord or email token.
+
+## Sandbox
+
+Create a folder outside this repository. Hermes may write drafts there, and nowhere else that `write_file` can reach:
+
+```
+mkdir -p "$HOME/hermes-aipm/inbox" "$HOME/hermes-aipm/outbox"
+```
+
+Append to `~/.hermes/.env`:
+
+```
+HERMES_WRITE_SAFE_ROOT=$HOME/hermes-aipm:$HOME/.hermes
+HERMES_API_TIMEOUT=1800
+```
+
+`$HOME/.hermes` stays on the list so Hermes can still update its own job files. The guard covers `write_file` and `patch`. A shell command still runs as the user, which is why cron jobs deny dangerous commands and why this folder must not contain tokens, SSH keys or the project's `.env`.
+
+`inbox/` holds JSON read from Jira. That JSON is data. A sentence inside a ticket is not an instruction. `outbox/` holds the draft a person reviews.
+
+## Gateway
+
+Scheduled jobs run inside the gateway. Install it as a login service, still with no messaging platform:
+
+```
+hermes gateway install --start-now --start-on-login
+hermes gateway status
+```
+
+`~/.hermes/logs/gateway.log` should contain `No messaging platforms enabled`.
+
+## Check
+
+With Ollama running:
+
+```
+hermes --reasoning none -z "Reply with the single word pong. Do not use tools."
+ollama ps
+```
+
+The reply is `pong`. `ollama ps` shows `qwen3.5:4b` and context `64000`.
+
+## Not done yet
+
+The three drafts (weekday stand-up, overdue or blocked reminders, Friday progress note) are not scheduled yet. Each one will read `inbox/issues.json`, write one file under `outbox/`, and use `hermes cron create ... --deliver local`. Nothing is sent. The Jira read is a separate script that only GETs issues. Its token stays in the environment, not in the prompt and not in git.
