@@ -796,6 +796,46 @@ No body. A pending action becomes `cancelled`. Status 200, the Action. Cancellin
 
 Errors: 404 `action_not_found`; 409 `action_not_pending`; `storage_unavailable`; and those of sign-in.
 
+#### Slack, Google Calendar and Microsoft Teams
+
+**Planned, not built.** Each is switched on by naming it in `AIPM_CONNECTORS` (`slack`, `google_calendar`, `teams`), like `jira`. They add no route, field, status or code: they are used through the routes above, and every write below is a [proposed action](#action) that runs only when the user confirms it. Each lists its `fields`, the rules checked before the service is called (422 `invalid_request` when broken, and no request is made), what `account` shows, and its operations. For each write, `details` is exactly the arguments shown here.
+
+**Slack** (`slack`). Fields: `token` (a Slack app token, secret). It must start with `xoxb-` or `xoxp-` and hold only letters, digits and hyphens. The server calls only `https://slack.com/api/`, and does not follow a redirect. Connecting checks the token with one read (`auth.test`); `account` is `"<user> in <workspace>"`.
+
+| Operation | Kind | Arguments | Summary written by the server |
+|---|---|---|---|
+| `list_channels` | Read | `limit` (1–100) | `Listed 8 Slack channels` |
+| `read_channel` | Read | `channel` (a channel ID such as `C0123ABCD`), `limit` (1–50) | `Read 20 messages in Slack channel C0123ABCD` |
+| `post_message` | **Write** | `channel`, `text` (1–3,000 characters) | `Post a message of 412 characters to Slack channel C0123ABCD` |
+
+A message is posted as plain text: `&`, `<` and `>` are escaped, so nothing in it becomes a mention, `@channel` or a link, and links are not unfurled. A read keeps at most 500 characters of each message. `result` when done: `{"channel": "C0123ABCD", "ts": "…"}`.
+
+**Google Calendar** (`google_calendar`). Fields: `client_id`, `client_secret` (secret) and `refresh_token` (secret), from an OAuth client the user made in their own Google Cloud project with the scope `https://www.googleapis.com/auth/calendar.events`. `client_id` must end in `.apps.googleusercontent.com`; none of the three may contain a space. The server calls only `https://oauth2.googleapis.com/token` and `https://www.googleapis.com/calendar/v3/`. Connecting exchanges the refresh token and reads the primary calendar; `account` is that calendar's name (usually the account's email). Only the user's primary calendar is used.
+
+| Operation | Kind | Arguments | Summary written by the server |
+|---|---|---|---|
+| `list_events` | Read | `days` (1–31), `limit` (1–50) | `Listed 6 events in the next 7 days` |
+| `create_events` | **Write** | `events`: 1–10 of `{"title": 1–200 characters, "date": "YYYY-MM-DD", "start": "HH:MM", "minutes": 15–480, "description": 0–2,000 characters}` | `Create 2 events in Google Calendar, from 2026-12-16 to 2026-12-17` |
+
+Times are in the calendar's own time zone. An event is created with no guests and no video call, and Google is asked to send no email, so creating one notifies nobody. A read keeps each event's title, start, end and location, cut to 200 characters. `result` when done: `[{"id": "…", "url": "https://www.google.com/calendar/event?eid=…"}, …]`, in the order given. If Google stops part way, the action is `failed` and `result` also lists the events already created, as for Jira.
+
+```json
+{"operation": "create_events",
+ "summary": "Create 1 event in Google Calendar, on 2026-12-16",
+ "details": {"events": [{"title": "Sprint 2 planning", "date": "2026-12-16", "start": "10:00",
+                         "minutes": 60, "description": ""}]}}
+```
+
+**Microsoft Teams** (`teams`). Fields: `webhook` (secret): the address of a "Post to a channel when a webhook request is received" workflow, which the user makes in the Teams channel. It must be an `https` address with no user or password, port 443 or none, and no fragment, whose host ends in `.logic.azure.com` or `.environment.api.powerplatform.com`. The server calls only that address, and does not follow a redirect.
+
+Teams has **no read.** A workflow address can only post, and reading Teams needs an organization admin's consent, which a student account does not have. So, unlike the other connectors, **connecting does not call Teams**: the address is checked against the rule above and stored, and `account` is `"Teams channel workflow"`. An address Teams no longer accepts is found at the first confirmed post, which then fails with `result.code` `connector_rejected_credentials`.
+
+| Operation | Kind | Arguments | Summary written by the server |
+|---|---|---|---|
+| `post_message` | **Write** | `title` (0–200 characters), `text` (1–3,000 characters) | `Post a message of 412 characters to the Teams channel of this workflow` |
+
+The message is sent as an Adaptive Card with the title and the text as plain text blocks. `result` when done: `{"accepted": true}`. Teams answers before the workflow has posted, so `done` means the workflow took the message, not that it is already in the channel.
+
 #### Development connector
 
 `AIPM_CONNECTORS=fake` switches on a connector named `fake`, held in the server's memory, with one read (`list_items`) and one write (`create_items`). Its `fields` are a single `token`, and any non-blank token is accepted. It lets the page and the tests exercise every state without an outside service. The server refuses to start with it when `AIPM_ENV=production`.
@@ -1454,3 +1494,4 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-15 | **Added, at the owner's request: saved schedules (item 13) and holidays (item 14).** Planned, not built. Five new routes under `/saved-schedules` keep a schedule's input in the user's account; two new codes, `saved_schedule_not_found` (404) and `saved_schedule_limit` (409). `POST /schedules` gains the optional request field `holidays`, and a Schedule gains `holidays`, always present once built. **One existing message changes when holidays are built:** the `invalid_schedule` message for an unknown field becomes `Only start_date, tasks and holidays are accepted.` The meaning of `calendar` is reworded; its value stays `"weekdays"`. The `project_schedule` workflow does not ask about holidays: its `schedule.holidays` is always empty. | the contract pull request for saved schedules and holidays |
 | 2026-12-15 | **Added, at the owner's request: draft plans (item 15).** Planned, not built; off unless `AIPM_WORKFLOWS=on`. `POST /schedules/draft` asks the model for a task list from a description, and the server checks and schedules it. It counts as a question for the queue and the limits. No new code: it uses `invalid_schedule`, `not_found`, `invalid_model_output`, `model_unavailable` and the queue's codes. No existing route, shape or code changes. | the contract pull request for draft plans |
 | 2026-12-15 | **Changed, at the owner's request: `GET /documents` is for admins only.** Planned, not built. A student gets 403 `forbidden`; the response for an admin is unchanged. The page already hides the Library from students and does not call the route for them (#229). Sources under an answer are unchanged. Issue #230. |
+| 2026-12-15 | **Added: the Slack, Google Calendar and Microsoft Teams connectors (item 10).** Planned, not built; each off unless named in `AIPM_CONNECTORS`. No new route, field, status or code. Writes (`post_message` for Slack and Teams, `create_events` for Google Calendar) are proposed actions, run only on `POST /actions/{id}/confirm`. One exception to the connector rules, made explicit: Teams has no read, so connecting it checks only the form of the workflow address and does not call Teams. | the contract pull request for Slack, Google Calendar and Teams |
