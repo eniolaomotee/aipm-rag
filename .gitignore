@@ -28,3 +28,6 @@ page_*.png
 # Generation evaluation runs and review packets: they quote the corpus
 data/evaluation/generation_runs/
 data/evaluation/followup_runs/
+
+# The SDK that .railway/railway.ts imports; installed only to run `railway config plan`.
+.railway/node_modules

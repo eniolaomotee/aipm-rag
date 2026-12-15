@@ -1,0 +1,8 @@
+{
+  "name": "aipm-railway-config",
+  "private": true,
+  "description": "The SDK that .railway/railway.ts imports. Used only by `railway config plan` and `apply`.",
+  "dependencies": {
+    "railway": "3.23.1"
+  }
+}
