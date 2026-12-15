@@ -408,6 +408,6 @@ Without a token it checks liveness, that `GET /me` is refused, and the two sign-
 - Answers are shown as plain text. Markdown in an answer is not rendered.
 - History is kept in memory only.
 - **Speaking has never been heard.** The microphone button was tested with a stand-in for the browser's speech recognition and looked at in headless Chrome; nobody has spoken into it. Transcription quality, the language used (the browser's own) and behaviour in Safari are the browser's and are unchecked.
-- **No real draft has been seen on the page.** Against the backend's draft-plan branch the availability check (422 to the empty request) and a 503 `model_unavailable` were seen in a browser; no language model was reachable from that machine, so a draft from the real model has only been read by the page's parser in tests written from `docs/api.md`.
+- **No real draft has been seen on the page.** Against the backend's draft-plan branch the availability check (422 to the empty request) and a 503 `model_unavailable` were seen in a browser; no language model was reachable from that machine, so no draft was produced there. A real response from the hosted model, supplied by the backend session, is kept as a fixture (`src/fixtures/planDraft.ts`) and the page is tested with it.
 - Interface text is English only.
 - Checked by eye in Chrome at desktop and phone widths; not tested in other browsers or with a screen reader.

@@ -6,6 +6,7 @@ import { parsePlanDraft, parseSavedSchedule, parseSavedSchedules } from './api/p
 import { createMockClient } from './api/mock/mockClient';
 import { computeSchedule } from './api/mock/schedule';
 import { AssistantApiError } from './api/types';
+import { REAL_PLAN_DRAFT } from './fixtures/planDraft';
 import { jiraQuestion } from './lib/jiraQuestion';
 import { blankDraft, isWeekend, loadDraft, nextId, readDraft, saveDraft, withHoliday, without } from './lib/scheduleDraft';
 import { SchedulePage } from './pages/SchedulePage';
@@ -834,6 +835,41 @@ describe('a plan drafted from a description', () => {
     expect(parsePlanDraft({ draft: plan.draft, schedule, assumptions: [], notice: 'x', target_days: 'soon' }).target_days).toBeNull();
     expect(() => parsePlanDraft({ schedule, assumptions: [], notice: 'x' })).toThrow();
   });
+});
+
+describe('a draft as the real server sent it', () => {
+  it('is read whole', () => {
+    const plan = parsePlanDraft(REAL_PLAN_DRAFT);
+    expect(plan.draft.tasks).toHaveLength(8);
+    expect(plan.draft.tasks[5]).toEqual({
+      id: 'F',
+      name: 'Develop user interface for booking and payment processes',
+      duration_days: 5,
+      depends_on: ['C', 'D', 'E'],
+    });
+    expect(plan.schedule.duration_days).toBe(26);
+    expect(plan.schedule.critical_path).toEqual(['A', 'B', 'D', 'F', 'G', 'H']);
+    expect(plan.target_days).toBe(30);
+    expect(plan.assumptions).toHaveLength(5);
+    expect(plan.notice).toMatch(/not from your course documents/);
+  });
+
+  it('fills the page, and fits the six weeks it was given', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    vi.spyOn(client, 'draftPlan').mockResolvedValueOnce(parsePlanDraft(REAL_PLAN_DRAFT));
+    const { user } = open(client);
+
+    await user.type(await screen.findByLabelText('Describe your project'), 'A booking website for a sports club');
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+
+    expect(await chart()).toBeInTheDocument();
+    expect(screen.getByLabelText('Project starts')).toHaveValue('2026-01-05');
+    expect(screen.getByLabelText('Task H')).toHaveValue('Deploy the website and provide user documentation');
+    expect(screen.getByLabelText('Comes after (task F)')).toHaveValue('C, D, E');
+    expect(screen.getByText('Testing includes functional testing and bug fixing only.')).toBeInTheDocument();
+    expect(screen.queryByText(/your description gave/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Draw it again to bring it up to date/)).not.toBeInTheDocument();
+  }, 20000);
 });
 
 describe('asking the server whether it drafts plans', () => {
