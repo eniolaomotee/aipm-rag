@@ -674,7 +674,9 @@ Rules that hold for every connector:
 | `connected` | boolean | Whether this user has given credentials that the service accepted. |
 | `account` | string or null | When connected, how the service names the account, for display (for Jira, the account's display name). Null otherwise. |
 | `connected_at` | string or null | When the credentials were last accepted. |
-| `fields` | array of Field | What `PUT /connectors/{name}/credentials` needs. |
+| `fields` | array of Field | What `PUT /connectors/{name}/credentials` needs. Empty for a connector whose `auth` is `"oauth"`. |
+| `auth` | string | **Planned (issue #240).** `"oauth"`: the user approves access on the service's own page, see [Connecting with the service's sign-in](#connecting-with-the-services-sign-in). `"credentials"`: the user types the `fields`. Absent on a server from before this was built: treat as `"credentials"`. |
+| `site` | object or null | **Planned.** For Jira, the site in use: `{"id", "name", "url"}`. Null when not connected, or when the account has several sites and none is chosen yet. |
 
 Field:
 
@@ -715,6 +717,59 @@ The values are checked against the connector's own rules first (for Jira, the ru
 One user may try to connect 10 times in any 10 minutes, since each attempt makes the server call the service; after that the request is 429 `rate_limited` with `Retry-After`, and the service is not called. A body refused as `invalid_request` does not count.
 
 Errors: 404 `connector_not_found`; 422 `invalid_request`; 422 `connector_rejected_credentials`; 429 `rate_limited`; 503 `connector_unavailable`; `storage_unavailable`; and those of sign-in.
+
+#### Connecting with the service's sign-in
+
+**Planned, not built (issue #240). It replaces the pasted API token for Jira.** Until it is built, Jira is connected with `PUT /connectors/jira/credentials` as above. Once it is built, Jira's `auth` is `"oauth"`, its `fields` is empty, `PUT /connectors/jira/credentials` answers 409 `connector_uses_oauth`, and credentials stored the old way are forgotten: those users connect again. One way to connect is less to secure, and Atlassian's guidance is that an integration must not collect API tokens.
+
+The user never types a secret into the page. The steps:
+
+1. The page calls `POST /connectors/{name}/oauth/start` and sends the browser to the `authorize_url` it returns, which is on the service's own domain (for Jira, `https://auth.atlassian.com/authorize`).
+2. The user signs in there and approves. The scopes asked for are fixed by the server: for Jira, `read:jira-work`, `write:jira-work`, `read:jira-user` and `offline_access`.
+3. The service sends the browser back to the page at `<page address>/connectors/{name}/callback` with `code` and `state`, or with `error` when the user declined.
+4. The page posts both to `POST /connectors/{name}/oauth/callback`. The server exchanges the code and stores what it gets back.
+
+##### `POST /connectors/{name}/oauth/start`
+
+No body. Status 200:
+
+```json
+{"authorize_url": "https://auth.atlassian.com/authorize?…", "expires_at": "2026-12-16T09:22:00Z"}
+```
+
+The address carries a `state`: random, stored by the server only as a hash, bound to this user and this connector, usable once, for 10 minutes. The page must not build or change the address. One user may start 10 times in any 10 minutes; after that, 429 `rate_limited`.
+
+Errors: 404 `connector_not_found`; 409 `connector_uses_credentials` for a connector whose `auth` is `"credentials"`; 429 `rate_limited`; `storage_unavailable`; and those of sign-in.
+
+##### `POST /connectors/{name}/oauth/callback`
+
+Request: `{"code": "…", "state": "…"}`, each a non-blank string of at most 2,000 characters. The signed-in user must be the one who started. When the service sent `error` instead of `code` the page shows that the connection was cancelled and does not call this route.
+
+Status 200, the Connector. For Jira:
+
+- The account reaches **one** Jira site: `connected` is true and `site` is that site.
+- The account reaches **several**: `connected` is false, `site` is null, and the page asks which with the two routes below. Nothing can be read or written until one is chosen.
+- The account reaches **none**: 422 `connector_rejected_credentials`, and nothing is stored.
+
+Errors: 404 `connector_not_found`; 422 `invalid_request`; 422 `oauth_state_invalid`, with one message, for a `state` that is unknown, expired, already used, or was started by another user; 422 `connector_rejected_credentials` when the service refuses the code; 503 `connector_unavailable`; `storage_unavailable`; and those of sign-in.
+
+##### `GET /connectors/jira/sites` and `PUT /connectors/jira/site`
+
+`GET`: status 200, `{"sites": [{"id": "…", "name": "Team site", "url": "https://team.atlassian.net"}]}`, asked of Atlassian at that moment. `PUT` with `{"id": "…"}`: the id must be one of them; status 200, the Connector, now `connected` with that `site`. A user's pending actions on the earlier site are cancelled.
+
+Errors: 404 `connector_not_found`; 409 `connector_not_connected` when the user has not approved access; 422 `invalid_request` for an id that is not one of the sites; 422 `connector_rejected_credentials`; 503 `connector_unavailable`; `storage_unavailable`; and those of sign-in.
+
+##### What the server keeps, and for how long
+
+- An access token and a refresh token, encrypted with `AIPM_CONNECTOR_KEY` like every other credential, never returned by a route and never in a log line or an error. The application's own client secret (`AIPM_JIRA_OAUTH_CLIENT_SECRET`) is a server setting.
+- The access token is short-lived. The server renews it with the refresh token when needed; Atlassian replaces the refresh token at each renewal and the server stores the new one in the same step.
+- **When Atlassian refuses to renew** (the user withdrew the app, changed their password, or did not use it for 90 days), the user is no longer connected: `connected` is false, their pending actions are cancelled, and a question that needs Jira is answered like one from a user who never connected. They connect again.
+- `DELETE /connectors/{name}/credentials` forgets the tokens here. It does not withdraw the approval at Atlassian, which documents no way for an application to do that: the page should tell the user they can remove the app in their Atlassian account's connected apps.
+- Every Jira call goes to `https://api.atlassian.com/ex/jira/<site id>/…` and to no other host. Links to issues use the site's own `url`.
+
+Server settings: `AIPM_JIRA_OAUTH_CLIENT_ID` and `AIPM_JIRA_OAUTH_CLIENT_SECRET`, from an OAuth 2.0 (3LO) app in the Atlassian developer console whose callback URL is `<AIPM_AUTH_LINK_BASE_URL>/connectors/jira/callback` and whose sharing is enabled. With `AIPM_CONNECTORS=jira` and either one missing, the server refuses to start.
+
+What does not change: reads, proposed actions, confirming and cancelling, and every response of `POST /ask`.
 
 #### `DELETE /connectors/{name}/credentials`
 
@@ -807,6 +862,9 @@ Errors: 404 `action_not_found`; 409 `action_not_pending`; `storage_unavailable`;
 | 404 | `connector_not_found` | No connector by this name is switched on. | No |
 | 422 | `connector_rejected_credentials` | The service refused the credentials. Nothing was stored. | With other credentials |
 | 503 | `connector_unavailable` | The service could not be reached or did not answer in time. | Later |
+| 422 | `oauth_state_invalid` | **Planned.** The `state` is unknown, expired, already used or another user's. | Start again |
+| 409 | `connector_uses_oauth` | **Planned.** This connector is connected through the service's sign-in, not typed credentials. | No |
+| 409 | `connector_uses_credentials` | **Planned.** This connector is connected with typed credentials. | No |
 | 404 | `action_not_found` | No such action, or it is not this user's. | No |
 | 409 | `action_not_pending` | The action has already been confirmed, cancelled or has expired. | No |
 
@@ -1454,3 +1512,4 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-15 | **Added, at the owner's request: saved schedules (item 13) and holidays (item 14).** Planned, not built. Five new routes under `/saved-schedules` keep a schedule's input in the user's account; two new codes, `saved_schedule_not_found` (404) and `saved_schedule_limit` (409). `POST /schedules` gains the optional request field `holidays`, and a Schedule gains `holidays`, always present once built. **One existing message changes when holidays are built:** the `invalid_schedule` message for an unknown field becomes `Only start_date, tasks and holidays are accepted.` The meaning of `calendar` is reworded; its value stays `"weekdays"`. The `project_schedule` workflow does not ask about holidays: its `schedule.holidays` is always empty. | the contract pull request for saved schedules and holidays |
 | 2026-12-15 | **Added, at the owner's request: draft plans (item 15).** Planned, not built; off unless `AIPM_WORKFLOWS=on`. `POST /schedules/draft` asks the model for a task list from a description, and the server checks and schedules it. It counts as a question for the queue and the limits. No new code: it uses `invalid_schedule`, `not_found`, `invalid_model_output`, `model_unavailable` and the queue's codes. No existing route, shape or code changes. | the contract pull request for draft plans |
 | 2026-12-15 | **Changed, at the owner's request: `GET /documents` is for admins only.** Planned, not built. A student gets 403 `forbidden`; the response for an admin is unchanged. The page already hides the Library from students and does not call the route for them (#229). Sources under an answer are unchanged. Issue #230. |
+| 2026-12-15 | **Changed, at the owner's request: Jira is connected with Atlassian's sign-in (OAuth 2.0), not a pasted API token.** Planned, not built. New: `auth` and `site` on a Connector; `POST /connectors/{name}/oauth/start`, `POST /connectors/{name}/oauth/callback`, `GET /connectors/jira/sites`, `PUT /connectors/jira/site`; codes `oauth_state_invalid`, `connector_uses_oauth`, `connector_uses_credentials`; a page route `/connectors/{name}/callback`. When built, `PUT /connectors/jira/credentials` answers 409 and stored Jira tokens are forgotten. Reads, actions and `POST /ask` are unchanged. The shape is the one later connectors use. Issue #240. |
