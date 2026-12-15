@@ -112,7 +112,7 @@ The evaluation dataset labels chunks of one specific book by database ID, so the
 
 ## Hermes Agent
 
-Hermes is a local agent beside this API, not part of the Railway deploy. It is installed as a command-line agent against Ollama, limited to a sandbox folder, with no messaging platform connected. Once a week it can load a saved schedule and write a draft of this week's critical tasks (`python -m scripts.weekly_critical_digest`). The token is supplied outside this repository. The reproducible steps are in [docs/hermes.md](docs/hermes.md).
+Hermes is a local agent beside this API, not part of the Railway deploy. It is installed as a command-line agent against Ollama, limited to a sandbox folder, with no messaging platform connected. Its four scheduled jobs are scripts in this repository that use no model and send nothing: three drafts from a Jira project (stand-up, overdue, weekly: `python -m scripts.jira_digest`) and one of this week's critical tasks from a saved schedule (`python -m scripts.weekly_critical_digest`). Credentials are supplied outside this repository. The reproducible steps are in [docs/hermes.md](docs/hermes.md).
 
 ## Contributing
 

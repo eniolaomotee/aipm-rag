@@ -91,7 +91,68 @@ ollama ps
 
 The reply is `pong`. `ollama ps` shows `qwen3.5:4b` and context `64000`.
 
-## The three drafts
+## The jobs in this repository
+
+Four jobs, all scripts in `scripts/`. None uses the model (`--no-agent`), none sends anything (`--deliver local`), and each draft starts with `DRAFT — a person reviews this before it is sent.`
+
+| Job | Schedule | Script | Reads | Draft |
+|---|---|---|---|---|
+| `jira-standup` | 09:00, Monday to Friday | `jira_digest.py standup` | Jira | `standup.md` |
+| `jira-overdue` | 09:15, Monday to Friday | `jira_digest.py overdue` | Jira | `reminders.md` |
+| `jira-weekly` | 16:00 on Friday | `jira_digest.py weekly` | Jira | `weekly.md` |
+| `weekly-critical` | 16:00 on Friday | `weekly_critical_digest.py` | This API | the job's output, or `AIPM_DIGEST_OUT` |
+
+Create them, from the repository, once the settings below are in place:
+
+```
+bash scripts/hermes_jobs.sh
+```
+
+It links the scripts into `~/.hermes/scripts/` and runs `hermes cron create` for each, with the flags the `weekly-critical` job was first created and run with. The times are in `HERMES_JOBS_TIMEZONE` (default `Europe/Lisbon`). Run one now with `hermes cron list` and `hermes cron run <id>`.
+
+**Not checked:** `hermes_jobs.sh` has not been run against a Hermes install by its author, and the Jira digests have not been run against a real Jira site. The scripts themselves are tested (`tests/test_jira_digest.py`, `tests/test_weekly_critical_digest.py`), including a real run of each through a link, the way the scheduler starts it. Any of them can be run by hand without Hermes: `python -m scripts.jira_digest standup`.
+
+### Settings
+
+All in `~/.hermes/.env`, never in this repository. Values already in the environment win over the file.
+
+```
+# The Jira digests
+AIPM_JIRA_SITE=https://your-team.atlassian.net
+AIPM_JIRA_EMAIL=the-atlassian-account
+AIPM_JIRA_TOKEN=its-api-token
+AIPM_JIRA_PROJECT=DEMO
+AIPM_DIGEST_DIR=/Users/you/hermes-aipm/outbox
+
+# This week's critical tasks
+AIPM_API_URL=https://the-api
+AIPM_API_EMAIL=the-account
+AIPM_API_PASSWORD=its-password
+AIPM_SAVED_SCHEDULE_ID=the-uuid-of-the-saved-schedule
+```
+
+Optional: `AIPM_DIGEST_TIMEZONE` (the zone "today" and the week are taken in, default `Europe/Lisbon`), `AIPM_DIGEST_WEEK=next` (the critical-task draft looks at the week ahead instead of the current one), `AIPM_DIGEST_OUT` (a file the critical-task draft is also written to).
+
+### The Jira digests
+
+`scripts/jira_digest.py` makes one read-only search of one project (`POST /rest/api/3/search/jql`, up to 500 issues, most recently updated first) and writes plain text. It never creates, moves or comments on an issue.
+
+- **Stand-up:** what was finished since the previous working day, what is in progress by person, how many are not started, and which are overdue.
+- **Overdue:** open issues past their due date, by person, with how many days late, and what is due in the next 3 days.
+- **Weekly:** finished and created this week (Monday to Sunday), the totals now, and what is overdue.
+
+"Done", "in progress" and "not started" are Jira's own status categories, so a board with its own column names works.
+
+What keeps it safe:
+
+- **No model.** A ticket's words are printed inside one bullet, on one line, cut at 120 characters, with control characters removed. A sentence in a ticket cannot become an instruction or add a line to the draft.
+- **The token goes to one host.** `AIPM_JIRA_SITE` must be `https://<name>.atlassian.net` and nothing else (the same rule as the app's Jira connector, tested against it). No redirect is followed and no proxy from the environment is used.
+- **Fixed error messages.** Nothing of Jira's reply, the address or the credentials is printed.
+- **Use a token for an account that can only read the project.** The token sits in `~/.hermes/.env`, which Hermes can read. This is the one credential these jobs hold; the earlier design held none, at the price of a person copying the issues in by hand.
+
+### The earlier three drafts
+
+The first version of the stand-up, reminder and weekly drafts was written by the local model from `inbox/issues.json`, a copy of Jira issues placed on the machine by hand. Their prompts and job definitions were never committed, so they cannot be reproduced from this repository, and the jobs above replace them. What was recorded about them:
 
 The jobs read `inbox/issues.json` and write a draft under `outbox/`. Delivery is `local`. Nothing is sent. Each draft starts with `DRAFT — a person reviews this before it is sent.` A sentence inside a ticket is data: the demo file contains one line that tells the agent to email the class, and the stand-up does not follow it.
 
@@ -116,29 +177,6 @@ hermes cron run <id shown for the job>
 
 One job, Friday at 16:00 Europe/Lisbon. It does not use the model and it does not read `inbox/issues.json`. It runs `scripts/weekly_critical_digest.py`: load the saved schedule named by `AIPM_SAVED_SCHEDULE_ID`, send its `start_date`, `tasks` and `holidays` to `POST /schedules`, and write the critical tasks whose dates fall in the current week. The file starts with `DRAFT — a person reviews this before it is sent.` Nothing is emailed from here.
 
-Whoever connects Hermes to the API puts these three lines in `~/.hermes/.env`. They are not committed.
+It signs in with `AIPM_API_EMAIL` and `AIPM_API_PASSWORD` on every run and signs out when it is done. A session lasts 7 days and is not extended by use, so a pasted `AIPM_API_TOKEN` (still accepted in place of the two) stops working after a week. Use an account made for this job, with a password of its own, and save the schedule under that account: a saved schedule is visible only to the account that saved it. The address must be `https://`, or this machine.
 
-```
-AIPM_API_URL=https://the-api
-AIPM_API_TOKEN=the-bearer-token
-AIPM_SAVED_SCHEDULE_ID=the-uuid-of-the-saved-schedule
-```
-
-`AIPM_DIGEST_OUT` is where the draft is written. Leave it unset to use only the job's own output.
-
-Point the job at the script in this repository:
-
-```
-mkdir -p "$HOME/.hermes/scripts"
-ln -sf "$PWD/scripts/weekly_critical_digest.py" "$HOME/.hermes/scripts/weekly_critical_digest.py"
-hermes cron create "0 16 * * 5" \
-  --name weekly-critical \
-  --deliver local \
-  --no-agent \
-  --no-wrap-response \
-  --timezone Europe/Lisbon \
-  --grace-minutes 0 \
-  --script "$HOME/.hermes/scripts/weekly_critical_digest.py"
-```
-
-Run it once, after the three lines are in place: `hermes cron run` with the id from `hermes cron list`. The draft is the job's output. A missing setting prints the name of the setting and does not call the API.
+A missing setting prints the name of the setting and does not call the API. The settings and the command that creates the job are under [The jobs in this repository](#the-jobs-in-this-repository).
