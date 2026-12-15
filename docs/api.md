@@ -1053,16 +1053,19 @@ Response, status 200:
 |---|---|---|
 | `draft` | object | `start_date`, `tasks` (array of [Task](#task-input), each with all four fields) and `holidays` (always empty): the input of a schedule, ready to edit, to send to `POST /schedules` or to save. |
 | `schedule` | [Schedule](#schedule) | The draft, scheduled. |
+| `target_days` | integer or null | The time the description gives for the project, in working days, as the model read it ("six weeks" is 30). Null when it gives none. When `schedule.duration_days` is larger, the draft does not fit and a page should say so. |
 | `assumptions` | array of string | What the model assumed where the description did not say, such as team size. At most 5, each at most 200 characters. Written by the model; may be empty. |
 | `notice` | string | Fixed text: `This is a draft the assistant wrote from your description and general practice, not from your course documents. Check every task, duration and dependency before you rely on it.` |
 
 A draft has between 3 and 25 tasks, with ids `A`, `B`, `C` and so on. Task names and `assumptions` are the only text the model wrote.
 
+**Fitting the time given.** The model cannot be relied on to add up a chain of tasks. When the server's schedule is longer than `target_days`, the model is asked once more, told the length the server computed, and its second list is used only if it is shorter. A draft may still come back longer than `target_days`; it is returned as it is, never trimmed by the server.
+
 Errors:
 
 | Status | `code` | When | Retry? |
 |---|---|---|---|
-| 422 | `invalid_schedule` | The body is not JSON, has another field, the description is too short or too long (`description: must be between 10 and 2000 characters`), or `start_date` is not a date. Also when the description is not a project that can be planned: `That does not describe a project I can plan. Say what the project should deliver.` | With a corrected request |
+| 422 | `invalid_schedule` | The body is not JSON, has another field, the description is too short or too long (`description: must be between 10 and 2000 characters`), or `start_date` is not a date. Also when the description is not a project that can be planned, or the model provider's content filter refuses it: `That does not describe a project I can plan. Say what the project should deliver.` | With a corrected request |
 | 404 | `not_found` | Workflows are switched off. | No |
 | 409, 429, 503 | `question_in_progress`, `rate_limited`, `busy` | As for `POST /ask`. | As there |
 | 503 | `model_unavailable` | The model could not be reached. | Yes |
