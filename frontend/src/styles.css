@@ -4300,3 +4300,176 @@ p.plan__problems {
 .saved__buttons .button {
   margin: 0;
 }
+
+/* --- Speaking into a field ------------------------------------------------ */
+
+.mic {
+  position: relative;
+  flex: none;
+  margin-left: auto;
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--paper-raised);
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    color 160ms var(--ease-out);
+}
+
+.mic:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mic:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.mic:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.mic .icon {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.mic--on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--paper-raised);
+  animation: mic-live 1.6s var(--ease-out) infinite;
+}
+
+.mic--on:hover:not(:disabled) {
+  color: var(--paper-raised);
+}
+
+.mic__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes mic-live {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--accent) 45%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 0.75rem transparent;
+  }
+}
+
+.composer__heard {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--ink-soft);
+}
+
+.composer__heard--problem {
+  color: var(--error);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mic--on {
+    animation: none;
+  }
+}
+
+/* --- Schedule page: a plan drafted from a description ---------------------- */
+
+.describe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  width: 100%;
+  margin-bottom: var(--space-lg);
+}
+
+.describe__field {
+  min-height: 5.5rem;
+  padding-right: 1.125rem;
+}
+
+.describe__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.describe__foot .button--primary {
+  flex: none;
+  white-space: nowrap;
+}
+
+.describe__note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
+.describe__note--problem {
+  color: var(--error);
+}
+
+.drafted {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  width: 100%;
+  margin-bottom: var(--space-lg);
+  padding: var(--space-md);
+  border: 1px dashed var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper-sunk);
+  font-size: var(--text-sm);
+}
+
+.drafted p {
+  margin: 0;
+}
+
+.drafted__tag {
+  align-self: flex-start;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper-raised);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.drafted__lead {
+  font-weight: 600;
+}
+
+.drafted__list {
+  list-style: disc;
+  margin: 0;
+  padding-left: 1.25rem;
+  color: var(--ink-soft);
+}
+
+@media (max-width: 40rem) {
+  .describe__foot {
+    flex-wrap: wrap;
+  }
+}

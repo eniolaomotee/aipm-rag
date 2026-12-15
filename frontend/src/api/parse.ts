@@ -19,6 +19,7 @@ import {
   type Rating,
   type RatingTotals,
   type Role,
+  type PlanDraft,
   type SavedSchedule,
   type SavedScheduleSummary,
   type Schedule,
@@ -649,5 +650,28 @@ export function parseAdminMetrics(value: unknown): AdminMetrics {
         ? null
         : { answering, waiting, max_concurrent: amount(queue?.max_concurrent), max_waiting: amount(queue?.max_waiting) },
     feedback: feedback && { ...feedback, last_7_days: ratingTotals((body.feedback as Record<string, unknown>).last_7_days) },
+  };
+}
+
+/** The body of `POST /schedules/draft`. */
+export function parsePlanDraft(body: unknown): PlanDraft {
+  if (!isRecord(body) || !isRecord(body.draft)) fail('the draft plan is missing');
+  const draft = body.draft;
+  if (!Array.isArray(draft.tasks) || draft.tasks.length === 0) fail('a draft plan must have tasks');
+  const holidays = Array.isArray(draft.holidays) ? draft.holidays.filter((date): date is string => typeof date === 'string') : [];
+  // Written by the model: anything that is not text is left out, and the server's own limits are kept to.
+  const assumptions = Array.isArray(body.assumptions)
+    ? body.assumptions
+        .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+        .slice(0, 5)
+        .map((item) => item.trim().slice(0, 200))
+    : [];
+  return {
+    draft: { start_date: day(draft, 'start_date'), tasks: draft.tasks.map(parseTaskInput), holidays },
+    schedule: parseSchedule(body.schedule),
+    assumptions,
+    notice: text(body, 'notice'),
+    // Absent from a server that does not report it; anything but a whole number of days is no target.
+    target_days: wholeNumber(body.target_days, 1) ? body.target_days : null,
   };
 }

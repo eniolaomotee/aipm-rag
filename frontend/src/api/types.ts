@@ -539,6 +539,17 @@ export interface WorkspaceClient extends AssistantClient {
    */
   computeSchedule(startDate: string, tasks: ScheduleTask[], signal?: AbortSignal, holidays?: string[]): Promise<Schedule>;
 
+  /**
+   * Whether this server drafts plans from a description. False from a server
+   * without the route, or with guided workflows switched off.
+   */
+  canDraftPlan(signal?: AbortSignal): Promise<boolean>;
+  /**
+   * Ask the model for a task list from a description of a project. The server
+   * checks and schedules it. It counts as a question, and nothing is stored.
+   */
+  draftPlan(description: string, startDate?: string, signal?: AbortSignal): Promise<PlanDraft>;
+
   /** The user's saved schedules, most recently updated first. Null from a server that does not keep them. */
   listSavedSchedules(signal?: AbortSignal): Promise<SavedScheduleSummary[] | null>;
   getSavedSchedule(id: string, signal?: AbortSignal): Promise<SavedSchedule>;
@@ -661,4 +672,21 @@ export interface AdminMetrics {
   queue: { answering: number; waiting: number; max_concurrent: number | null; max_waiting: number | null } | null;
   /** Null when the application database could not be read. */
   feedback: (RatingTotals & { last_7_days: RatingTotals | null }) | null;
+}
+
+/** A project description for a draft plan: the server's limits, after trimming. */
+export const MIN_DESCRIPTION_CHARS = 10;
+export const MAX_DESCRIPTION_CHARS = 2000;
+
+/** The body of `POST /schedules/draft`: a task list the model proposed, checked and scheduled by the server. */
+export interface PlanDraft {
+  /** A schedule's input, ready to edit, schedule again or save. */
+  draft: { start_date: string; tasks: ScheduleTask[]; holidays: string[] };
+  schedule: Schedule;
+  /** What the model assumed where the description did not say. Written by the model; may be empty. */
+  assumptions: string[];
+  /** Fixed text from the server, to be shown with the draft. */
+  notice: string;
+  /** The time the description gave, in working days as the model read it; null when it gave none. */
+  target_days: number | null;
 }

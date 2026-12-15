@@ -2,13 +2,18 @@ import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import {
   AssistantApiError,
   type Connector,
+  MAX_DESCRIPTION_CHARS,
   MAX_HOLIDAYS,
+  MIN_DESCRIPTION_CHARS,
+  type PlanDraft,
   MAX_SAVED_NAME_CHARS,
   type SavedScheduleSummary,
   type Schedule,
   type WorkspaceClient,
 } from '../api/types';
 import { Gantt } from '../components/Gantt';
+import { MicButton } from '../components/MicButton';
+import { useDictation } from '../hooks/useDictation';
 import { Icon } from '../components/Icon';
 import { errorCopy, formatWhen, plural } from '../lib/format';
 import { jiraQuestion, PROJECT_KEY } from '../lib/jiraQuestion';
@@ -16,6 +21,9 @@ import { Link, PATHS } from '../router';
 import {
   blankDraft,
   blankTask,
+  type Drafted,
+  loadDrafted,
+  saveDrafted,
   draftFrom,
   type Kept,
   loadKept,
@@ -39,9 +47,174 @@ type ScheduleClient = Pick<WorkspaceClient, 'computeSchedule'> &
   Partial<
     Pick<
       WorkspaceClient,
-      'listConnectors' | 'listSavedSchedules' | 'getSavedSchedule' | 'createSavedSchedule' | 'replaceSavedSchedule' | 'deleteSavedSchedule'
+      'canDraftPlan' | 'draftPlan' | 'listConnectors' | 'listSavedSchedules' | 'getSavedSchedule' | 'createSavedSchedule' | 'replaceSavedSchedule' | 'deleteSavedSchedule'
     >
   >;
+
+/**
+ * A plan from a description: the assistant proposes the tasks, the server
+ * checks and schedules them, and they land in the fields below to be edited.
+ * Shown only where the server drafts plans.
+ */
+function Describe({
+  client,
+  start,
+  replaces,
+  onDrafted,
+  onGone,
+}: {
+  client: ScheduleClient;
+  start: string;
+  /** There are tasks in the fields that a draft would replace. */
+  replaces: boolean;
+  onDrafted: (plan: PlanDraft) => void;
+  /** The server turned out not to draft plans after all. */
+  onGone: () => void;
+}) {
+  const id = useId();
+  const [about, setAbout] = useState('');
+  const [waiting, setWaiting] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const inFlight = useRef<AbortController | null>(null);
+  const dictation = useDictation(setAbout);
+  useEffect(() => () => inFlight.current?.abort(), []);
+
+  const length = about.trim().length;
+  const tooLong = length > MAX_DESCRIPTION_CHARS;
+
+  async function go() {
+    dictation.stop();
+    setAsking(false);
+    setProblem(null);
+    if (length < MIN_DESCRIPTION_CHARS) {
+      setProblem('Say a little more about what the project should deliver.');
+      return;
+    }
+    if (tooLong) return;
+    const stop = new AbortController();
+    inFlight.current = stop;
+    setWaiting(true);
+    try {
+      const plan = await client.draftPlan!(about.trim(), /^\d{4}-\d{2}-\d{2}$/.test(start) ? start : undefined, stop.signal);
+      if (stop.signal.aborted) return;
+      setAbout('');
+      onDrafted(plan);
+    } catch (error) {
+      if (stop.signal.aborted) return;
+      if (error instanceof AssistantApiError && (error.status === 404 || error.status === 405)) {
+        onGone();
+      } else if (error instanceof AssistantApiError && error.code === 'invalid_schedule' && error.message) {
+        // The server's own sentence about the description.
+        setProblem(error.message);
+      } else if (error instanceof AssistantApiError && error.code === 'model_unavailable') {
+        // The usual sentence for this speaks of documents being searched, which is not what happened here.
+        setProblem('The language model isn’t available, so no plan was drafted. Try again in a moment.');
+      } else if (error instanceof AssistantApiError && error.code === 'generation_failed') {
+        setProblem('The assistant’s plan could not be used, so nothing was filled in. Try again.');
+      } else {
+        const copy = errorCopy(error instanceof AssistantApiError ? error.code : 'unknown');
+        setProblem(`${copy.title}. ${copy.advice}`);
+      }
+    } finally {
+      if (!stop.signal.aborted) setWaiting(false);
+    }
+  }
+
+  return (
+    <form
+      className="describe"
+      aria-label="Draft a plan from a description"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (waiting) return;
+        if (replaces && !asking) setAsking(true);
+        else void go();
+      }}
+    >
+      <label className="composer__label" htmlFor={`${id}-about`}>
+        Describe your project
+      </label>
+      <textarea
+        id={`${id}-about`}
+        className="composer__field describe__field"
+        rows={3}
+        value={about}
+        placeholder="For example: A booking website for a small clinic, with online payment, built by four students over a term"
+        aria-describedby={`${id}-about-help`}
+        aria-invalid={tooLong || undefined}
+        disabled={waiting}
+        onChange={(event) => {
+          dictation.stop();
+          setAsking(false);
+          setAbout(event.target.value);
+        }}
+      />
+      <div className="describe__foot">
+        <p id={`${id}-about-help`} className={tooLong ? 'composer__help composer__help--error' : 'composer__help'}>
+          {tooLong
+            ? `A description can be at most ${MAX_DESCRIPTION_CHARS.toLocaleString('en')} characters. This one has ${length.toLocaleString('en')}.`
+            : 'The assistant proposes the tasks, how long each takes and their order, for you to correct. It counts as a question.'}
+        </p>
+        {dictation.supported && (
+          <MicButton
+            listening={dictation.listening}
+            onStart={() => dictation.start(about)}
+            onStop={dictation.stop}
+            disabled={waiting}
+            what="description"
+          />
+        )}
+        <button type="submit" className="button button--primary" disabled={waiting || tooLong || length === 0}>
+          {waiting ? 'Drafting…' : 'Draft a plan'}
+        </button>
+      </div>
+      {dictation.listening && (
+        <p className="composer__heard" role="status">
+          Listening. Your browser’s speech service turns what you say into text; nothing is sent until you press Draft a
+          plan.
+        </p>
+      )}
+      {dictation.problem && !dictation.listening && (
+        <p className="composer__heard composer__heard--problem" role="alert">
+          {dictation.problem}
+        </p>
+      )}
+      {waiting && (
+        <p className="describe__note" role="status">
+          Drafting a plan. This can take a little while.{' '}
+          <button
+            type="button"
+            className="button button--quiet"
+            onClick={() => {
+              inFlight.current?.abort();
+              setWaiting(false);
+            }}
+          >
+            Stop waiting
+          </button>
+        </p>
+      )}
+      {asking && !waiting && (
+        <p className="describe__note" role="alert">
+          A draft replaces the tasks below.{' '}
+          <button type="button" className="button button--quiet" onClick={() => void go()}>
+            Replace them
+          </button>{' '}
+          <button type="button" className="button button--quiet" onClick={() => setAsking(false)}>
+            Keep them
+          </button>
+        </p>
+      )}
+      {problem && !waiting && (
+        <p className="describe__note describe__note--problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </form>
+  );
+}
 
 /** What the chart depends on: a name is not part of it. */
 const fingerprint = (draft: Draft) => JSON.stringify([draft.start, draft.tasks, draft.holidays]);
@@ -187,6 +360,32 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
   const [deleting, setDeleting] = useState<string | null>(null);
   useEffect(() => saveKept(kept), [kept]);
 
+  // Draft plans: offered only once the server has said it writes them.
+  const [canDraft, setCanDraft] = useState(false);
+  const [drafted, setDrafted] = useState<Drafted | null>(loadDrafted);
+  useEffect(() => saveDrafted(drafted), [drafted]);
+  useEffect(() => {
+    if (!client.canDraftPlan || !client.draftPlan) return;
+    const stop = new AbortController();
+    client
+      .canDraftPlan(stop.signal)
+      .then((can) => !stop.signal.aborted && setCanDraft(can))
+      .catch(() => undefined);
+    return () => stop.abort();
+  }, [client]);
+
+  function takeDraft(plan: PlanDraft) {
+    inFlight.current?.abort();
+    setBusy(false);
+    const next = draftFrom(plan.draft);
+    change(next);
+    setDrawn({ schedule: plan.schedule, from: fingerprint(next) });
+    setKept({ id: null, name: '' });
+    setSaveSaid(null);
+    setSaveProblem(null);
+    setDrafted({ notice: plan.notice, assumptions: plan.assumptions, target: plan.target_days });
+  }
+
   async function refresh() {
     try {
       setList((await client.listSavedSchedules?.()) ?? null);
@@ -246,6 +445,7 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
       const stored = await client.getSavedSchedule!(item.id);
       const next = draftFrom(stored);
       change(next);
+      setDrafted(null);
       setKept({ id: stored.id, name: stored.name });
       await drawDraft(next);
     } catch (error) {
@@ -380,6 +580,33 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
           the dates, the finish and the critical path as a Gantt chart. The arithmetic is done by a program, not by the
           language model.
         </p>
+
+        {canDraft && (
+          <Describe
+            client={client}
+            start={draft.start}
+            replaces={!untouched}
+            onDrafted={takeDraft}
+            onGone={() => setCanDraft(false)}
+          />
+        )}
+
+        {drafted && (
+          <section className="drafted" aria-label="About this draft">
+            <p className="drafted__tag">Draft</p>
+            <p className="drafted__notice">{drafted.notice}</p>
+            {drafted.assumptions.length > 0 && (
+              <>
+                <p className="drafted__lead">What the assistant assumed:</p>
+                <ul className="drafted__list">
+                  {drafted.assumptions.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </section>
+        )}
 
         <form className="plan" onSubmit={(event) => void draw(event)} noValidate aria-label="Tasks to schedule">
           <div className="plan__start">
@@ -548,6 +775,7 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
                   setKept({ id: null, name: '' });
                   setSaveSaid(null);
                   setSaveProblem(null);
+                  setDrafted(null);
                   change(blankDraft());
                 }}
               >
@@ -608,6 +836,12 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
           {stale && (
             <p role="status" className="plan__stale">
               You have changed the tasks since this was drawn. Draw it again to bring it up to date.
+            </p>
+          )}
+          {drafted?.target != null && drawn.schedule.duration_days > drafted.target && (
+            <p role="status" className="plan__stale">
+              This plan takes {drawn.schedule.duration_days} working days; your description gave {drafted.target}. Shorten
+              tasks, or let more of them run side by side, and draw it again.
             </p>
           )}
           <Gantt schedule={drawn.schedule} />

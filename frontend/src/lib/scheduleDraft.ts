@@ -30,6 +30,7 @@ export const MAX_AFTER = 20;
 
 const KEY = 'aipm.schedule.draft';
 const KEPT_KEY = 'aipm.schedule.kept';
+const DRAFTED_KEY = 'aipm.schedule.drafted';
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** A day off added to a list, kept unique and in date order. */
@@ -233,9 +234,46 @@ export function draftFrom(saved: { start_date: string; tasks: ScheduleTask[]; ho
 
 export function clearDraft(): void {
   try {
+    storage()?.removeItem(DRAFTED_KEY);
     storage()?.removeItem(KEPT_KEY);
     storage()?.removeItem(KEY);
   } catch {
     // Nothing to remove from.
+  }
+}
+
+/**
+ * What came with a plan the assistant drafted: the server's notice and the
+ * model's assumptions. Kept beside the tasks for as long as they are the
+ * drafted ones, so the label does not come off on a reload.
+ */
+export interface Drafted {
+  notice: string;
+  assumptions: string[];
+  /** The working days the description allowed, if it said. */
+  target: number | null;
+}
+
+export function loadDrafted(): Drafted | null {
+  try {
+    const value: unknown = JSON.parse(storage()?.getItem(DRAFTED_KEY) ?? 'null');
+    if (typeof value === 'object' && value !== null) {
+      const { notice, assumptions, target } = value as Record<string, unknown>;
+      if (typeof notice === 'string' && Array.isArray(assumptions) && assumptions.every((item) => typeof item === 'string')) {
+        return { notice, assumptions: assumptions as string[], target: typeof target === 'number' ? target : null };
+      }
+    }
+  } catch {
+    // Nothing kept that can be read.
+  }
+  return null;
+}
+
+export function saveDrafted(drafted: Drafted | null): void {
+  try {
+    if (drafted) storage()?.setItem(DRAFTED_KEY, JSON.stringify(drafted));
+    else storage()?.removeItem(DRAFTED_KEY);
+  } catch {
+    // It then lasts only while the page is open.
   }
 }

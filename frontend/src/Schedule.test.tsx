@@ -1,11 +1,12 @@
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHttpClient } from './api/httpClient';
-import { parseSavedSchedule, parseSavedSchedules } from './api/parse';
+import { parsePlanDraft, parseSavedSchedule, parseSavedSchedules } from './api/parse';
 import { createMockClient } from './api/mock/mockClient';
 import { computeSchedule } from './api/mock/schedule';
 import { AssistantApiError } from './api/types';
+import { REAL_PLAN_DRAFT } from './fixtures/planDraft';
 import { jiraQuestion } from './lib/jiraQuestion';
 import { blankDraft, isWeekend, loadDraft, nextId, readDraft, saveDraft, withHoliday, without } from './lib/scheduleDraft';
 import { SchedulePage } from './pages/SchedulePage';
@@ -660,5 +661,254 @@ describe('saved schedules', () => {
     vi.spyOn(client, 'createSavedSchedule').mockRejectedValueOnce(new AssistantApiError('saved_schedule_limit', 'full', 409));
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/as many saved schedules as can be kept/)).toBeInTheDocument();
+  });
+});
+
+describe('a plan drafted from a description', () => {
+  const box = () => screen.findByLabelText('Describe your project');
+  const NOTICE = /draft the assistant wrote from your description and general practice, not from your course documents/i;
+
+  it('is not offered by a server that does not draft plans', async () => {
+    const client = createMockClient({ delayMs: 0, draftPlans: false });
+    const can = vi.spyOn(client, 'canDraftPlan');
+    open(client);
+    await vi.waitFor(() => expect(can).toHaveBeenCalled());
+    await can.mock.results[0]!.value;
+    expect(screen.queryByLabelText('Describe your project')).not.toBeInTheDocument();
+  });
+
+  it('is not offered when workflows are switched off', async () => {
+    const client = createMockClient({ delayMs: 0, workflows: false });
+    expect(await client.canDraftPlan()).toBe(false);
+  });
+
+  it('fills the tasks, draws the chart and shows the notice and the assumptions', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    const draftPlan = vi.spyOn(client, 'draftPlan');
+    const { user } = open(client);
+
+    await user.type(await box(), 'A booking website for a small clinic');
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+
+    expect(await chart()).toBeInTheDocument();
+    expect(draftPlan).toHaveBeenCalledWith('A booking website for a small clinic', expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), expect.anything());
+    expect(screen.getByLabelText('Task A')).toHaveValue('Agree the scope and the deliverables');
+    expect(screen.getByLabelText('Days for task D')).toHaveValue('10');
+    expect(screen.getByLabelText('Comes after (task F)')).toHaveValue('D, E');
+
+    const about = screen.getByRole('region', { name: 'About this draft' });
+    expect(within(about).getByText('Draft')).toBeInTheDocument();
+    expect(within(about).getByText(NOTICE)).toBeInTheDocument();
+    expect(within(about).getByText('One small team works on the project full time.')).toBeInTheDocument();
+    // The chart is current: nothing says to draw it again.
+    expect(screen.queryByText(/Draw it again to bring it up to date/)).not.toBeInTheDocument();
+    expect(await box()).toHaveValue('');
+  }, 20000);
+
+  it('keeps the notice with the tasks across a reload, and drops it on Start over', async () => {
+    const first = open();
+    await first.user.type(await box(), 'A booking website for a small clinic');
+    await first.user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+    await chart();
+    cleanup();
+
+    const { user } = open();
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+    expect(screen.getByLabelText('Task A')).toHaveValue('Agree the scope and the deliverables');
+
+    await user.click(screen.getByRole('button', { name: 'Start over' }));
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+  }, 20000);
+
+  it('says when the plan takes longer than the description gave, until it fits', async () => {
+    const { user } = open();
+    // The mock's plan takes 25 working days; four weeks is 20.
+    await user.type(await box(), 'A booking website for a small clinic in 4 weeks');
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+    await chart();
+    expect(screen.getByText(/takes 25 working days; your description gave 20/)).toBeInTheDocument();
+
+    const build = screen.getByLabelText('Days for task D');
+    await user.clear(build);
+    await user.type(build, '5');
+    await user.click(screen.getByRole('button', { name: 'Draw it again' }));
+    await vi.waitFor(() => expect(screen.queryByText(/your description gave 20/)).not.toBeInTheDocument(), { timeout: 8000 });
+  }, 20000);
+
+  it('says nothing about length when the description gave none, or the plan fits', async () => {
+    const { user } = open();
+    await user.type(await box(), 'A booking website for a small clinic in 6 weeks');
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+    await chart();
+    expect(screen.queryByText(/your description gave/)).not.toBeInTheDocument();
+  }, 20000);
+
+  it('asks before replacing tasks that are already typed', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    const draftPlan = vi.spyOn(client, 'draftPlan');
+    const { user } = open(client);
+    await fillTask(user, 'A', 'My own task', '2');
+
+    await user.type(await box(), 'A booking website for a small clinic');
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+    expect(screen.getByText(/A draft replaces the tasks below/)).toBeInTheDocument();
+    expect(draftPlan).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Keep them' }));
+    expect(screen.getByLabelText('Task A')).toHaveValue('My own task');
+    expect(draftPlan).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+    await user.click(screen.getByRole('button', { name: 'Replace them' }));
+    await chart();
+    expect(screen.getByLabelText('Task A')).toHaveValue('Agree the scope and the deliverables');
+  }, 20000);
+
+  it('does not send a description that is too short', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    const draftPlan = vi.spyOn(client, 'draftPlan');
+    const { user } = open(client);
+
+    await user.type(await box(), 'a site');
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/Say a little more/);
+    expect(draftPlan).not.toHaveBeenCalled();
+  });
+
+  it('shows the server’s words when the description is not a project, and fills nothing in', async () => {
+    const { user } = open();
+    await user.type(await box(), 'helloooooo there');
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+
+    expect(await screen.findByText('That does not describe a project I can plan. Say what the project should deliver.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Task A')).toHaveValue('');
+    expect(screen.queryByRole('region', { name: 'About this draft' })).not.toBeInTheDocument();
+  });
+
+  it('offers another try when the model’s plan could not be used', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    vi.spyOn(client, 'draftPlan').mockRejectedValueOnce(new AssistantApiError('generation_failed', 'x', 502));
+    const { user } = open(client);
+
+    await user.type(await box(), 'A booking website for a small clinic');
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+    expect(await screen.findByText(/could not be used, so nothing was filled in\. Try again\./)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+    expect(await chart()).toBeInTheDocument();
+  }, 20000);
+
+  it('says no plan was drafted when the model cannot be reached', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    vi.spyOn(client, 'draftPlan').mockRejectedValueOnce(new AssistantApiError('model_unavailable', 'x', 503));
+    const { user } = open(client);
+
+    await user.type(await box(), 'A booking website for a small clinic');
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+    expect(await screen.findByText(/isn’t available, so no plan was drafted/)).toBeInTheDocument();
+    expect(screen.queryByText(/documents were searched/)).not.toBeInTheDocument();
+  });
+
+  it('takes the box away when the route turns out not to exist', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    vi.spyOn(client, 'draftPlan').mockRejectedValueOnce(new AssistantApiError('not_found', 'Not found.', 404));
+    const { user } = open(client);
+
+    await user.type(await box(), 'A booking website for a small clinic');
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+    await vi.waitFor(() => expect(screen.queryByLabelText('Describe your project')).not.toBeInTheDocument());
+  });
+
+  it('reads the response, keeping only text among the assumptions', () => {
+    const schedule = computeSchedule('2026-01-05', [{ id: 'A', name: 'One', duration_days: 2, depends_on: [] }]);
+    const plan = parsePlanDraft({
+      draft: { start_date: '2026-01-05', tasks: [{ id: 'A', name: 'One', duration_days: 2, depends_on: [] }], holidays: [] },
+      schedule,
+      assumptions: ['One team.', 7, '', '  ', 'a', 'b', 'c', 'd', 'e'],
+      notice: 'Fixed text.',
+    });
+    expect(plan.draft.tasks).toHaveLength(1);
+    expect(plan.assumptions).toEqual(['One team.', 'a', 'b', 'c', 'd']);
+    expect(plan.notice).toBe('Fixed text.');
+    expect(plan.target_days).toBeNull();
+    expect(parsePlanDraft({ draft: plan.draft, schedule, assumptions: [], notice: 'x', target_days: 30 }).target_days).toBe(30);
+    expect(parsePlanDraft({ draft: plan.draft, schedule, assumptions: [], notice: 'x', target_days: 'soon' }).target_days).toBeNull();
+    expect(() => parsePlanDraft({ schedule, assumptions: [], notice: 'x' })).toThrow();
+  });
+});
+
+describe('a draft as the real server sent it', () => {
+  it('is read whole', () => {
+    const plan = parsePlanDraft(REAL_PLAN_DRAFT);
+    expect(plan.draft.tasks).toHaveLength(8);
+    expect(plan.draft.tasks[5]).toEqual({
+      id: 'F',
+      name: 'Develop user interface for booking and payment processes',
+      duration_days: 5,
+      depends_on: ['C', 'D', 'E'],
+    });
+    expect(plan.schedule.duration_days).toBe(26);
+    expect(plan.schedule.critical_path).toEqual(['A', 'B', 'D', 'F', 'G', 'H']);
+    expect(plan.target_days).toBe(30);
+    expect(plan.assumptions).toHaveLength(5);
+    expect(plan.notice).toMatch(/not from your course documents/);
+  });
+
+  it('fills the page, and fits the six weeks it was given', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    vi.spyOn(client, 'draftPlan').mockResolvedValueOnce(parsePlanDraft(REAL_PLAN_DRAFT));
+    const { user } = open(client);
+
+    await user.type(await screen.findByLabelText('Describe your project'), 'A booking website for a sports club');
+    await user.click(screen.getByRole('button', { name: 'Draft a plan' }));
+
+    expect(await chart()).toBeInTheDocument();
+    expect(screen.getByLabelText('Project starts')).toHaveValue('2026-01-05');
+    expect(screen.getByLabelText('Task H')).toHaveValue('Deploy the website and provide user documentation');
+    expect(screen.getByLabelText('Comes after (task F)')).toHaveValue('C, D, E');
+    expect(screen.getByText('Testing includes functional testing and bug fixing only.')).toBeInTheDocument();
+    expect(screen.queryByText(/your description gave/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Draw it again to bring it up to date/)).not.toBeInTheDocument();
+  }, 20000);
+});
+
+describe('asking the server whether it drafts plans', () => {
+  const answers = (status: number, body: unknown) =>
+    vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
+
+  it('reads a refusal of the empty request as "yes", and 404 or 405 as "no"', async () => {
+    const yes = answers(422, { error: { code: 'invalid_schedule', message: 'description: must be between 10 and 2000 characters' } });
+    expect(await createHttpClient({ baseUrl: '/api' }).canDraftPlan()).toBe(true);
+    const [url, init] = yes.mock.calls[0]!;
+    expect(String(url)).toBe('/api/schedules/draft');
+    expect(init?.method).toBe('POST');
+    expect(String(init?.body)).toBe('{}');
+    yes.mockRestore();
+
+    for (const status of [404, 405]) {
+      const no = answers(status, { error: { code: 'not_found', message: 'Not found.' } });
+      expect(await createHttpClient({ baseUrl: '/api' }).canDraftPlan()).toBe(false);
+      no.mockRestore();
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('offline'));
+    expect(await createHttpClient({ baseUrl: '/api' }).canDraftPlan()).toBe(false);
+  });
+
+  it('sends the description, and the start date only when there is one', async () => {
+    const schedule = computeSchedule('2026-01-05', [{ id: 'A', name: 'One', duration_days: 2, depends_on: [] }]);
+    const ok = answers(200, {
+      draft: { start_date: '2026-01-05', tasks: [{ id: 'A', name: 'One', duration_days: 2, depends_on: [] }], holidays: [] },
+      schedule,
+      assumptions: [],
+      notice: 'Fixed text.',
+    });
+    const client = createHttpClient({ baseUrl: '/api' });
+    expect((await client.draftPlan('A clinic booking site', '2026-01-05')).notice).toBe('Fixed text.');
+    await client.draftPlan('A clinic booking site');
+    const sent = ok.mock.calls.map((call) => JSON.parse(String(call[1]?.body)));
+    expect(sent).toEqual([{ description: 'A clinic booking site', start_date: '2026-01-05' }, { description: 'A clinic booking site' }]);
   });
 });
