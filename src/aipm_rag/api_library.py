@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
+from aipm_rag.api_feedback import require_admin
 from aipm_rag.api_conversations import DEFAULT_PAGE, MAX_PAGE
 from aipm_rag.app_store import InvalidCursor
 from aipm_rag.assistant import RetrievalError
@@ -144,7 +145,11 @@ def register(app: FastAPI) -> None:
         cursor: str | None = Query(default=None, max_length=1024),
         collection: Literal["school", "general"] | None = Query(default=None),
     ):
-        """The approved documents the assistant can answer from, by title."""
+        """The approved documents the assistant can answer from, by title.
+        For admins: a student is not shown what the library holds."""
+
+        # Before anything is read, as on the other admin routes.
+        require_admin(request)
 
         try:
             page, next_cursor = list_library(

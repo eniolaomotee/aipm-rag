@@ -67,7 +67,7 @@ All code is under `src/aipm_rag/`.
 | `api_conversations.py` | The conversation routes |
 | `api_saved_schedules.py`, `saved_schedule_store.py` | Saved schedules: a schedule's input kept in the owner's account, checked by `schedule.py` before it is stored. [schedules.md](schedules.md). |
 | `api_feedback.py` | The feedback routes and the admin check |
-| `api_library.py` | `GET /documents`: one read-only query over the knowledge database |
+| `api_library.py` | `GET /documents`, admins only: one read-only query over the knowledge database |
 | `api_queue.py` | Who may ask now, who waits and who is refused: slots, the queue, one question per user, the rate limit |
 | `api_progress.py` | Progress events: stages observed around the model client, and an Ollama client that reports the first token |
 | `followup.py` | Rewrites a follow-up into a self-contained question, then answers it as a first question |

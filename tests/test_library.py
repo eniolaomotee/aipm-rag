@@ -32,7 +32,7 @@ FIELDS = {
 }
 
 
-def listed(http, who=ALICE, **params):  # noqa: F811
+def listed(http, who=TEACHER, **params):  # noqa: F811
     response = http.get("/documents", params=params, headers=who)
     assert response.status_code == 200, response.text
 
@@ -131,7 +131,7 @@ def test_the_document_id_is_the_one_a_source_carries(http):
 
 
 def test_no_file_path_chunk_text_or_version_identifier_is_returned(http, corpus, SessionLocal):  # noqa: F811
-    raw = http.get("/documents", headers=ALICE).text
+    raw = http.get("/documents", headers=TEACHER).text
 
     with SessionLocal() as session:
         sources = session.execute(text("SELECT source FROM source_documents")).scalars().all()
@@ -190,8 +190,7 @@ def test_a_project_file_is_never_listed_even_if_approved(http, SessionLocal):
     add_document(SessionLocal, "project/alice-notes", "Alice's notes", "uploads/alice/notes.pdf",
                  source_type="project_file", collection=None, project_id="p1", user_id="alice")
 
-    assert "project/alice-notes" not in {d["document_id"] for d in listed(http, who=BOB)["documents"]}
-    assert "project/alice-notes" not in {d["document_id"] for d in listed(http, who=ALICE)["documents"]}
+    assert "project/alice-notes" not in {d["document_id"] for d in listed(http)["documents"]}
 
 
 def test_a_document_with_nothing_to_search_is_not_listed(http, SessionLocal):
@@ -260,7 +259,7 @@ def test_a_cursor_this_server_did_not_issue_is_refused(http, cursor):
     with pytest.raises(InvalidCursor):
         decode_cursor(cursor)
 
-    response = http.get("/documents", params={"cursor": cursor}, headers=ALICE)
+    response = http.get("/documents", params={"cursor": cursor}, headers=TEACHER)
 
     assert response.status_code == 422
     assert error_of(response)["code"] == "invalid_request"
@@ -272,7 +271,7 @@ def test_a_cursor_this_server_did_not_issue_is_refused(http, cursor):
      {"collection": ""}, {"cursor": "x" * 1025}],
 )
 def test_invalid_parameters_are_refused(http, params):
-    response = http.get("/documents", params=params, headers=ALICE)
+    response = http.get("/documents", params=params, headers=TEACHER)
 
     assert response.status_code == 422
     assert error_of(response)["code"] == "invalid_request"
@@ -288,8 +287,39 @@ def test_the_library_needs_a_token(http):
     assert error_of(response)["code"] == "unauthenticated"
 
 
-def test_students_and_admins_see_the_same_library(http):
-    assert listed(http, who=ALICE) == listed(http, who=BOB) == listed(http, who=TEACHER)
+@pytest.mark.parametrize("params", [{}, {"limit": 1}, {"collection": "school"}, {"cursor": "anything"}])
+def test_a_student_is_not_shown_the_library(http, params):
+    for student in (ALICE, BOB):
+        response = http.get("/documents", params=params, headers=student)
+
+        assert response.status_code == 403, response.text
+        assert error_of(response)["code"] == "forbidden"
+        assert "documents" not in response.json()
+        assert "charter" not in response.text.lower()
+
+
+def test_a_student_is_refused_before_anything_is_read(http, read_only):
+    """With the knowledge database unreachable an admin gets 503; a student
+    still gets 403, so the refusal did not wait for a read."""
+
+    engine = read_only.kw["bind"]
+    attempts = []
+
+    def refuse(dialect, connection_record, cargs, cparams):
+        attempts.append(1)
+        raise OperationalError("connect", {}, Exception("unreachable"))
+
+    event.listen(engine, "do_connect", refuse)
+    engine.dispose()
+
+    try:
+        assert http.get("/documents", headers=ALICE).status_code == 403
+        assert attempts == []
+        assert http.get("/documents", headers=TEACHER).status_code == 503
+        assert attempts
+    finally:
+        event.remove(engine, "do_connect", refuse)
+        engine.dispose()
 
 
 @pytest.mark.parametrize("method", ["post", "put", "patch", "delete"])
@@ -330,7 +360,7 @@ def test_a_database_outage_is_reported_without_the_drivers_words(http, read_only
     event.listen(engine, "do_connect", refuse)
     engine.dispose()
 
-    response = http.get("/documents", headers=ALICE)
+    response = http.get("/documents", headers=TEACHER)
 
     assert response.status_code == 503
     assert error_of(response)["code"] == "retrieval_unavailable"
