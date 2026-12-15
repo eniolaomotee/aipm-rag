@@ -388,6 +388,33 @@ def test_a_model_that_cannot_be_reached_is_model_unavailable(serve):
     assert "10.0.0.7" not in response.text
 
 
+def test_an_empty_body_is_how_a_page_asks_whether_drafting_is_on(pipeline, app_sessions, monkeypatch):  # noqa: F811
+    """The Schedule page posts `{}` on every visit: 404 hides drafting, 422
+    shows it. It must be refused before the queue and the limits, and
+    never reach the model, however often it is sent."""
+
+    from fastapi.testclient import TestClient
+
+    from aipm_rag.api import create_app
+    from aipm_rag.api_connectors import ConnectorSetup
+    from test_auth import authenticator
+
+    monkeypatch.setenv("AIPM_API_RATE_LIMIT", "1")
+    model = FakeClient(PLAN)
+    http = TestClient(create_app(
+        pipeline=pipeline, client=model, config=CONFIG, storage=app_sessions, auth=authenticator(),
+        workflows=True, connectors=ConnectorSetup(),
+    ))
+
+    answers = [http.post("/schedules/draft", json={}, headers=ALICE) for _ in range(5)]
+
+    assert [answer.status_code for answer in answers] == [422] * 5
+    assert answers[0].json()["error"]["code"] == "invalid_schedule"
+    assert model.calls == []
+    # None of them used up the one question allowed.
+    assert post(http).status_code == 200
+
+
 def test_a_draft_counts_towards_the_users_question_limit(pipeline, app_sessions, monkeypatch):  # noqa: F811
     from fastapi.testclient import TestClient
 
