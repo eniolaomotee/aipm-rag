@@ -42,7 +42,7 @@ Changing the key disconnects everyone. Keep it with the other server secrets, ne
 | `AIPM_JIRA_OAUTH_CLIENT_ID` | none | The client ID of this application's OAuth 2.0 (3LO) app in the Atlassian developer console. Required when `jira` is on. |
 | `AIPM_JIRA_OAUTH_CLIENT_SECRET` | none | That app's secret. Required when `jira` is on. Never commit it; it is never logged or returned. |
 
-With `jira` on, the server does not start unless both are set and `AIPM_AUTH_LINK_BASE_URL` (the page's address) is too: Atlassian sends the browser back to `<AIPM_AUTH_LINK_BASE_URL>/connectors/jira/callback`, and that exact address must be entered as the app's callback URL.
+With `jira` on, the server does not start unless both are set and `AIPM_AUTH_LINK_BASE_URL` (the page's address) is too: Atlassian sends the browser back to `/connectors/jira/callback` on the site that setting names (its scheme and host only: with `https://site.example/sign-in/verify` the callback is `https://site.example/connectors/jira/callback`), and that exact address must be entered as the app's callback URL. A client ID or secret with a space or a line break inside is refused at startup as not set.
 
 `fake` is the development connector: held in memory, any non-blank token accepted. It is refused when `AIPM_ENV=production`.
 

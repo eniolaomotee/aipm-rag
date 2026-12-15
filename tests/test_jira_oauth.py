@@ -604,6 +604,22 @@ def settings(**changes):
     }
 
 
+@pytest.mark.parametrize("page", [PAGE, PAGE + "/", PAGE + "/sign-in/verify", PAGE + "/sign-in/verify?x=1#y"])
+def test_the_callback_is_at_the_top_of_the_site_whatever_page_the_setting_names(page):
+    jira = from_env(settings(AIPM_AUTH_LINK_BASE_URL=page)).get("jira")
+
+    assert jira.oauth.client.redirect_uri == PAGE + "/connectors/jira/callback"
+
+
+@pytest.mark.parametrize("name", ["AIPM_JIRA_OAUTH_CLIENT_ID", "AIPM_JIRA_OAUTH_CLIENT_SECRET"])
+@pytest.mark.parametrize("pasted", ["cd /somewhere\npbpaste | tool set NAME", "two words"])
+def test_a_setting_that_holds_something_pasted_by_mistake_does_not_start(name, pasted):
+    with pytest.raises(ConnectorConfigurationError) as refused:
+        from_env(settings(**{name: pasted}))
+
+    assert name in str(refused.value) and "pbpaste" not in str(refused.value)
+
+
 def test_the_settings_switch_jira_on_with_atlassian_sign_in():
     jira = from_env(settings()).get("jira")
 
