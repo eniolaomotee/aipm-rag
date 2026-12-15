@@ -19,7 +19,10 @@ import {
   type Rating,
   type RatingTotals,
   type Role,
+  type SavedSchedule,
+  type SavedScheduleSummary,
   type Schedule,
+  type ScheduleTask,
   type ScheduledTask,
   type Session,
   type Source,
@@ -150,6 +153,52 @@ function day(record: Record<string, unknown>, key: string): string {
 }
 
 /** A schedule whose figures do not hold together would draw a wrong chart, so it is refused whole. */
+function parseTaskInput(item: unknown): ScheduleTask {
+  if (!isRecord(item)) fail('a saved task is not an object');
+  if (!wholeNumber(item.duration_days, 1)) fail('a saved task has no length');
+  const after = item.depends_on ?? [];
+  if (!Array.isArray(after) || !after.every((id) => typeof id === 'string')) fail('depends_on must be a list of ids');
+  return { id: text(item, 'id'), name: text(item, 'name'), duration_days: item.duration_days, depends_on: after as string[] };
+}
+
+export function parseSavedSchedule(body: unknown): SavedSchedule {
+  if (!isRecord(body)) fail('a saved schedule is not an object');
+  if (!Array.isArray(body.tasks) || body.tasks.length === 0) fail('a saved schedule must have tasks');
+  const holidays = body.holidays ?? [];
+  if (!Array.isArray(holidays) || !holidays.every((date) => typeof date === 'string')) fail('holidays must be a list of dates');
+  return {
+    id: text(body, 'id'),
+    name: text(body, 'name'),
+    start_date: day(body, 'start_date'),
+    tasks: body.tasks.map(parseTaskInput),
+    holidays: holidays as string[],
+    created_at: text(body, 'created_at'),
+    updated_at: text(body, 'updated_at'),
+  };
+}
+
+/** The body of `GET /saved-schedules`: `{saved_schedules}`. One that cannot be read is left out, not the whole list. */
+export function parseSavedSchedules(body: unknown): SavedScheduleSummary[] {
+  if (!isRecord(body) || !Array.isArray(body.saved_schedules)) fail('the list of saved schedules is missing');
+  return body.saved_schedules.flatMap((item): SavedScheduleSummary[] => {
+    try {
+      if (!isRecord(item)) return [];
+      return [
+        {
+          id: text(item, 'id'),
+          name: text(item, 'name'),
+          start_date: day(item, 'start_date'),
+          task_count: wholeNumber(item.task_count, 0) ? item.task_count : 0,
+          created_at: text(item, 'created_at'),
+          updated_at: text(item, 'updated_at'),
+        },
+      ];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /** The body of `POST /schedules`: `{schedule}`. */
 export function parseComputedSchedule(body: unknown): Schedule {
   if (!isRecord(body)) throw new Error('The schedule response is not an object.');
@@ -198,6 +247,10 @@ export function parseSchedule(body: unknown): Schedule {
     calendar: typeof body.calendar === 'string' ? body.calendar : 'weekdays',
     critical_path: ids(body.critical_path ?? [], 'critical_path'),
     tasks,
+    // Marked on the chart only; days that are not dates are left out and the schedule is still drawn.
+    ...(Array.isArray(body.holidays)
+      ? { holidays: body.holidays.filter((date): date is string => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) }
+      : {}),
   };
 }
 

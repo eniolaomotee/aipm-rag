@@ -4113,3 +4113,190 @@ p.plan__problems {
     animation: none;
   }
 }
+
+/* --- Schedule page: sending the tasks to Jira ---------------------------- */
+
+.tojira {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  width: 100%;
+  max-width: 56rem;
+  padding-top: var(--space-md);
+}
+
+.tojira__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.tojira__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-sm);
+}
+
+.tojira__row .plan__field {
+  width: 10rem;
+}
+
+.tojira__row .button {
+  margin: 0;
+  height: 2.875rem;
+}
+
+/* --- Schedule page: days off --------------------------------------------- */
+
+.plan__off {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.plan__off-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  align-items: center;
+}
+
+.plan__off-row .sign-in__field {
+  width: 16rem;
+  max-width: 100%;
+}
+
+.plan__off-row .button {
+  margin: 0;
+}
+
+.plan__off-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan__off-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.25rem 0.125rem 0.75rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--paper-raised);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan__off-remove {
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: var(--text-md);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.plan__off-remove:hover {
+  background: var(--accent-wash);
+  color: var(--accent-strong);
+}
+
+.plan__off-remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* --- Schedule page: saving and the saved list ----------------------------- */
+
+.plan__save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-sm);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--rule);
+}
+
+.plan__save .plan__field {
+  flex: 1 1 16rem;
+  max-width: 24rem;
+}
+
+.plan__save .button {
+  margin: 0;
+  height: 2.875rem;
+}
+
+.plan__saved-note {
+  margin: 0;
+  color: var(--ok);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.plan__saved-note:empty {
+  display: none;
+}
+
+.saved {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-width: 56rem;
+  border-top: 1px solid var(--rule);
+}
+
+.saved__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm) var(--space-md);
+  padding: var(--space-sm) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.saved__item--open .saved__name::before {
+  content: '';
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 0.0625rem;
+}
+
+.saved__main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+  flex: 1 1 16rem;
+  font-size: var(--text-sm);
+}
+
+.saved__name {
+  font-size: var(--text-md);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.saved__buttons {
+  display: flex;
+  gap: var(--space-xs);
+}
+
+.saved__buttons .button {
+  margin: 0;
+}

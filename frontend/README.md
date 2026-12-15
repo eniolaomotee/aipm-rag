@@ -90,7 +90,20 @@ The chart is a table, so it reads the same without the bars, and it scrolls side
 - **Fill in an example** loads a seven-task project. **Start over** clears the list.
 - The list is kept in the tab's session storage, so a look at another page does not lose it. It is removed at sign-out and when the tab closes. It is not saved to the account.
 
-Not built: saving a schedule, sending its tasks to Jira from this page, and holidays.
+**Send these tasks to Jira** appears under a drawn chart when the server offers Jira (`GET /connectors`). With Jira connected, the user gives a project key and the page opens a new conversation on the Ask page with a question it has written: one numbered line per task, with its length, dates, what it follows and whether it is critical (`src/lib/jiraQuestion.ts`). The backend answers with a proposed action, and nothing is created until that is confirmed there (see "Actions that need confirming"). The page itself calls no Jira route. Without Jira connected it links to the Account page. The block is withdrawn while the chart is behind the fields, so only what is drawn is sent. A list too long for one question (4,000 characters) is refused with a message.
+
+How the model turns the question into issues is the backend's work: the page does not control the titles or descriptions it proposes, only what it asks for.
+
+**Days off.** Above the tasks, the user can add dates nobody works (public holidays, a closure), up to 100. They are sent as `holidays` with the task list, and only when there are some, so a server from before holidays is still asked what it knows; if such a server refuses the field, the page says days off are not available yet. The server skips those days when it puts dates on the tasks: day numbers, slack and the critical path do not change, only dates move. The chart's note names the days off that fell inside the project, as the server returns them. A weekend date is accepted and said to change nothing. The "Schedule and critical path" activity in a conversation does not ask about days off.
+
+**Saving.** When the server keeps schedules (`GET /saved-schedules` answers; a 404 or 405 hides all of this), the page shows a **Save as** name and a **Saved schedules** list (`docs/api.md`, "Saved schedules").
+
+- What is saved is the input: the name, the start date, the tasks and the days off. Opening one fills the fields and draws it again with `POST /schedules`.
+- **Save** makes a new one. Once one is open, **Save changes** replaces it and **Save as new** makes a copy. Names need not be unique.
+- The page does not send tasks it can see are wrong. What only the server can refuse, such as a loop, is shown in its words: a save is taken only if it could be scheduled.
+- **Delete** asks for a second press. Deleting the one that is open leaves the fields as they are.
+- If the one being changed was deleted elsewhere, the page says so and the next save makes a new one. At 50 saved schedules the server refuses another, and the page says to delete one.
+- Which saved schedule the fields came from is remembered for the tab, like the draft, and forgotten at sign-out.
 
 The mock schedules what it can read from replies such as "Design, 4 days" and "Build after Design", and a sample project otherwise (`src/api/mock/schedule.ts`).
 

@@ -25,7 +25,7 @@ Day numbers become dates on a Monday-to-Friday calendar. A start date on a weeke
 ## Limits, chosen on purpose
 
 - Every dependency is finish-to-start with no lag. Start-to-start, finish-to-finish and lead or lag times are not supported.
-- Working days are Monday to Friday. Public holidays and a team's days off are not known.
+- Working days are Monday to Friday, without the holidays the caller gives. The server knows no country's public holidays: `POST /schedules` takes a list of dates (`holidays`, at most 100) and skips those. A holiday has no day number, so it moves dates and nothing else: durations, slack and the critical path are the same with or without it. The schedule returns the holidays that fell on a weekday inside the project, for the chart to mark. A start date on a holiday moves to the next working day. The `project_schedule` workflow does not ask about holidays.
 - Durations are whole working days, 1 to 365. At most 60 tasks, 20 dependencies each.
 - One resource calendar: nothing checks whether one person is given two tasks at once.
 - A schedule is not stored by itself. The workflow's answer keeps the one it computed; a schedule from `POST /schedules` exists only in the response.
@@ -34,9 +34,9 @@ Day numbers become dates on a Monday-to-Friday calendar. A start date on a weeke
 
 Three fixed questions: the start date, the tasks with their durations, and which tasks wait for which. Unlike the other workflows its questions come without the model's short note.
 
-After the last reply the model is given the three answers and today's date, and returns `start_date`, `tasks` and `unclear` (tasks it left out because it could not read a duration). Then:
+After the last reply the model is given the three answers and today's date, and returns `start_date`, `tasks`, `unclear_tasks` (tasks it left out because it could not read a duration) and `unknown_dependencies` (a task said to wait for something that is not in the list). Then:
 
-- **It can be scheduled:** the answer is the schedule in words, with `schedule` beside it. If no start date could be read, the next working day is used and the answer says so. Anything in `unclear` is listed.
+- **It can be scheduled:** the answer is the schedule in words, with `schedule` beside it. If no start date could be read, the next working day is used and the answer says so. Entries in those two lists are added to the answer, but only where the schedule agrees: one that names a task which was scheduled is dropped, so a dependency that was used, or that a correction withdrew, is never reported as left out. A task the model lists with a duration of 0 is treated the same way as one it left out: it is not scheduled, nothing waits for it, and the answer names it.
 - **It cannot** (no tasks, a loop, an unknown dependency): the workflow stays on its last question. The answer says what is wrong, naming tasks by the student's names and not the ids the model gave. The next reply is read as a correction: the model is given the earlier answers and every correction, oldest first, so the student types only what to change.
 - **The model's reply is not a task list at all:** 502 `invalid_model_output`, and nothing moves.
 

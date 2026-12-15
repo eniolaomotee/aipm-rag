@@ -10,9 +10,9 @@ import type { Schedule, ScheduledTask, ScheduleTask } from '../types';
 const iso = (date: Date) => date.toISOString().slice(0, 10);
 
 /** The date of working day `number`, the first working day on or after `start` being day 1. */
-function workingDay(start: string, number: number): string {
+function workingDay(start: string, number: number, off: ReadonlySet<string> = new Set()): string {
   const date = new Date(`${start}T00:00:00Z`);
-  const weekend = () => date.getUTCDay() === 0 || date.getUTCDay() === 6;
+  const weekend = () => date.getUTCDay() === 0 || date.getUTCDay() === 6 || off.has(iso(date));
   while (weekend()) date.setUTCDate(date.getUTCDate() + 1);
   for (let day = 1; day < number; day++) {
     do date.setUTCDate(date.getUTCDate() + 1);
@@ -23,7 +23,8 @@ function workingDay(start: string, number: number): string {
 
 export class InvalidSchedule extends Error {}
 
-export function computeSchedule(startDate: string, tasks: ScheduleTask[]): Schedule {
+export function computeSchedule(startDate: string, tasks: ScheduleTask[], holidays: string[] = []): Schedule {
+  const off = new Set(holidays);
   if (tasks.length < 1 || tasks.length > 60) throw new InvalidSchedule('Give between 1 and 60 tasks.');
   const byId = new Map<string, ScheduleTask>();
   for (const task of tasks) {
@@ -68,15 +69,15 @@ export function computeSchedule(startDate: string, tasks: ScheduleTask[]): Sched
     latestStart.set(task.id, finish - task.duration_days + 1);
   }
 
-  const start = workingDay(startDate, 1);
+  const start = workingDay(startDate, 1, off);
   const scheduled: ScheduledTask[] = ordered.map((task) => {
     const finish = earliestFinish.get(task.id)!;
     const begin = finish - task.duration_days + 1;
     const late = latestStart.get(task.id)!;
     return {
       ...task,
-      start_date: workingDay(start, begin),
-      finish_date: workingDay(start, finish),
+      start_date: workingDay(start, begin, off),
+      finish_date: workingDay(start, finish, off),
       earliest_start: begin,
       earliest_finish: finish,
       latest_start: late,
@@ -97,13 +98,21 @@ export function computeSchedule(startDate: string, tasks: ScheduleTask[]): Sched
     );
   }
 
+  const finishDate = workingDay(start, duration, off);
   return {
     start_date: start,
-    finish_date: workingDay(start, duration),
+    finish_date: finishDate,
     duration_days: duration,
     calendar: 'weekdays',
     critical_path: path,
     tasks: scheduled,
+    // Those that changed something: a weekday from the start to the finish.
+    holidays: [...off]
+      .filter((date) => {
+        const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+        return weekday !== 0 && weekday !== 6 && date >= start && date <= finishDate;
+      })
+      .sort(),
   };
 }
 
