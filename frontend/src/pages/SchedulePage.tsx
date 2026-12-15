@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { AssistantApiError, type Connector, type Schedule, type WorkspaceClient } from '../api/types';
+import { AssistantApiError, type Connector, MAX_HOLIDAYS, type Schedule, type WorkspaceClient } from '../api/types';
 import { Gantt } from '../components/Gantt';
 import { Icon } from '../components/Icon';
 import { errorCopy } from '../lib/format';
@@ -8,6 +8,8 @@ import { Link, PATHS } from '../router';
 import {
   blankDraft,
   blankTask,
+  isWeekend,
+  withHoliday,
   EXAMPLE_TASKS,
   type Draft,
   type DraftTask,
@@ -120,7 +122,16 @@ function example(start: string): Draft {
   return {
     start,
     tasks: EXAMPLE_TASKS.map((task) => ({ ...task })),
+    holidays: [],
   };
+}
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "Fri 25 Dec 2026", written out so it reads the same in every browser. */
+function longDate(date: string): string {
+  const at = new Date(`${date}T00:00:00Z`);
+  return `${DAYS[at.getUTCDay()]} ${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}`;
 }
 
 interface Drawn {
@@ -143,6 +154,8 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
   const [drawn, setDrawn] = useState<Drawn | null>(null);
   const inFlight = useRef<AbortController | null>(null);
   const added = useRef<string | null>(null);
+  const [dayOff, setDayOff] = useState('');
+  const [dayOffNote, setDayOffNote] = useState<string | null>(null);
 
   useEffect(() => saveDraft(draft), [draft]);
   useEffect(() => () => inFlight.current?.abort(), []);
@@ -170,6 +183,21 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
     change({ ...draft, tasks: [...draft.tasks, task] });
   }
 
+  function addDayOff() {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dayOff)) {
+      setDayOffNote('Choose a date first.');
+      return;
+    }
+    if (draft.holidays.includes(dayOff)) setDayOffNote('That day is already in the list.');
+    else if (draft.holidays.length >= MAX_HOLIDAYS) setDayOffNote(`At most ${MAX_HOLIDAYS} days off can be given.`);
+    else {
+      // A weekend is taken, as the server takes it, and said to change nothing.
+      setDayOffNote(isWeekend(dayOff) ? 'Added. It falls on a weekend, which is not worked anyway.' : null);
+      change({ ...draft, holidays: withHoliday(draft.holidays, dayOff) });
+      setDayOff('');
+    }
+  }
+
   async function draw(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
@@ -184,11 +212,22 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
     setBusy(true);
     setRefused(null);
     try {
-      const schedule = await client.computeSchedule(draft.start, read.tasks, stop.signal);
+      const schedule = await client.computeSchedule(draft.start, read.tasks, stop.signal, draft.holidays);
       if (!stop.signal.aborted) setDrawn({ schedule, from });
     } catch (error) {
       if (stop.signal.aborted) return;
-      if (error instanceof AssistantApiError && error.code === 'invalid_schedule' && error.message) {
+      if (
+        error instanceof AssistantApiError &&
+        error.code === 'invalid_schedule' &&
+        draft.holidays.length > 0 &&
+        /^Only start_date and tasks are accepted/.test(error.message)
+      ) {
+        // A server from before days off refuses the field it does not know.
+        setRefused({
+          title: 'This server cannot take days off into account yet.',
+          advice: 'Remove the days off to draw the schedule on weekdays alone.',
+        });
+      } else if (error instanceof AssistantApiError && error.code === 'invalid_schedule' && error.message) {
         // Written by the server from the task ids the page sent: safe to show.
         setRefused({ title: error.message });
       } else {
@@ -233,6 +272,47 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
             <p id={`${id}-start-help`} className="composer__help">
               Monday to Friday are working days. A weekend start moves to the Monday.
             </p>
+          </div>
+
+          <div className="plan__off" role="group" aria-labelledby={`${id}-off-label`}>
+            <span className="composer__label" id={`${id}-off-label`}>
+              Days off
+            </span>
+            <div className="plan__off-row">
+              <input
+                className="sign-in__field"
+                type="date"
+                aria-label="A day off"
+                value={dayOff}
+                onChange={(event) => {
+                  setDayOff(event.target.value);
+                  setDayOffNote(null);
+                }}
+              />
+              <button type="button" className="button button--quiet" onClick={addDayOff}>
+                Add day off
+              </button>
+            </div>
+            <p className="composer__help" role="status">
+              {dayOffNote ?? 'Public holidays and other days nobody works. Weekends are left out already.'}
+            </p>
+            {draft.holidays.length > 0 && (
+              <ul className="plan__off-list" aria-label="Days off">
+                {draft.holidays.map((date) => (
+                  <li key={date}>
+                    <time dateTime={date}>{longDate(date)}</time>
+                    <button
+                      type="button"
+                      className="plan__off-remove"
+                      aria-label={`Remove ${longDate(date)}`}
+                      onClick={() => change({ ...draft, holidays: draft.holidays.filter((other) => other !== date) })}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <ol className="plan__tasks" aria-label="Tasks">

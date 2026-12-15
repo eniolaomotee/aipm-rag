@@ -94,7 +94,9 @@ The chart is a table, so it reads the same without the bars, and it scrolls side
 
 How the model turns the question into issues is the backend's work: the page does not control the titles or descriptions it proposes, only what it asks for.
 
-Not built: saving a schedule, and holidays.
+**Days off.** Above the tasks, the user can add dates nobody works (public holidays, a closure), up to 100. They are sent as `holidays` with the task list, and only when there are some, so a server from before holidays is still asked what it knows; if such a server refuses the field, the page says days off are not available yet. The server skips those days when it puts dates on the tasks: day numbers, slack and the critical path do not change, only dates move. The chart's note names the days off that fell inside the project, as the server returns them. A weekend date is accepted and said to change nothing. The "Schedule and critical path" activity in a conversation does not ask about days off.
+
+Not built: saving a schedule.
 
 The mock schedules what it can read from replies such as "Design, 4 days" and "Build after Design", and a sample project otherwise (`src/api/mock/schedule.ts`).
 

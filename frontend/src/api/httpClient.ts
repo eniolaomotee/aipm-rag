@@ -661,8 +661,12 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
       call('PUT', ROUTES.connectorCredentials(name), parseConnector, { body: { credentials }, signal }),
     disconnect: (name, signal) => call('DELETE', ROUTES.connectorCredentials(name), nothing, { signal }),
 
-    computeSchedule: (startDate, tasks, signal) =>
-      call('POST', ROUTES.schedules, parseComputedSchedule, { body: { start_date: startDate, tasks }, signal }),
+    computeSchedule: (startDate, tasks, signal, holidays = []) =>
+      call('POST', ROUTES.schedules, parseComputedSchedule, {
+        // Left out when there are none, so a server from before holidays is asked what it knows.
+        body: holidays.length > 0 ? { start_date: startDate, tasks, holidays } : { start_date: startDate, tasks },
+        signal,
+      }),
 
     getAction: (id, signal) => call('GET', ROUTES.action(id), parseAction, { signal }),
     // Confirming waits while the service does the work, which for a list of issues is one request each.

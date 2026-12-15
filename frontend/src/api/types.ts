@@ -98,6 +98,8 @@ export interface Schedule {
   critical_path: string[];
   /** In an order in which every task comes after those it depends on. */
   tasks: ScheduledTask[];
+  /** The days off the scheduler skipped besides weekends, `YYYY-MM-DD`. Absent from a server that knows none. */
+  holidays?: string[];
 }
 
 /** One value a connector needs from the user to connect, such as a site address or a token. */
@@ -253,6 +255,9 @@ export type ApiErrorCode =
   | 'timeout'
   | 'invalid_response'
   | 'unknown';
+
+/** How many days off one schedule may name. */
+export const MAX_HOLIDAYS = 100;
 
 export class AssistantApiError extends Error {
   readonly code: ApiErrorCode;
@@ -502,7 +507,7 @@ export interface WorkspaceClient extends AssistantClient {
    * Schedule a task list by the critical path method. The server does the
    * arithmetic; no model is asked and nothing is stored.
    */
-  computeSchedule(startDate: string, tasks: ScheduleTask[], signal?: AbortSignal): Promise<Schedule>;
+  computeSchedule(startDate: string, tasks: ScheduleTask[], signal?: AbortSignal, holidays?: string[]): Promise<Schedule>;
 
   /** A proposed action as it stands now. */
   getAction(id: string, signal?: AbortSignal): Promise<ConnectorAction>;
