@@ -7,6 +7,25 @@ function wantsLessMotion(): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+/**
+ * Counts through `count` turns, one every few seconds, and starts again after the last.
+ * It stays on the first for anyone who asked for less motion, and waits while the tab is in the background.
+ */
+export function useRotation(count: number): number {
+  const [index, setIndex] = useState(0);
+
+  useEffect(() => {
+    if (count < 2 || wantsLessMotion()) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      setIndex((current) => (current + 1) % count);
+    }, HEADLINE_HOLD_MS);
+    return () => window.clearInterval(timer);
+  }, [count]);
+
+  return index;
+}
+
 type Props = {
   /** The headlines, in turn. The first is the one read out and the one shown when motion is off. */
   lines: readonly string[];
@@ -20,16 +39,7 @@ type Props = {
  * It holds still for anyone who asked for less motion, and while the tab is in the background.
  */
 export function RotatingHeadline({ lines, onTurn }: Props) {
-  const [index, setIndex] = useState(0);
-
-  useEffect(() => {
-    if (lines.length < 2 || wantsLessMotion()) return;
-    const timer = window.setInterval(() => {
-      if (document.hidden) return;
-      setIndex((current) => (current + 1) % lines.length);
-    }, HEADLINE_HOLD_MS);
-    return () => window.clearInterval(timer);
-  }, [lines.length]);
+  const index = useRotation(lines.length);
 
   useEffect(() => {
     onTurn?.(index);
