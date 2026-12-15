@@ -954,7 +954,7 @@ At most 60 tasks. Every dependency is finish-to-start with no lag.
 | `tasks` | array of ScheduledTask | In an order in which every task comes after the tasks it depends on. |
 | `critical_path` | array of string | The `id`s of one longest chain of dependent tasks, in order. |
 | `calendar` | string | Always `"weekdays"`: Monday to Friday are working days, except the `holidays`. |
-| `holidays` | array of string | **Planned, not built.** The holidays that were skipped: those given that fall on a weekday from `start_date` to `finish_date`, each once, in date order. Empty when none was given or none falls inside the project. |
+| `holidays` | array of string | The holidays that were skipped: those given that fall on a weekday from `start_date` to `finish_date`, each once, in date order. Empty when none was given or none falls inside the project. |
 
 A ScheduledTask has the four fields of a Task and:
 
@@ -972,7 +972,7 @@ A start date that falls on a weekend is moved to the following Monday.
 
 #### Holidays
 
-**Planned, not built.** Until it is, `holidays` in a request is refused like any unknown field and a Schedule has no `holidays`.
+**Built.**
 
 A holiday is a date on which nobody works. `holidays` is an optional array of `YYYY-MM-DD` strings, at most 100. A date given twice or one that falls on a weekend is accepted and changes nothing. The order does not matter.
 
@@ -984,7 +984,7 @@ The server knows no country's public holidays: it uses the dates it is given and
 
 Computes a schedule from a task list. Needs sign-in. No model is asked, nothing is stored, and it does not count towards the question limits, so a page can call it again each time the user edits a task.
 
-Request: `{"start_date": "2026-01-05", "tasks": [Task, ...]}`, and optionally `"holidays": ["2026-01-19", ...]` (planned; see [Holidays](#holidays)). Any other field is refused.
+Request: `{"start_date": "2026-01-05", "tasks": [Task, ...]}`, and optionally `"holidays": ["2026-01-19", ...]` (see [Holidays](#holidays)). Any other field is refused.
 
 Response, status 200: `{"schedule": Schedule}`.
 
@@ -996,9 +996,9 @@ Errors, all 422 `invalid_schedule`, with a message that names the task and says 
 | Two tasks share an `id` | `Two tasks have the id "B".` |
 | A dependency names no task | `Task "C" depends on "X", which is not in the list.` |
 | A task depends on itself | `Task "C" depends on itself.` |
-| The body is not JSON, or has a field other than `start_date` and `tasks` | `Only start_date and tasks are accepted.` Once holidays are built: `Only start_date, tasks and holidays are accepted.` |
-| Planned: `holidays` is not an array, or one is not a date | `holidays: must be a list of dates in the form YYYY-MM-DD`, `holidays.3: must be a date in the form YYYY-MM-DD` |
-| Planned: more than 100 holidays | `Give at most 100 holidays.` |
+| The body is not JSON, or has a field other than `start_date` and `tasks` | `Only start_date, tasks and holidays are accepted.` |
+| `holidays` is not an array, or one is not a date | `holidays: must be a list of dates in the form YYYY-MM-DD`, `holidays.3: must be a date in the form YYYY-MM-DD` |
+| More than 100 holidays | `Give at most 100 holidays.` |
 | The dependencies form a loop | `Tasks "B" and "D" depend on each other, directly or through other tasks.` |
 | The list is empty or has more than 60 tasks | `Give between 1 and 60 tasks.` |
 
@@ -1292,7 +1292,7 @@ This section does not change silently. After it is merged, any change to a shape
 | 11 | Guided workflows | `GET /workflows`; `POST /ask` gains `workflow`; `DELETE /conversations/{id}/workflow` | Built; see [Guided workflows](#guided-workflows) |
 | 12 | Schedules and the critical path | `POST /schedules`; one more workflow, `project_schedule`, whose last answer gains `schedule` | Built; see [Schedules and the critical path](#schedules-and-the-critical-path) |
 | 13 | Saved schedules | `POST`, `GET /saved-schedules`; `GET`, `PUT`, `DELETE /saved-schedules/{id}` | Planned; see [Saved schedules](#saved-schedules) |
-| 14 | Holidays in a schedule | `POST /schedules` gains `holidays`; a Schedule gains `holidays` | Planned; see [Holidays](#holidays) |
+| 14 | Holidays in a schedule | `POST /schedules` gains `holidays`; a Schedule gains `holidays` | Built; see [Holidays](#holidays) |
 
 ### Conventions for the planned routes
 
