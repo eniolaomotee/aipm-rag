@@ -867,3 +867,33 @@ def test_an_ollama_fallback_answers_with_its_own_model(pipeline, provider, monke
 
     assert http.post("/ask", json={"question": CHARTER_QUESTION}).json()["answer"] == "From Gemma."
     assert used == ["gemma4:e2b-it-qat"]
+
+
+def test_a_request_the_providers_content_filter_refuses_is_told_apart():
+    """Azure answers 400 `content_filter`, for example for text it reads as
+    an attempt to override the instructions. It is still unavailable to
+    every caller that does not ask, and its message is not repeated."""
+
+    import httpx
+
+    from aipm_rag.model_provider import ContentRefused
+
+    def client(status, body):
+        return OpenAICompatibleClient(
+            ProviderSettings(provider="openai", base_url="http://provider.test/v1", model=MODEL),
+            transport=httpx.MockTransport(lambda request: httpx.Response(status, json=body)),
+        )
+
+    filtered = {"error": {"code": "content_filter", "message": "The response was filtered: account 1234"}}
+
+    with pytest.raises(ContentRefused) as refused:
+        client(400, filtered).complete_json(MESSAGES, SCHEMA, GenerationConfig())
+
+    assert isinstance(refused.value, GenerationUnavailable)
+    assert "1234" not in str(refused.value)
+
+    # Any other 400 is as before.
+    with pytest.raises(GenerationUnavailable, match=r"answered with an error \(400\)") as other:
+        client(400, {"error": {"code": "invalid_request_error"}}).complete_json(MESSAGES, SCHEMA, GenerationConfig())
+
+    assert not isinstance(other.value, ContentRefused)

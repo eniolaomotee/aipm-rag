@@ -82,6 +82,22 @@ class ModelProviderConfigurationError(RuntimeError):
     never their values."""
 
 
+class ContentRefused(GenerationUnavailable):
+    """The provider's own content filter refused the request (Azure answers
+    400 `content_filter`, for example when it reads the text as an attempt to
+    override the instructions). Still a GenerationUnavailable, so every
+    caller that does not ask about it behaves as before."""
+
+
+def _content_filtered(response) -> bool:
+    try:
+        error = response.json().get("error")
+    except (ValueError, AttributeError):
+        return False
+
+    return isinstance(error, dict) and error.get("code") == "content_filter"
+
+
 class ProviderThrottled(GenerationUnavailable):
     """The provider refused for now: a rate or quota limit (HTTP 429)."""
 
@@ -289,6 +305,10 @@ class OpenAICompatibleClient:
         try:
             if on_first_token is None:
                 response = self._http.post("/chat/completions", json=body)
+
+                if response.status_code == 400 and _content_filtered(response):
+                    raise ContentRefused("the model provider refused the content of the request")
+
                 self._refuse(response.status_code, response.headers)
                 return self._reply(response.json())
 
