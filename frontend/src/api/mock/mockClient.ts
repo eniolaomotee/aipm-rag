@@ -30,6 +30,7 @@ import {
 } from '../types';
 
 import { declinedAnswer, followUpAnswer, generalAnswer, libraryDocuments, partialAnswer, sufficientAnswer } from './fixtures';
+import { computeSchedule, InvalidSchedule } from './schedule';
 import { asksForAction, proposalAnswer, proposeAction, runAction, type MockActionOutcome } from './actions';
 import {
   hasWorkflow,
@@ -738,6 +739,25 @@ export function createMockClient(
       await wait(delayMs / 3, signal);
       checkAccess();
       owned(id).run = null;
+    },
+
+    async computeSchedule(startDate, tasks, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) fail('invalid_schedule', 'start_date: must be a date, YYYY-MM-DD', 422);
+      tasks.forEach((task, at) => {
+        if (!/^[A-Za-z0-9_-]{1,12}$/.test(task.id)) fail('invalid_schedule', `tasks.${at}.id: must be 1 to 12 letters, digits, - or _`, 422);
+        if (!task.name.trim() || task.name.length > 120) fail('invalid_schedule', `tasks.${at}.name: must be 1 to 120 characters`, 422);
+        if (!Number.isInteger(task.duration_days) || task.duration_days < 1 || task.duration_days > 365) {
+          fail('invalid_schedule', `tasks.${at}.duration_days: must be between 1 and 365`, 422);
+        }
+      });
+      try {
+        return computeSchedule(startDate, structuredClone(tasks));
+      } catch (error) {
+        if (error instanceof InvalidSchedule) fail('invalid_schedule', error.message, 422);
+        throw error;
+      }
     },
 
     async listConnectors(signal) {

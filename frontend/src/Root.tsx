@@ -9,6 +9,7 @@ import { errorCopy } from './lib/format';
 import { AdminPage } from './pages/AdminPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { LibraryPage } from './pages/LibraryPage';
+import { SchedulePage } from './pages/SchedulePage';
 import { AccountPage } from './pages/AccountPage';
 import { RESET_FLAG, SignInPage } from './pages/SignInPage';
 import { Link, navigate, PATHS, usePath } from './router';
@@ -21,6 +22,7 @@ const ASK: NavItem = { to: PATHS.ask, label: 'Ask', icon: 'ask' };
 const STORED: NavItem[] = [
   { to: PATHS.history, label: 'History', icon: 'history' },
   { to: PATHS.library, label: 'Library', icon: 'library' },
+  { to: PATHS.schedule, label: 'Schedule', icon: 'schedule' },
 ];
 
 const ACCOUNT: NavItem = { to: PATHS.account, label: 'Account', icon: 'account' };
@@ -178,6 +180,8 @@ export function Root({ client }: { client: AssistantClient }) {
       ? 'history'
       : workspace && path === PATHS.library
         ? 'library'
+        : workspace && path === PATHS.schedule
+          ? 'schedule'
         : admin && path === PATHS.admin
           ? 'admin'
           : passwords && path === PATHS.account
@@ -219,6 +223,12 @@ export function Root({ client }: { client: AssistantClient }) {
       {workspace && page === 'library' && (
         <PageFrame account={account}>
           <LibraryPage client={workspace} />
+        </PageFrame>
+      )}
+
+      {workspace && page === 'schedule' && (
+        <PageFrame account={account}>
+          <SchedulePage client={workspace} />
         </PageFrame>
       )}
 

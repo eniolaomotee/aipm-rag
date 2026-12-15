@@ -1,3 +1,4 @@
+import { clearDraft } from './lib/scheduleDraft';
 import type { Session } from './api/types';
 
 /**
@@ -64,6 +65,8 @@ export function saveSession(session: Pick<Session, 'token' | 'expires_at'>): Sto
 export function clearSession(): void {
   try {
     storage()?.removeItem(KEY);
+    // What one user typed is not left for the next on a shared computer.
+    clearDraft();
   } catch {
     // Nothing to remove from.
   }

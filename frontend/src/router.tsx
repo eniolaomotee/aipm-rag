@@ -12,6 +12,8 @@ export const PATHS = {
   ask: '/',
   history: '/history',
   library: '/library',
+  /** A task list scheduled into a Gantt chart. */
+  schedule: '/schedule',
   admin: '/admin',
   /** Setting or changing a password. */
   account: '/account',
