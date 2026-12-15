@@ -105,7 +105,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE
     ON users, conversations, messages, feedback,
        invites, sign_in_links, sessions, passwords, answer_cache,
        queue_tickets, limit_events,
-       connector_credentials, connector_actions TO aipm_app;
+       connector_credentials, connector_actions, saved_schedules TO aipm_app;
 GRANT SELECT ON alembic_version TO aipm_app;
 ```
 

@@ -40,7 +40,7 @@ In rough order of how much a user would notice:
 | Quality of the answers on the current model | The 48-question evaluation was run on the earlier local model, not on `gpt-4.1-mini`. [generation-evaluation.md](generation-evaluation.md) |
 | Retrieval quality with the two guides present | Not measured. The evaluation corpus on the development machine does not contain them, on purpose. [ingestion.md](ingestion.md#the-scrum-and-kanban-guides) |
 | Kanban support, sprints and boards in Jira, a second connector, scheduled digests | Not started. |
-| Gantt chart and critical path from a task list | Not started. |
+| Gantt chart and critical path from a task list | Built: `POST /schedules`, the `project_schedule` workflow, holidays and saved schedules on the backend, and the chart on the page. See [schedules.md](schedules.md). Not built: public-holiday calendars (the user types the dates), lags and other dependency types, resources. |
 
 [known-limitations.md](known-limitations.md) lists the limits of what is built.
 

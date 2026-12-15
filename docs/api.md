@@ -1026,7 +1026,7 @@ Putting the tasks into Jira afterwards is an ordinary question, proposed as an [
 
 ### Saved schedules
 
-**Planned, not built** (issue #209). Until it is, these routes answer 404 or 405, and a page should hide saving when `GET /saved-schedules` does.
+**Built** (`src/aipm_rag/api_saved_schedules.py`, issue #209). A server from before it was built answers 404 or 405 on these routes, and a page should hide saving when `GET /saved-schedules` does.
 
 A saved schedule is the **input** of a schedule, kept in the user's account under a name: the start date, the tasks and the holidays. The computed dates are not stored. To show one, a page sends its `start_date`, `tasks` and `holidays` to [`POST /schedules`](#post-schedules).
 
@@ -1291,7 +1291,7 @@ This section does not change silently. After it is merged, any change to a shape
 | 10 | Connectors and actions | `GET /connectors`; `PUT`, `DELETE /connectors/{name}/credentials`; `GET /actions/{id}`; `POST /actions/{id}/confirm`, `/cancel`; `POST /ask` gains `connector_reads`, `proposed_action` and `basis` `"connectors"` | Planned; off unless `AIPM_CONNECTORS` is set. See [Connectors and actions](#connectors-and-actions) |
 | 11 | Guided workflows | `GET /workflows`; `POST /ask` gains `workflow`; `DELETE /conversations/{id}/workflow` | Built; see [Guided workflows](#guided-workflows) |
 | 12 | Schedules and the critical path | `POST /schedules`; one more workflow, `project_schedule`, whose last answer gains `schedule` | Built; see [Schedules and the critical path](#schedules-and-the-critical-path) |
-| 13 | Saved schedules | `POST`, `GET /saved-schedules`; `GET`, `PUT`, `DELETE /saved-schedules/{id}` | Planned; see [Saved schedules](#saved-schedules) |
+| 13 | Saved schedules | `POST`, `GET /saved-schedules`; `GET`, `PUT`, `DELETE /saved-schedules/{id}` | Built; see [Saved schedules](#saved-schedules) |
 | 14 | Holidays in a schedule | `POST /schedules` gains `holidays`; a Schedule gains `holidays` | Built; see [Holidays](#holidays) |
 
 ### Conventions for the planned routes

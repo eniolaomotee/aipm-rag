@@ -65,6 +65,7 @@ All code is under `src/aipm_rag/`.
 | `app_database.py` | Access to the application database: refused names, the application role's check, the readiness check |
 | `app_store.py` | What the API reads and writes in the application database, scoped to the owner; the one exception is the admin's feedback list, which selects no identity |
 | `api_conversations.py` | The conversation routes |
+| `api_saved_schedules.py`, `saved_schedule_store.py` | Saved schedules: a schedule's input kept in the owner's account, checked by `schedule.py` before it is stored. [schedules.md](schedules.md). |
 | `api_feedback.py` | The feedback routes and the admin check |
 | `api_library.py` | `GET /documents`: one read-only query over the knowledge database |
 | `api_queue.py` | Who may ask now, who waits and who is refused: slots, the queue, one question per user, the rate limit |
