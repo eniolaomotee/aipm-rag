@@ -136,7 +136,11 @@ describe('a schedule in an answer', () => {
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: /Schedule and critical path/ }));
-    for (const reply of ['2026-01-05', 'Design, 4 days\nBuild, 8 days\nGuide, 2 days', 'Build after Design\nGuide after Design']) {
+    const replies = ['2026-01-05', 'Design, 4 days\nBuild, 8 days\nGuide, 2 days', 'Build after Design\nGuide after Design'];
+    for (const [at, reply] of replies.entries()) {
+      // The field is enabled for a moment after Reply is pressed, before the question goes out:
+      // wait for the step this reply answers, or a slow machine types it into the turn before.
+      await screen.findByText(`Step ${at + 1} of ${replies.length}`, {}, { timeout: 8000 });
       await waitFor(() => expect(screen.getByLabelText('Your reply')).toBeEnabled());
       await user.type(screen.getByLabelText('Your reply'), reply.replace(/\n/g, '{Shift>}{Enter}{/Shift}'));
       await user.click(screen.getByRole('button', { name: 'Reply' }));
@@ -152,4 +156,46 @@ describe('a schedule in an answer', () => {
     render(<App client={client} resume={stored} />);
     expect(await screen.findByRole('region', { name: 'Schedule' }, { timeout: 8000 })).toBeInTheDocument();
   }, 30_000);
+});
+
+describe('arrows and the dark chart', () => {
+  it('draws one arrow per dependency, and marks those along the critical path', () => {
+    const { container } = render(<Gantt schedule={sample()} />);
+    const arrows = [...container.querySelectorAll('.gantt__arrow')].map((arrow) => [
+      arrow.getAttribute('data-from'),
+      arrow.getAttribute('data-to'),
+      arrow.classList.contains('gantt__arrow--critical'),
+    ]);
+    const expected = sample().tasks.flatMap((task) => task.depends_on.map((needed) => `${needed}>${task.id}`));
+    expect(arrows.map(([from, to]) => `${from}>${to}`)).toEqual(expected);
+    expect(arrows.filter(([, , critical]) => critical).map(([from, to]) => `${from}>${to}`)).toEqual(['A>B', 'B>C', 'C>E', 'E>G']);
+    // Decoration: the rows say the same in words.
+    expect(container.querySelector('.gantt__arrows')).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByText('Must finish first')).toBeInTheDocument();
+  });
+
+  it('draws no arrows, and no key for them, when nothing depends on anything', () => {
+    const { container } = render(<Gantt schedule={computeSchedule('2026-01-05', [{ id: 'A', name: 'One', duration_days: 2, depends_on: [] }])} />);
+    expect(container.querySelector('.gantt__arrows')).toBeNull();
+    expect(screen.queryByText('Must finish first')).not.toBeInTheDocument();
+  });
+
+  it('switches the chart to a dark surface and remembers the choice', async () => {
+    window.localStorage.removeItem('aipm.chart.theme');
+    const first = render(<Gantt schedule={sample()} />);
+    const user = userEvent.setup();
+    const toggle = screen.getByRole('button', { name: 'Dark chart' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('region', { name: 'Schedule' })).not.toHaveClass('gantt--dark');
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('region', { name: 'Schedule' })).toHaveClass('gantt--dark');
+    first.unmount();
+
+    render(<Gantt schedule={sample()} />);
+    expect(screen.getByRole('button', { name: 'Dark chart' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Dark chart' }));
+    expect(window.localStorage.getItem('aipm.chart.theme')).toBe('light');
+  });
 });
