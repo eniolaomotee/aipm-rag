@@ -1026,7 +1026,7 @@ Putting the tasks into Jira afterwards is an ordinary question, proposed as an [
 
 ### Draft plans
 
-**Planned, not built** (issue #221). Until it is, `POST /schedules/draft` answers 404 or 405, and a page should hide drafting when it does.
+**Built** (`src/aipm_rag/draft_plan.py`, issue #221). A server from before it was built answers 404 or 405 on `POST /schedules/draft`, and a page should hide drafting when it does.
 
 A draft plan is a task list the model proposes from a description of a project, for a user who does not have one yet. It is a starting point to edit, and it is labelled as one.
 
@@ -1342,7 +1342,7 @@ This section does not change silently. After it is merged, any change to a shape
 | 12 | Schedules and the critical path | `POST /schedules`; one more workflow, `project_schedule`, whose last answer gains `schedule` | Built; see [Schedules and the critical path](#schedules-and-the-critical-path) |
 | 13 | Saved schedules | `POST`, `GET /saved-schedules`; `GET`, `PUT`, `DELETE /saved-schedules/{id}` | Built; see [Saved schedules](#saved-schedules) |
 | 14 | Holidays in a schedule | `POST /schedules` gains `holidays`; a Schedule gains `holidays` | Built; see [Holidays](#holidays) |
-| 15 | Draft plans | `POST /schedules/draft` | Planned; see [Draft plans](#draft-plans) |
+| 15 | Draft plans | `POST /schedules/draft` | Built; see [Draft plans](#draft-plans) |
 
 ### Conventions for the planned routes
 
