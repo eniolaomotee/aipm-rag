@@ -1053,6 +1053,8 @@ export function createMockClient(
     async listDocuments(pageOptions = {}) {
       await wait(delayMs / 3, pageOptions.signal);
       checkAccess();
+      // The owner's rule: the list of documents is for admins.
+      requireAdmin();
 
       const all = libraryDocuments
         .filter((document) => !pageOptions.collection || document.collection === pageOptions.collection)
