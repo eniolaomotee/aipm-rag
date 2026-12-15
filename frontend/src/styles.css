@@ -4113,3 +4113,36 @@ p.plan__problems {
     animation: none;
   }
 }
+
+/* --- Schedule page: sending the tasks to Jira ---------------------------- */
+
+.tojira {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  width: 100%;
+  max-width: 56rem;
+  padding-top: var(--space-md);
+}
+
+.tojira__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.tojira__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-sm);
+}
+
+.tojira__row .plan__field {
+  width: 10rem;
+}
+
+.tojira__row .button {
+  margin: 0;
+  height: 2.875rem;
+}
