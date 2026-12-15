@@ -1,6 +1,6 @@
 # Hermes Agent
 
-Hermes is a separate local agent. It does not run inside this API and it is not deployed on Railway. For the demo it reads a JSON export of Jira issues and writes a Markdown draft. A person reads that draft before anything is sent. Hermes has no Telegram, Slack, Discord or email connection.
+Hermes is a separate local agent. It does not run inside this API and it is not deployed on Railway. Once a week it loads a saved schedule, asks `POST /schedules` for the dates, and writes a draft of this week's critical tasks. The account and the token are supplied outside this repository. A person reads that draft before anything is sent. Hermes has no Telegram, Slack, Discord or email connection.
 
 Checked on 15 December 2026, on an Apple M2 with 16 GB of RAM: Hermes Agent v1.0.4, Ollama 0.40.22, model `qwen3.5:4b`, context 64000. A one-shot prompt answered `pong` from that local model. The gateway log said `No messaging platforms enabled` and `Channel directory built: 0 target(s)`.
 
@@ -111,3 +111,34 @@ hermes cron run <id shown for the job>
 ```
 
 `hermes cron list` shows the three jobs, each with `Deliver: local`. The draft to review is the file in `outbox/`.
+
+## This week's critical tasks
+
+One job, Friday at 16:00 Europe/Lisbon. It does not use the model and it does not read `inbox/issues.json`. It runs `scripts/weekly_critical_digest.py`: load the saved schedule named by `AIPM_SAVED_SCHEDULE_ID`, send its `start_date`, `tasks` and `holidays` to `POST /schedules`, and write the critical tasks whose dates fall in the current week. The file starts with `DRAFT — a person reviews this before it is sent.` Nothing is emailed from here.
+
+Whoever connects Hermes to the API puts these three lines in `~/.hermes/.env`. They are not committed.
+
+```
+AIPM_API_URL=https://the-api
+AIPM_API_TOKEN=the-bearer-token
+AIPM_SAVED_SCHEDULE_ID=the-uuid-of-the-saved-schedule
+```
+
+`AIPM_DIGEST_OUT` is where the draft is written. Leave it unset to use only the job's own output.
+
+Point the job at the script in this repository:
+
+```
+mkdir -p "$HOME/.hermes/scripts"
+ln -sf "$PWD/scripts/weekly_critical_digest.py" "$HOME/.hermes/scripts/weekly_critical_digest.py"
+hermes cron create "0 16 * * 5" \
+  --name weekly-critical \
+  --deliver local \
+  --no-agent \
+  --no-wrap-response \
+  --timezone Europe/Lisbon \
+  --grace-minutes 0 \
+  --script "$HOME/.hermes/scripts/weekly_critical_digest.py"
+```
+
+Run it once, after the three lines are in place: `hermes cron run` with the id from `hermes cron list`. The draft is the job's output. A missing setting prints the name of the setting and does not call the API.
