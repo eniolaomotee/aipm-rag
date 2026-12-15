@@ -194,6 +194,8 @@ export function createMockClient(
     passwords?: Record<string, string>;
     /** False for a server with guided workflows switched off: none are listed and none can be started. */
     workflows?: boolean;
+    /** False for a server that does not draft plans: the route is not there. */
+    draftPlans?: boolean;
     /** False for a server from before saved schedules: the routes are not there. */
     savedSchedules?: boolean;
     /** False for a server with no connectors switched on: none are listed. */
@@ -793,6 +795,47 @@ export function createMockClient(
         if (error instanceof InvalidSchedule) fail('invalid_schedule', error.message, 422);
         throw error;
       }
+    },
+
+    async canDraftPlan(signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      return options.draftPlans !== false && options.workflows !== false;
+    },
+    async draftPlan(description, startDate, signal) {
+      await wait(delayMs, signal);
+      checkAccess();
+      if (options.draftPlans === false || options.workflows === false) fail('not_found', 'Not found.', 404);
+      const about = description.trim();
+      if (about.length < 10 || about.length > 2000) {
+        fail('invalid_schedule', 'description: must be between 10 and 2000 characters', 422);
+      }
+      if (startDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+        fail('invalid_schedule', 'start_date: must be a date, YYYY-MM-DD', 422);
+      }
+      // The mock cannot judge a description; one with fewer than three words stands in for "not a project".
+      if (about.split(/\s+/).length < 3) {
+        fail('invalid_schedule', 'That does not describe a project I can plan. Say what the project should deliver.', 422);
+      }
+      const tasks = [
+        { id: 'A', name: 'Agree the scope and the deliverables', duration_days: 3, depends_on: [] },
+        { id: 'B', name: 'Plan the work and the roles', duration_days: 2, depends_on: ['A'] },
+        { id: 'C', name: 'Design', duration_days: 5, depends_on: ['B'] },
+        { id: 'D', name: 'Build', duration_days: 10, depends_on: ['C'] },
+        { id: 'E', name: 'Prepare the test cases', duration_days: 3, depends_on: ['C'] },
+        { id: 'F', name: 'Test and fix', duration_days: 4, depends_on: ['D', 'E'] },
+        { id: 'G', name: 'Hand over', duration_days: 1, depends_on: ['F'] },
+      ];
+      const schedule = computeSchedule(startDate ?? new Date().toISOString().slice(0, 10), structuredClone(tasks), []);
+      return {
+        draft: { start_date: schedule.start_date, tasks, holidays: [] },
+        schedule,
+        assumptions: ['One small team works on the project full time.', 'Testing starts only when the build is complete.'],
+        notice:
+          'This is a draft the assistant wrote from your description and general practice, not from your course documents. Check every task, duration and dependency before you rely on it.',
+        // "in N weeks" in the description stands in for the model reading a time from it.
+        target_days: /(\d+) weeks?/.test(about) ? Number(/(\d+) weeks?/.exec(about)![1]) * 5 : null,
+      };
     },
 
     async listSavedSchedules(signal) {

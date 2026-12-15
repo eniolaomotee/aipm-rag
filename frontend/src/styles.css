@@ -4386,3 +4386,90 @@ p.plan__problems {
     animation: none;
   }
 }
+
+/* --- Schedule page: a plan drafted from a description ---------------------- */
+
+.describe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  width: 100%;
+  margin-bottom: var(--space-lg);
+}
+
+.describe__field {
+  min-height: 5.5rem;
+  padding-right: 1.125rem;
+}
+
+.describe__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.describe__foot .button--primary {
+  flex: none;
+  white-space: nowrap;
+}
+
+.describe__note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
+.describe__note--problem {
+  color: var(--error);
+}
+
+.drafted {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  width: 100%;
+  margin-bottom: var(--space-lg);
+  padding: var(--space-md);
+  border: 1px dashed var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper-sunk);
+  font-size: var(--text-sm);
+}
+
+.drafted p {
+  margin: 0;
+}
+
+.drafted__tag {
+  align-self: flex-start;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper-raised);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.drafted__lead {
+  font-weight: 600;
+}
+
+.drafted__list {
+  list-style: disc;
+  margin: 0;
+  padding-left: 1.25rem;
+  color: var(--ink-soft);
+}
+
+@media (max-width: 40rem) {
+  .describe__foot {
+    flex-wrap: wrap;
+  }
+}
