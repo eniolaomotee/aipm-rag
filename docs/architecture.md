@@ -82,6 +82,7 @@ All code is under `src/aipm_rag/`.
 | `draft_plan.py` | A draft task list from a description: the model proposes, `schedule.py` checks and schedules. [schedules.md](schedules.md). |
 | `schedule.py` | The critical path method: checks a task list and computes dates, slack and the critical path. No model, no database. [schedules.md](schedules.md). |
 | `connector_answer.py` | A connected user's question: the model leaves it to the documents, reads from a connector and answers, or proposes a write |
+| `connectors/atlassian_oauth.py` | Atlassian's OAuth 2.0: the authorize address, the code exchange, the rotating renewal and the list of sites. Three fixed addresses; fixed-text failures. |
 | `connector_store.py` | Each user's connector credentials, sealed with `AIPM_CONNECTOR_KEY`, and the proposed actions, scoped to the owner; claiming an action to run it once |
 | `api_connectors.py` | The routes: list connectors, connect and forget one, read, confirm and cancel an action |
 | `aipm_generation/` (separate package) | Prompt, model client, output validation; see its `NOTICE.md` |

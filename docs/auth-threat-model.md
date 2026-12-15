@@ -117,6 +117,26 @@ The owner chose to let a person set a password, because signing in from the inbo
 
 What passwords do not change: who may sign in (a shut-out address is refused with a right password too), roles, and what a session can do.
 
+## Connecting Jira with Atlassian's sign-in (added 2026-12-16)
+
+Before this, a user pasted a Jira API token into the page. Such a token does everything the user can do in every Atlassian product, never expires by itself, and passed through our page, our server and our database. Now the user approves this application on Atlassian's page, and the server holds tokens limited to three Jira scopes that the user can withdraw at Atlassian at any time. Details are in `docs/connectors.md`.
+
+| Threat | What stops it |
+|---|---|
+| An attacker makes a victim's browser finish a connection the attacker started, so the victim's assistant writes to the attacker's Jira (login CSRF) | `state` is 256 random bits, stored only as a hash, bound to the user who started and to the connector, valid 10 minutes, and used up in one database statement. The callback needs that same user's session. Another user's state, a made-up one and a used one get the same 422. |
+| A code or state is replayed | The state is used up before Atlassian is called, so the second post stops there and Atlassian is not asked again. Atlassian itself accepts a code once. |
+| A stolen authorization code is exchanged elsewhere | The exchange needs the client secret, which only the server holds. The page never sees it. (Atlassian documents no PKCE for these apps.) |
+| The page is tricked into sending the user to another site afterwards | `return_to` must be a path on our own site: one leading `/`, no `//`, no backslash, no whitespace or control character, at most 200 characters. The server never redirects; it only hands the path back. |
+| The database is read | Access and refresh tokens are sealed with AES-GCM under `AIPM_CONNECTOR_KEY`, bound to the user and connector. States are hashes. The client secret is not in the database. |
+| A token, code or the client secret leaks through a response or a log | None is ever returned or logged. Failures are fixed text chosen from the status code; Atlassian's reply is never repeated. Tests search responses, logs and the stored rows for each of them. |
+| The server is made to call an address of the attacker's choosing | The three addresses are constants. The only variable part is the site id, which must look like a cloud id and must be in Atlassian's own list for that user. Redirects are not followed. |
+| A user reaches another user's Jira | Tokens are stored and looked up by the owner's user ID only; sites are listed with the asker's own token. |
+| Two requests renew at once and one stores a dead refresh token | The credentials row is locked while Atlassian is asked, and the new pair is written in the same transaction. |
+| A write runs on a site other than the one it was proposed for | Choosing another site cancels the user's pending actions. |
+| Someone floods the start route | 10 starts or connection attempts per user per 10 minutes, then 429. Expired states are deleted as new ones are made. |
+
+Accepted for now: disconnecting forgets our tokens but does not revoke the approval at Atlassian (no revocation call is documented); the user removes it under their Atlassian account's connected apps. The three scopes cover every Jira site the user picks at approval, not one project. The app is shared without Atlassian's review, so users see Atlassian's notice saying so.
+
 ## Residual risks, accepted for now
 
 - **A password can be guessed, reused or phished; a link cannot be reused.** Passwords make the account as strong as the password its owner picked. There is no check against lists of leaked passwords, no second factor and no notice by email when a password is set or changed. A distributed guessing attempt is slowed per address only.
