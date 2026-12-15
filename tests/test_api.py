@@ -843,6 +843,11 @@ def test_the_api_has_no_route_that_changes_the_documents(pipeline):
         ("GET", "/connectors"),
         ("PUT", "/connectors/{name}/credentials"),
         ("DELETE", "/connectors/{name}/credentials"),
+        # Connecting on a service's own sign-in page: the application database only.
+        ("POST", "/connectors/{name}/oauth/start"),
+        ("POST", "/connectors/{name}/oauth/callback"),
+        ("GET", "/connectors/{name}/sites"),
+        ("PUT", "/connectors/{name}/site"),
         ("GET", "/actions/{action_id}"),
         ("POST", "/actions/{action_id}/confirm"),
         ("POST", "/actions/{action_id}/cancel"),

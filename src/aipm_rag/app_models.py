@@ -31,7 +31,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # The migration a running server expects. A test fails if this is not the
 # head of alembic_app/versions.
-APP_SCHEMA_REVISION = "a8d2c4e6f1b3"
+APP_SCHEMA_REVISION = "b3e5f7a9c1d2"
 
 APP_TABLES = (
     "users", "conversations", "messages", "feedback",
@@ -40,6 +40,7 @@ APP_TABLES = (
     "queue_tickets", "limit_events",
     "connector_credentials", "connector_actions",
     "saved_schedules",
+    "connector_oauth_states",
 )
 
 # SHA-256, in hexadecimal.
@@ -401,6 +402,25 @@ class ConnectorActionDB(AppBase):
 
 
 SAVED_SCHEDULE_NAME_MAX_LENGTH = 120
+RETURN_TO_MAX_LENGTH = 200
+
+
+class ConnectorOAuthStateDB(AppBase):
+    """The one-time `state` of a connection being made on a service's own
+    sign-in page. Only its hash is stored. It belongs to one user and one
+    connector, and is used at most once. See `aipm_rag.connector_store`."""
+
+    __tablename__ = "connector_oauth_states"
+    __table_args__ = (Index("ix_connector_oauth_states_expires", "expires_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    connector: Mapped[str] = mapped_column(String(CONNECTOR_NAME_MAX_LENGTH), nullable=False)
+    state_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH), nullable=False, unique=True)
+    return_to: Mapped[str | None] = mapped_column(String(RETURN_TO_MAX_LENGTH), nullable=True)
+    created_at: Mapped[datetime] = _created_at()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class SavedScheduleDB(AppBase):

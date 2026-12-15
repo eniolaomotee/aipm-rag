@@ -56,7 +56,14 @@ from aipm_rag.assistant import (
 )
 from aipm_rag.retrieval.pipeline import FROZEN_BASELINE
 from aipm_rag.app_database import open_app_engine, storage_problem
-from aipm_rag.api_connectors import ConnectorResult, ConnectorSetup, connector_context, connectors_from_env
+from aipm_rag.api_connectors import (
+    ConnectorResult,
+    ConnectorSetup,
+    ConnectorUsesCredentials,
+    ConnectorUsesOAuth,
+    connector_context,
+    connectors_from_env,
+)
 from aipm_rag.connector_answer import ConnectorTurnFailed, connector_turn
 from aipm_rag.api_connectors import register as register_connectors
 from aipm_rag.api_conversations import register as register_conversations
@@ -103,7 +110,14 @@ from aipm_rag.app_store import (
     get_conversation,
     remember_user,
 )
-from aipm_rag.connector_store import ActionNotFound, ActionNotPending, attach_action, propose_action
+from aipm_rag.connector_store import (
+    ActionNotFound,
+    ActionNotPending,
+    OAuthStateInvalid,
+    attach_action,
+    propose_action,
+)
+from aipm_rag.connectors.base import NotConnected
 from aipm_rag.connectors import (
     ConnectorConfigurationError,
     ConnectorNotFound,
@@ -282,6 +296,13 @@ _FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
     (SavedScheduleLimit, 409, "saved_schedule_limit",
      f"You already have {MAX_SAVED_SCHEDULES} saved schedules. Delete one to save another."),
     (ConnectorNotFound, 404, "connector_not_found", "No connector by this name is switched on."),
+    (OAuthStateInvalid, 422, "oauth_state_invalid",
+     "This connection attempt is no longer valid. Start connecting again."),
+    (ConnectorUsesOAuth, 409, "connector_uses_oauth",
+     "This service is connected by signing in to it, not with typed credentials."),
+    (ConnectorUsesCredentials, 409, "connector_uses_credentials",
+     "This service is connected with typed credentials."),
+    (NotConnected, 409, "connector_not_connected", "This service is not connected."),
     (RejectedCredentials, 422, "connector_rejected_credentials",
      "The service refused these credentials. Nothing was stored."),
     (ConnectorUnavailable, 503, "connector_unavailable",
@@ -936,6 +957,10 @@ def create_app(
     @app.exception_handler(InvalidEmail)
     @app.exception_handler(TooManyAttempts)
     @app.exception_handler(ConnectorNotFound)
+    @app.exception_handler(OAuthStateInvalid)
+    @app.exception_handler(ConnectorUsesOAuth)
+    @app.exception_handler(ConnectorUsesCredentials)
+    @app.exception_handler(NotConnected)
     @app.exception_handler(RejectedCredentials)
     @app.exception_handler(ConnectorUnavailable)
     @app.exception_handler(ActionNotFound)
