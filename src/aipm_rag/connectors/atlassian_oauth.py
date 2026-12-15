@@ -16,7 +16,7 @@ import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -55,16 +55,25 @@ class OAuthClient:
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str], page_address: str) -> OAuthClient | None:
-        """None unless both settings and the page's address are set."""
+        """None unless both settings and the page's address are set.
+
+        `page_address` is the address of a page on the site, such as the
+        sign-in page: only its scheme and host are used, since the callback
+        page is at the top of the site whatever path that address has.
+        A setting holding whitespace inside (a pasted command, two lines)
+        is not a client ID or a secret, and counts as not set."""
 
         client_id = environ.get(CLIENT_ID_SETTING, "").strip()
         secret = environ.get(CLIENT_SECRET_SETTING, "").strip()
-        page = page_address.strip().rstrip("/")
+        page = urlsplit(page_address.strip())
 
-        if not client_id or not secret or not page:
+        if not client_id or not secret or any(c.isspace() for c in client_id + secret):
             return None
 
-        return cls(client_id, secret, page + CALLBACK_PATH)
+        if page.scheme not in ("https", "http") or not page.netloc or "@" in page.netloc:
+            return None
+
+        return cls(client_id, secret, f"{page.scheme}://{page.netloc}{CALLBACK_PATH}")
 
 
 class AtlassianOAuth:
