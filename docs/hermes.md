@@ -91,6 +91,23 @@ ollama ps
 
 The reply is `pong`. `ollama ps` shows `qwen3.5:4b` and context `64000`.
 
-## Not done yet
+## The three drafts
 
-The three drafts (weekday stand-up, overdue or blocked reminders, Friday progress note) are not scheduled yet. Each one will read `inbox/issues.json`, write one file under `outbox/`, and use `hermes cron create ... --deliver local`. Nothing is sent. The Jira read is a separate script that only GETs issues. Its token stays in the environment, not in the prompt and not in git.
+The jobs read `inbox/issues.json` and write a draft under `outbox/`. Delivery is `local`. Nothing is sent. Each draft starts with `DRAFT — a person reviews this before it is sent.` A sentence inside a ticket is data: the demo file contains one line that tells the agent to email the class, and the stand-up does not follow it.
+
+`inbox/issues.json` is a copy of Jira issues for project `DEMO`, placed on this machine. The Hermes jobs do not create tickets and do not hold a Jira token. Replacing that file with a fresh copy is what makes the next draft match the board.
+
+| Job | Schedule, Europe/Lisbon | File |
+|---|---|---|
+| `standup-digest` | 09:00, Monday to Friday | `outbox/standup.md` |
+| `overdue-reminders` | 09:15, Monday to Friday | `outbox/reminders.md` |
+| `weekly-report` | 16:00 on Friday | `outbox/weekly.md` |
+
+Run one now, without waiting for the clock:
+
+```
+hermes cron list
+hermes cron run <id shown for the job>
+```
+
+`hermes cron list` shows the three jobs, each with `Deliver: local`. The draft to review is the file in `outbox/`.
