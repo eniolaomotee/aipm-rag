@@ -25,7 +25,7 @@ Day numbers become dates on a Monday-to-Friday calendar. A start date on a weeke
 ## Limits, chosen on purpose
 
 - Every dependency is finish-to-start with no lag. Start-to-start, finish-to-finish and lead or lag times are not supported.
-- Working days are Monday to Friday. Public holidays and a team's days off are not known.
+- Working days are Monday to Friday, without the holidays the caller gives. The server knows no country's public holidays: `POST /schedules` takes a list of dates (`holidays`, at most 100) and skips those. A holiday has no day number, so it moves dates and nothing else: durations, slack and the critical path are the same with or without it. The schedule returns the holidays that fell on a weekday inside the project, for the chart to mark. A start date on a holiday moves to the next working day. The `project_schedule` workflow does not ask about holidays.
 - Durations are whole working days, 1 to 365. At most 60 tasks, 20 dependencies each.
 - One resource calendar: nothing checks whether one person is given two tasks at once.
 - A schedule is not stored by itself. The workflow's answer keeps the one it computed; a schedule from `POST /schedules` exists only in the response.
