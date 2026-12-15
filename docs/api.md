@@ -587,7 +587,7 @@ data: {"answer": "…", "sources": [], "insufficient_context": false, "…": "�
 
 ### `GET /documents`
 
-The approved documents the assistant can answer from, by title. Read-only. Takes `limit`, `cursor` and an optional `collection` (`school` or `general`). Status 200:
+The approved documents the assistant can answer from, by title. **Admins only** (planned, issue #230; until it is built the route answers any signed-in user): a student gets 403 `forbidden`, before anything is read. The role is checked on every call, as on the other admin routes. Read-only. Takes `limit`, `cursor` and an optional `collection` (`school` or `general`). Status 200:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -617,10 +617,10 @@ Only approved documents with a searchable version are listed: the documents `POS
 - **Order.** By title without regard to case, then by `document_id`. Two documents may share a title.
 - **`file_type`** is `"pdf"`, `"docx"`, `"xlsx"` or `"other"`. It is taken from the extension of the stored file inside the database; the path itself is never read out.
 - **`collection`** is never null in practice, because only shared documents are listed. A file that belongs to one user's project is not listed to anyone, approved or not. (No project file exists today, and the assistant has no project scope yet.)
-- **Everyone signed in sees the same list.** It is read through the read-only connection of the knowledge database, is not rate limited, and does not wait in the question queue.
+- **Every admin sees the same list.** A student is not shown the library; the sources under an answer still name the documents that answer used, with their attribution. It is read through the read-only connection of the knowledge database, is not rate limited, and does not wait in the question queue.
 - `limit` is 1 to 100, default 20. A `cursor` belongs to the `collection` it was issued with.
 
-Errors: 422 `invalid_request`; 503 `retrieval_unavailable` when the knowledge database cannot be read; and those of sign-in.
+Errors: 403 `forbidden`; 422 `invalid_request`; 503 `retrieval_unavailable` when the knowledge database cannot be read; and those of sign-in.
 
 ### The queue and the limits
 
@@ -1453,3 +1453,4 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-11 | **Changed, at the owner's decision:** a question the documents do not cover may now be answered from the model's general knowledge. `POST /ask` and the final event of `POST /ask/events` gain `basis` (`documents`, `general_knowledge`, `none`). Before this, `insufficient_context: true` always meant the fixed sentence; it now also covers a general answer, and `limitation` then carries a fixed notice. Off unless `AIPM_GENERAL_ANSWERS=on`. A client that ignores `basis` still shows the answer and the notice. | the general-answers pull request |
 | 2026-12-15 | **Added, at the owner's request: saved schedules (item 13) and holidays (item 14).** Planned, not built. Five new routes under `/saved-schedules` keep a schedule's input in the user's account; two new codes, `saved_schedule_not_found` (404) and `saved_schedule_limit` (409). `POST /schedules` gains the optional request field `holidays`, and a Schedule gains `holidays`, always present once built. **One existing message changes when holidays are built:** the `invalid_schedule` message for an unknown field becomes `Only start_date, tasks and holidays are accepted.` The meaning of `calendar` is reworded; its value stays `"weekdays"`. The `project_schedule` workflow does not ask about holidays: its `schedule.holidays` is always empty. | the contract pull request for saved schedules and holidays |
 | 2026-12-15 | **Added, at the owner's request: draft plans (item 15).** Planned, not built; off unless `AIPM_WORKFLOWS=on`. `POST /schedules/draft` asks the model for a task list from a description, and the server checks and schedules it. It counts as a question for the queue and the limits. No new code: it uses `invalid_schedule`, `not_found`, `invalid_model_output`, `model_unavailable` and the queue's codes. No existing route, shape or code changes. | the contract pull request for draft plans |
+| 2026-12-15 | **Changed, at the owner's request: `GET /documents` is for admins only.** Planned, not built. A student gets 403 `forbidden`; the response for an admin is unchanged. The page already hides the Library from students and does not call the route for them (#229). Sources under an answer are unchanged. Issue #230. |
