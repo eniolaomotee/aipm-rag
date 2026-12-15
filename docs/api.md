@@ -808,7 +808,7 @@ Errors: 404 `action_not_found`; 409 `action_not_pending`; `storage_unavailable`;
 | `read_channel` | Read | `channel` (a channel ID such as `C0123ABCD`), `limit` (1–50) | `Read 20 messages in Slack channel C0123ABCD` |
 | `post_message` | **Write** | `channel`, `text` (1–3,000 characters) | `Post a message of 412 characters to Slack channel C0123ABCD` |
 
-A message is posted as plain text: `&`, `<` and `>` are escaped, so nothing in it becomes a mention, `@channel` or a link, and links are not unfurled. A read keeps at most 500 characters of each message. `result` when done: `{"channel": "C0123ABCD", "ts": "…"}`.
+A message is posted as plain text: `&`, `<` and `>` are escaped, so nothing in it becomes a mention, `@channel` or a link, and links are not unfurled. A read keeps at most 500 characters of each message. `result` when done: `{"key": "C0123ABCD", "ts": "…"}`: the channel, and Slack's timestamp of the message.
 
 **Google Calendar** (`google_calendar`). Fields: `client_id`, `client_secret` (secret) and `refresh_token` (secret), from an OAuth client the user made in their own Google Cloud project with the scope `https://www.googleapis.com/auth/calendar.events`. `client_id` must end in `.apps.googleusercontent.com`; none of the three may contain a space. The server calls only `https://oauth2.googleapis.com/token` and `https://www.googleapis.com/calendar/v3/`. Connecting exchanges the refresh token and reads the primary calendar; `account` is that calendar's name (usually the account's email). Only the user's primary calendar is used.
 
@@ -817,7 +817,7 @@ A message is posted as plain text: `&`, `<` and `>` are escaped, so nothing in i
 | `list_events` | Read | `days` (1–31), `limit` (1–50) | `Listed 6 events in the next 7 days` |
 | `create_events` | **Write** | `events`: 1–10 of `{"title": 1–200 characters, "date": "YYYY-MM-DD", "start": "HH:MM", "minutes": 15–480, "description": 0–2,000 characters}` | `Create 2 events in Google Calendar, from 2026-12-16 to 2026-12-17` |
 
-Times are in the calendar's own time zone. An event is created with no guests and no video call, and Google is asked to send no email, so creating one notifies nobody. A read keeps each event's title, start, end and location, cut to 200 characters. `result` when done: `[{"id": "…", "url": "https://www.google.com/calendar/event?eid=…"}, …]`, in the order given. If Google stops part way, the action is `failed` and `result` also lists the events already created, as for Jira.
+Times are in the calendar's own time zone. An event is created with no guests and no video call, and Google is asked to send no email, so creating one notifies nobody. A read keeps each event's title, start, end and location, cut to 200 characters. `result` when done: `[{"key": "2026-12-16 10:00", "url": "https://www.google.com/calendar/event?eid=…"}, …]`, each event's date and start and its link, in the order given. If Google stops part way, the action is `failed` and `result` also lists the events already created, as for Jira.
 
 ```json
 {"operation": "create_events",
@@ -834,7 +834,7 @@ Teams has **no read.** A workflow address can only post, and reading Teams needs
 |---|---|---|---|
 | `post_message` | **Write** | `title` (0–200 characters), `text` (1–3,000 characters) | `Post a message of 412 characters to the Teams channel of this workflow` |
 
-The message is sent as an Adaptive Card with the title and the text as plain text blocks. `result` when done: `{"accepted": true}`. Teams answers before the workflow has posted, so `done` means the workflow took the message, not that it is already in the channel.
+The message is sent as an Adaptive Card of text blocks only, with no button or action; the title is left out when empty. Teams shows basic Markdown in the text, such as bold, lists and links: the user sees the exact text in `details` before confirming. `result` when done: `{"accepted": true}`. Teams answers before the workflow has posted, so `done` means the workflow took the message, not that it is already in the channel.
 
 #### Development connector
 
