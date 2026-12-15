@@ -28,6 +28,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from aipm_rag.connectors.atlassian_oauth import API_HOST, AtlassianOAuth, is_site_id
+
 from aipm_rag.connectors.base import (
     Connector,
     ConnectorUnavailable,
@@ -164,9 +166,19 @@ class JiraConnector(Connector):
         Field("token", "API token", secret=True),
     )
 
-    def __init__(self, transport: httpx.BaseTransport | None = None):
+    def __init__(self, transport: httpx.BaseTransport | None = None, oauth: AtlassianOAuth | None = None):
         # Tests pass a fake Jira here; nothing else is ever given.
         self._transport = transport
+
+        # In the application the user approves access on Atlassian's page
+        # (`oauth`), and nothing is typed. Without it the connector takes a
+        # site, an email and an API token: only `scripts/jira_check.py` and
+        # the tests build it that way, never the server (`registry.from_env`).
+        if oauth is not None:
+            self.oauth = oauth
+            self.auth = "oauth"
+            self.fields = ()
+
         self.operations = (
             Operation(
                 name="list_projects",
@@ -403,7 +415,9 @@ class JiraConnector(Connector):
     # --- The one place Jira is called ------------------------------------------
 
     def _host(self, credentials: Credentials) -> str:
-        host = site_host(credentials.get("site", ""))
+        """The user's own site, for links to issues and, with an API token, for the calls."""
+
+        host = site_host(credentials.get("site_url" if "access_token" in credentials else "site", ""))
 
         # Stored before the rule existed, or changed in storage: never called.
         if host is None:
@@ -421,13 +435,28 @@ class JiraConnector(Connector):
         operation the account may not do afterwards.
         """
 
-        host = self._host(credentials)
+        if "access_token" in credentials:
+            # Approved on Atlassian's page: the gateway, and the one site chosen.
+            site = credentials.get("site_id", "")
+
+            if not is_site_id(site):
+                raise RejectedCredentials("No Jira site is chosen.")
+
+            base, auth = f"https://{API_HOST}/ex/jira/{site}", None
+            headers = {"Accept": "application/json", "Authorization": f"Bearer {credentials['access_token']}"}
+        elif self.oauth is not None:
+            # Stored before Atlassian sign-in replaced the API token: never sent.
+            raise RejectedCredentials("Jira must be connected again.")
+        else:
+            base = f"https://{self._host(credentials)}"
+            auth = (credentials.get("email", ""), credentials.get("token", ""))
+            headers = {"Accept": "application/json"}
 
         try:
             with httpx.Client(
-                base_url=f"https://{host}",
-                auth=(credentials.get("email", ""), credentials.get("token", "")),
-                headers={"Accept": "application/json"},
+                base_url=base,
+                auth=auth,
+                headers=headers,
                 timeout=TIMEOUT_S,
                 follow_redirects=False,
                 trust_env=False,

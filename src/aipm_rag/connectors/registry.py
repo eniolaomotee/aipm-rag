@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Iterator
 
+from aipm_rag.connectors.atlassian_oauth import CLIENT_ID_SETTING, CLIENT_SECRET_SETTING, AtlassianOAuth, OAuthClient
 from aipm_rag.connectors.base import Connector, ConnectorNotFound
 from aipm_rag.connectors.fake import FakeConnector
 from aipm_rag.connectors.jira import JiraConnector
@@ -20,6 +21,8 @@ from aipm_rag.connectors.jira import JiraConnector
 SETTING = "AIPM_CONNECTORS"
 KEY_SETTING = "AIPM_CONNECTOR_KEY"
 ENVIRONMENT_SETTING = "AIPM_ENV"
+# The address of the page, which a service sends the browser back to.
+PAGE_SETTING = "AIPM_AUTH_LINK_BASE_URL"
 
 DEVELOPMENT_ONLY = frozenset({"fake"})
 
@@ -92,4 +95,23 @@ def from_env(environ=os.environ) -> Registry:
             f"users' credentials. See docs/connectors.md."
         )
 
-    return Registry([AVAILABLE[name]() for name in names])
+    connectors = []
+
+    for name in names:
+        if name == "jira":
+            # Connected through Atlassian's own sign-in: this application's
+            # registration there is required, and so is the page's address,
+            # which Atlassian sends the browser back to.
+            client = OAuthClient.from_env(environ, environ.get(PAGE_SETTING, ""))
+
+            if client is None:
+                raise ConnectorConfigurationError(
+                    f"{SETTING} switches Jira on but {CLIENT_ID_SETTING}, {CLIENT_SECRET_SETTING} or "
+                    f"{PAGE_SETTING} is not set. See docs/connectors.md."
+                )
+
+            connectors.append(JiraConnector(oauth=AtlassianOAuth(client)))
+        else:
+            connectors.append(AVAILABLE[name]())
+
+    return Registry(connectors)

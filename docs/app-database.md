@@ -171,7 +171,7 @@ The server does not start in production until both are done.
 
 ### Upgrading a database made before connectors
 
-The migration adds `connector_credentials` (each user's credentials for a connector, encrypted with `AIPM_CONNECTOR_KEY`) and `connector_actions` (the writes the assistant proposed and what became of them). They exist whether or not any connector is switched on. As the owner of the database:
+The migration adds `connector_credentials` (each user's credentials for a connector, encrypted with `AIPM_CONNECTOR_KEY`) and `connector_actions` (the writes the assistant proposed and what became of them). They exist whether or not any connector is switched on. A later migration (`b3e5f7a9c1d2`) adds `connector_oauth_states`, the hashed one-time values of connections being made on a service's own sign-in page, and deletes Jira credentials stored as a pasted API token, cancelling the pending actions that would have used them. As the owner of the database:
 
 ```
 uv run alembic -c alembic_app.ini upgrade head
