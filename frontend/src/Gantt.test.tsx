@@ -136,7 +136,11 @@ describe('a schedule in an answer', () => {
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: /Schedule and critical path/ }));
-    for (const reply of ['2026-01-05', 'Design, 4 days\nBuild, 8 days\nGuide, 2 days', 'Build after Design\nGuide after Design']) {
+    const replies = ['2026-01-05', 'Design, 4 days\nBuild, 8 days\nGuide, 2 days', 'Build after Design\nGuide after Design'];
+    for (const [at, reply] of replies.entries()) {
+      // The field is enabled for a moment after Reply is pressed, before the question goes out:
+      // wait for the step this reply answers, or a slow machine types it into the turn before.
+      await screen.findByText(`Step ${at + 1} of ${replies.length}`, {}, { timeout: 8000 });
       await waitFor(() => expect(screen.getByLabelText('Your reply')).toBeEnabled());
       await user.type(screen.getByLabelText('Your reply'), reply.replace(/\n/g, '{Shift>}{Enter}{/Shift}'));
       await user.click(screen.getByRole('button', { name: 'Reply' }));
