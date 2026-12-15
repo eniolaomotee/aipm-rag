@@ -997,7 +997,7 @@ Errors, all 422 `invalid_schedule`, with a message that names the task and says 
 | A dependency names no task | `Task "C" depends on "X", which is not in the list.` |
 | A task depends on itself | `Task "C" depends on itself.` |
 | The body is not JSON, or has a field other than `start_date` and `tasks` | `Only start_date and tasks are accepted.` Once holidays are built: `Only start_date, tasks and holidays are accepted.` |
-| Planned: `holidays` is not an array, or one is not a date | `holidays.3: must be a date as YYYY-MM-DD` |
+| Planned: `holidays` is not an array, or one is not a date | `holidays: must be a list of dates in the form YYYY-MM-DD`, `holidays.3: must be a date in the form YYYY-MM-DD` |
 | Planned: more than 100 holidays | `Give at most 100 holidays.` |
 | The dependencies form a loop | `Tasks "B" and "D" depend on each other, directly or through other tasks.` |
 | The list is empty or has more than 60 tasks | `Give between 1 and 60 tasks.` |
