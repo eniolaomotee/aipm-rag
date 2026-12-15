@@ -20,6 +20,8 @@ import {
   type PageOptions,
   type Progress,
   type Role,
+  type SavedSchedule,
+  type SavedScheduleInput,
   type Session,
   type Connector,
   type ConnectorAction,
@@ -192,6 +194,8 @@ export function createMockClient(
     passwords?: Record<string, string>;
     /** False for a server with guided workflows switched off: none are listed and none can be started. */
     workflows?: boolean;
+    /** False for a server from before saved schedules: the routes are not there. */
+    savedSchedules?: boolean;
     /** False for a server with no connectors switched on: none are listed. */
     connectors?: boolean;
     /** True for a user who has already connected Jira. Nobody has otherwise. */
@@ -302,6 +306,34 @@ export function createMockClient(
   }
 
   const connectorsOn = options.connectors !== false;
+  const savingOn = options.savedSchedules !== false;
+  const saved = new Map<string, SavedSchedule>();
+  let savedClock = Date.parse('2026-12-01T09:00:00Z');
+  const savedNow = () => new Date((savedClock += 60_000)).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+  /** A save is taken only if the scheduler would take the same input. */
+  function checkedSave(input: SavedScheduleInput): SavedScheduleInput {
+    const name = typeof input.name === 'string' ? input.name.trim() : '';
+    if (!name || name.length > 120) fail('invalid_schedule', 'name: must not be blank and at most 120 characters', 422);
+    if (input.holidays.length > 100) fail('invalid_schedule', 'Give at most 100 holidays.', 422);
+    try {
+      computeSchedule(input.start_date, structuredClone(input.tasks), input.holidays);
+    } catch (error) {
+      if (error instanceof InvalidSchedule) fail('invalid_schedule', error.message, 422);
+      throw error;
+    }
+    return {
+      name,
+      start_date: input.start_date,
+      tasks: structuredClone(input.tasks),
+      holidays: [...new Set(input.holidays)].sort(),
+    };
+  }
+  function ownSaved(id: string): SavedSchedule {
+    const found = saved.get(id);
+    if (!savingOn || !found) fail('saved_schedule_not_found', 'No such saved schedule.', 404);
+    return found;
+  }
   const jira: Connector = {
     name: 'jira',
     title: 'Jira',
@@ -761,6 +793,45 @@ export function createMockClient(
         if (error instanceof InvalidSchedule) fail('invalid_schedule', error.message, 422);
         throw error;
       }
+    },
+
+    async listSavedSchedules(signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      if (!savingOn) return null;
+      return [...saved.values()]
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+        .map(({ id, name, start_date, tasks, created_at, updated_at }) => ({ id, name, start_date, task_count: tasks.length, created_at, updated_at }));
+    },
+    async getSavedSchedule(id, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      return structuredClone(ownSaved(id));
+    },
+    async createSavedSchedule(input, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      if (!savingOn) fail('saved_schedule_not_found', 'No such route.', 404);
+      const checked = checkedSave(input);
+      if (saved.size >= 50) fail('saved_schedule_limit', 'You already have 50 saved schedules.', 409);
+      const at = savedNow();
+      const made: SavedSchedule = { id: newId('saved'), ...checked, created_at: at, updated_at: at };
+      saved.set(made.id, made);
+      return structuredClone(made);
+    },
+    async replaceSavedSchedule(id, input, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      const kept = ownSaved(id);
+      const next: SavedSchedule = { ...kept, ...checkedSave(input), updated_at: savedNow() };
+      saved.set(id, next);
+      return structuredClone(next);
+    },
+    async deleteSavedSchedule(id, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      ownSaved(id);
+      saved.delete(id);
     },
 
     async listConnectors(signal) {

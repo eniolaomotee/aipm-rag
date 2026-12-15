@@ -94,6 +94,16 @@ const ERROR_COPY: Record<ApiErrorCode, ErrorCopy> = {
     advice: 'It may have been deleted. Start a new conversation and ask again.',
     retry: false,
   },
+  saved_schedule_not_found: {
+    title: 'That saved schedule is no longer there',
+    advice: 'It may have been deleted in another tab.',
+    retry: false,
+  },
+  saved_schedule_limit: {
+    title: 'You have as many saved schedules as can be kept',
+    advice: 'Delete one you no longer need, then save again.',
+    retry: false,
+  },
   invalid_schedule: {
     title: 'Those tasks cannot be scheduled',
     advice: 'Check the durations and what each task comes after.',

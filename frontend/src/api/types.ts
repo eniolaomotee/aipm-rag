@@ -236,6 +236,10 @@ export type ApiErrorCode =
   | 'connector_rejected_credentials'
   /** The service could not be reached, or did not answer in time. */
   | 'connector_unavailable'
+  /** No such saved schedule, or it is not this user's. */
+  | 'saved_schedule_not_found'
+  /** The user already has as many saved schedules as are allowed. */
+  | 'saved_schedule_limit'
   /** The task list cannot be scheduled. The message names the task and says what to correct; it is safe to show. */
   | 'invalid_schedule'
   /** The action has already been confirmed or cancelled, or has expired. */
@@ -255,6 +259,32 @@ export type ApiErrorCode =
   | 'timeout'
   | 'invalid_response'
   | 'unknown';
+
+/** What is kept of a schedule: its input. The dates are worked out again each time it is opened. */
+export interface SavedScheduleInput {
+  name: string;
+  start_date: string;
+  tasks: ScheduleTask[];
+  holidays: string[];
+}
+
+export interface SavedSchedule extends SavedScheduleInput {
+  id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A saved schedule as the list gives it: without its tasks. */
+export interface SavedScheduleSummary {
+  id: string;
+  name: string;
+  start_date: string;
+  task_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export const MAX_SAVED_NAME_CHARS = 120;
 
 /** How many days off one schedule may name. */
 export const MAX_HOLIDAYS = 100;
@@ -508,6 +538,15 @@ export interface WorkspaceClient extends AssistantClient {
    * arithmetic; no model is asked and nothing is stored.
    */
   computeSchedule(startDate: string, tasks: ScheduleTask[], signal?: AbortSignal, holidays?: string[]): Promise<Schedule>;
+
+  /** The user's saved schedules, most recently updated first. Null from a server that does not keep them. */
+  listSavedSchedules(signal?: AbortSignal): Promise<SavedScheduleSummary[] | null>;
+  getSavedSchedule(id: string, signal?: AbortSignal): Promise<SavedSchedule>;
+  /** Keep a schedule's input under a name. Refused if it could not be scheduled. */
+  createSavedSchedule(input: SavedScheduleInput, signal?: AbortSignal): Promise<SavedSchedule>;
+  /** Replace everything about a saved schedule. */
+  replaceSavedSchedule(id: string, input: SavedScheduleInput, signal?: AbortSignal): Promise<SavedSchedule>;
+  deleteSavedSchedule(id: string, signal?: AbortSignal): Promise<void>;
 
   /** A proposed action as it stands now. */
   getAction(id: string, signal?: AbortSignal): Promise<ConnectorAction>;

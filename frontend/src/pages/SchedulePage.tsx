@@ -1,13 +1,25 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { AssistantApiError, type Connector, MAX_HOLIDAYS, type Schedule, type WorkspaceClient } from '../api/types';
+import {
+  AssistantApiError,
+  type Connector,
+  MAX_HOLIDAYS,
+  MAX_SAVED_NAME_CHARS,
+  type SavedScheduleSummary,
+  type Schedule,
+  type WorkspaceClient,
+} from '../api/types';
 import { Gantt } from '../components/Gantt';
 import { Icon } from '../components/Icon';
-import { errorCopy } from '../lib/format';
+import { errorCopy, formatWhen, plural } from '../lib/format';
 import { jiraQuestion, PROJECT_KEY } from '../lib/jiraQuestion';
 import { Link, PATHS } from '../router';
 import {
   blankDraft,
   blankTask,
+  draftFrom,
+  type Kept,
+  loadKept,
+  saveKept,
   isWeekend,
   withHoliday,
   EXAMPLE_TASKS,
@@ -23,7 +35,16 @@ import {
   without,
 } from '../lib/scheduleDraft';
 
-type ScheduleClient = Pick<WorkspaceClient, 'computeSchedule'> & Partial<Pick<WorkspaceClient, 'listConnectors'>>;
+type ScheduleClient = Pick<WorkspaceClient, 'computeSchedule'> &
+  Partial<
+    Pick<
+      WorkspaceClient,
+      'listConnectors' | 'listSavedSchedules' | 'getSavedSchedule' | 'createSavedSchedule' | 'replaceSavedSchedule' | 'deleteSavedSchedule'
+    >
+  >;
+
+/** What the chart depends on: a name is not part of it. */
+const fingerprint = (draft: Draft) => JSON.stringify([draft.start, draft.tasks, draft.holidays]);
 
 /**
  * Sends the drawn schedule's tasks to Jira, by way of the assistant: the page
@@ -157,6 +178,106 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
   const [dayOff, setDayOff] = useState('');
   const [dayOffNote, setDayOffNote] = useState<string | null>(null);
 
+  // Saved schedules: null until the server says it keeps them, and for good if it does not.
+  const [list, setList] = useState<SavedScheduleSummary[] | null>(null);
+  const [kept, setKept] = useState<Kept>(loadKept);
+  const [saveSaid, setSaveSaid] = useState<string | null>(null);
+  const [saveProblem, setSaveProblem] = useState<string | null>(null);
+  const [working, setWorking] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  useEffect(() => saveKept(kept), [kept]);
+
+  async function refresh() {
+    try {
+      setList((await client.listSavedSchedules?.()) ?? null);
+    } catch {
+      // The list is then as it was; saving and opening say what went wrong when tried.
+    }
+  }
+  useEffect(() => {
+    void refresh();
+    // Once, when the page opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const said = (error: unknown): string => {
+    if (error instanceof AssistantApiError && error.code === 'invalid_schedule' && error.message) return error.message;
+    const copy = errorCopy(error instanceof AssistantApiError ? error.code : 'unknown');
+    return `${copy.title}. ${copy.advice}`;
+  };
+
+  async function save(asNew: boolean) {
+    setSaveSaid(null);
+    setSaveProblem(null);
+    const name = kept.name.trim();
+    if (!name) {
+      setSaveProblem('Give the schedule a name to save it under.');
+      return;
+    }
+    const read = readDraft(draft);
+    if ('problems' in read) {
+      setProblems(read.problems);
+      setSaveProblem('Correct the tasks above, then save.');
+      return;
+    }
+    const input = { name, start_date: draft.start, tasks: read.tasks, holidays: draft.holidays };
+    const replacing = kept.id !== null && !asNew;
+    setWorking('save');
+    try {
+      const stored = replacing ? await client.replaceSavedSchedule!(kept.id!, input) : await client.createSavedSchedule!(input);
+      setKept({ id: stored.id, name: stored.name });
+      setSaveSaid(replacing ? 'Changes saved.' : 'Saved.');
+    } catch (error) {
+      if (error instanceof AssistantApiError && error.code === 'saved_schedule_not_found') {
+        setKept({ id: null, name });
+        setSaveProblem('That saved schedule has been deleted. Save again to keep this as a new one.');
+      } else setSaveProblem(said(error));
+    } finally {
+      setWorking(null);
+      void refresh();
+    }
+  }
+
+  async function openSaved(item: SavedScheduleSummary) {
+    setSaveSaid(null);
+    setSaveProblem(null);
+    setWorking(item.id);
+    try {
+      const stored = await client.getSavedSchedule!(item.id);
+      const next = draftFrom(stored);
+      change(next);
+      setKept({ id: stored.id, name: stored.name });
+      await drawDraft(next);
+    } catch (error) {
+      setSaveProblem(said(error));
+      void refresh();
+    } finally {
+      setWorking(null);
+    }
+  }
+
+  async function removeSaved(item: SavedScheduleSummary) {
+    setSaveSaid(null);
+    setSaveProblem(null);
+    setWorking(item.id);
+    try {
+      await client.deleteSavedSchedule!(item.id);
+    } catch (error) {
+      // Already gone is what was asked for.
+      if (!(error instanceof AssistantApiError && error.code === 'saved_schedule_not_found')) {
+        setSaveProblem(said(error));
+        setWorking(null);
+        return;
+      }
+    }
+    // What is in the fields stays; it is just no longer tied to a saved one.
+    if (kept.id === item.id) setKept({ id: null, name: kept.name });
+    setDeleting(null);
+    setWorking(null);
+    setSaveSaid(`“${item.name}” was deleted.`);
+    void refresh();
+  }
+
   useEffect(() => saveDraft(draft), [draft]);
   useEffect(() => () => inFlight.current?.abort(), []);
 
@@ -201,12 +322,16 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
   async function draw(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
+    await drawDraft(draft);
+  }
+
+  async function drawDraft(draft: Draft) {
     const read = readDraft(draft);
     if ('problems' in read) {
       setProblems(read.problems);
       return;
     }
-    const from = JSON.stringify(draft);
+    const from = fingerprint(draft);
     const stop = new AbortController();
     inFlight.current = stop;
     setBusy(true);
@@ -242,7 +367,7 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
   const wrong = (taskId: string, field: 'name' | 'days' | 'after') =>
     problems.some((problem) => problem.at?.id === taskId && problem.at.field === field);
   const untouched = draft.tasks.every((task) => !task.name && !task.days && !task.after);
-  const stale = drawn !== null && drawn.from !== JSON.stringify(draft);
+  const stale = drawn !== null && drawn.from !== fingerprint(draft);
 
   return (
     <main className="main">
@@ -420,6 +545,9 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
                   inFlight.current?.abort();
                   setBusy(false);
                   setDrawn(null);
+                  setKept({ id: null, name: '' });
+                  setSaveSaid(null);
+                  setSaveProblem(null);
                   change(blankDraft());
                 }}
               >
@@ -427,6 +555,51 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
               </button>
             )}
           </div>
+
+          {list !== null && (
+            <div className="plan__save" role="group" aria-label="Save this schedule">
+              <div className="plan__field">
+                <label className="composer__label" htmlFor={`${id}-save-name`}>
+                  Save as
+                </label>
+                <input
+                  id={`${id}-save-name`}
+                  className="sign-in__field"
+                  type="text"
+                  value={kept.name}
+                  maxLength={MAX_SAVED_NAME_CHARS}
+                  placeholder="A name for this schedule"
+                  autoComplete="off"
+                  onChange={(event) => {
+                    setKept({ ...kept, name: event.target.value });
+                    setSaveProblem(null);
+                  }}
+                />
+              </div>
+              <button type="button" className="button button--quiet" disabled={working !== null} onClick={() => void save(false)}>
+                {working === 'save' ? 'Saving…' : kept.id !== null ? 'Save changes' : 'Save'}
+              </button>
+              {kept.id !== null && (
+                <button type="button" className="button button--quiet" disabled={working !== null} onClick={() => void save(true)}>
+                  Save as new
+                </button>
+              )}
+            </div>
+          )}
+          {list !== null && (
+            <p className="composer__help">
+              The start date, the tasks and the days off are kept in your account. The dates are worked out again each
+              time you open it.
+            </p>
+          )}
+          <p role="status" className="plan__saved-note">
+            {saveSaid}
+          </p>
+          {saveProblem && (
+            <p role="alert" className="plan__problems">
+              {saveProblem}
+            </p>
+          )}
         </form>
       </section>
 
@@ -440,6 +613,61 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
           <Gantt schedule={drawn.schedule} />
           {/* Only what is on the chart is sent: an edit has to be drawn first. */}
           {onAsk && !stale && <ToJira client={client} schedule={drawn.schedule} onAsk={onAsk} />}
+        </section>
+      )}
+
+      {list !== null && (
+        <section className="listing" aria-labelledby={`${id}-saved-heading`}>
+          <h3 id={`${id}-saved-heading`} className="listing__sub">
+            Saved schedules
+          </h3>
+          {list.length === 0 ? (
+            <p className="listing__intro">None yet. Name the schedule above and press Save to keep it in your account.</p>
+          ) : (
+            <ul className="saved">
+              {list.map((item) => (
+                <li key={item.id} className={item.id === kept.id ? 'saved__item saved__item--open' : 'saved__item'}>
+                  <div className="saved__main">
+                    <span className="saved__name">{item.name}</span>
+                    <span className="muted">
+                      {plural(item.task_count, 'task', 'tasks')} · starts {longDate(item.start_date)} · saved {formatWhen(item.updated_at)}
+                      {item.id === kept.id && ' · open now'}
+                    </span>
+                  </div>
+                  {deleting === item.id ? (
+                    <div className="saved__buttons">
+                      <button
+                        type="button"
+                        className="button button--danger button--small"
+                        disabled={working !== null}
+                        onClick={() => void removeSaved(item)}
+                      >
+                        Delete for good
+                      </button>
+                      <button type="button" className="button button--quiet button--small" onClick={() => setDeleting(null)}>
+                        Keep
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="saved__buttons">
+                      <button
+                        type="button"
+                        className="button button--quiet button--small"
+                        disabled={working !== null}
+                        onClick={() => void openSaved(item)}
+                      >
+                        {working === item.id ? 'Opening…' : 'Open'}
+                        <span className="visually-hidden"> {item.name}</span>
+                      </button>
+                      <button type="button" className="button button--quiet button--small" onClick={() => setDeleting(item.id)}>
+                        Delete<span className="visually-hidden"> {item.name}</span>
+                      </button>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
     </main>

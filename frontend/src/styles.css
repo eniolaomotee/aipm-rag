@@ -4214,3 +4214,89 @@ p.plan__problems {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+/* --- Schedule page: saving and the saved list ----------------------------- */
+
+.plan__save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-sm);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--rule);
+}
+
+.plan__save .plan__field {
+  flex: 1 1 16rem;
+  max-width: 24rem;
+}
+
+.plan__save .button {
+  margin: 0;
+  height: 2.875rem;
+}
+
+.plan__saved-note {
+  margin: 0;
+  color: var(--ok);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.plan__saved-note:empty {
+  display: none;
+}
+
+.saved {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-width: 56rem;
+  border-top: 1px solid var(--rule);
+}
+
+.saved__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm) var(--space-md);
+  padding: var(--space-sm) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.saved__item--open .saved__name::before {
+  content: '';
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 0.0625rem;
+}
+
+.saved__main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+  flex: 1 1 16rem;
+  font-size: var(--text-sm);
+}
+
+.saved__name {
+  font-size: var(--text-md);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.saved__buttons {
+  display: flex;
+  gap: var(--space-xs);
+}
+
+.saved__buttons .button {
+  margin: 0;
+}

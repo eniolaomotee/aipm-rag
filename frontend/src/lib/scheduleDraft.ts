@@ -29,6 +29,7 @@ export const MAX_DAYS = 365;
 export const MAX_AFTER = 20;
 
 const KEY = 'aipm.schedule.draft';
+const KEPT_KEY = 'aipm.schedule.kept';
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** A day off added to a list, kept unique and in date order. */
@@ -189,8 +190,50 @@ export function saveDraft(draft: Draft): void {
   }
 }
 
+/** Which saved schedule the draft came from, if any, and the name it goes by. */
+export interface Kept {
+  id: string | null;
+  name: string;
+}
+
+export function loadKept(): Kept {
+  try {
+    const value: unknown = JSON.parse(storage()?.getItem(KEPT_KEY) ?? 'null');
+    if (typeof value === 'object' && value !== null) {
+      const { id, name } = value as Record<string, unknown>;
+      if ((typeof id === 'string' || id === null) && typeof name === 'string') return { id, name };
+    }
+  } catch {
+    // Nothing kept that can be read.
+  }
+  return { id: null, name: '' };
+}
+
+export function saveKept(kept: Kept): void {
+  try {
+    storage()?.setItem(KEPT_KEY, JSON.stringify(kept));
+  } catch {
+    // It then lasts only while the page is open.
+  }
+}
+
+/** A saved schedule's tasks as the page's fields hold them. */
+export function draftFrom(saved: { start_date: string; tasks: ScheduleTask[]; holidays: string[] }): Draft {
+  return {
+    start: saved.start_date,
+    tasks: saved.tasks.map((task) => ({
+      id: task.id,
+      name: task.name,
+      days: String(task.duration_days),
+      after: task.depends_on.join(', '),
+    })),
+    holidays: [...saved.holidays].sort(),
+  };
+}
+
 export function clearDraft(): void {
   try {
+    storage()?.removeItem(KEPT_KEY);
     storage()?.removeItem(KEY);
   } catch {
     // Nothing to remove from.
