@@ -91,7 +91,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE
     ON users, conversations, messages, feedback,
        invites, sign_in_links, sessions, passwords, answer_cache,
        queue_tickets, limit_events,
-       connector_credentials, connector_actions TO aipm_app;
+       connector_credentials, connector_actions, saved_schedules TO aipm_app;
 
 -- Read only: the API checks that the database has been migrated.
 GRANT SELECT ON alembic_version TO aipm_app;
@@ -154,6 +154,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON queue_tickets, limit_events TO aipm_app;
 ```
 
 The grant is needed whether or not several workers are run: the startup check covers every table.
+
+### Upgrading a database made before saved schedules
+
+The migration adds `saved_schedules`: the input of a schedule (name, start date, tasks, holidays) that a user saved, deleted with the user. Migrate, then grant the application role its rows:
+
+```
+uv run alembic -c alembic_app.ini upgrade head
+```
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON saved_schedules TO aipm_app;
+```
+
+The server does not start in production until both are done.
 
 ### Upgrading a database made before connectors
 

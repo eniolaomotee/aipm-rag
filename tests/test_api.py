@@ -814,6 +814,12 @@ def test_the_api_has_no_route_that_changes_the_documents(pipeline):
         # the list is empty.
         ("GET", "/workflows"),
         ("POST", "/schedules"),
+        # A schedule's input kept in the caller's account. In the application database.
+        ("POST", "/saved-schedules"),
+        ("GET", "/saved-schedules"),
+        ("GET", "/saved-schedules/{schedule_id}"),
+        ("PUT", "/saved-schedules/{schedule_id}"),
+        ("DELETE", "/saved-schedules/{schedule_id}"),
         ("DELETE", "/conversations/{conversation_id}/workflow"),
         # The caller's rating of one of their own answers, and, for an admin,
         # every rating. In the application database.

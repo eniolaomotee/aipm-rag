@@ -60,6 +60,8 @@ from aipm_rag.api_connectors import ConnectorResult, ConnectorSetup, connector_c
 from aipm_rag.connector_answer import ConnectorTurnFailed, connector_turn
 from aipm_rag.api_connectors import register as register_connectors
 from aipm_rag.api_conversations import register as register_conversations
+from aipm_rag.api_saved_schedules import register as register_saved_schedules
+from aipm_rag.saved_schedule_store import MAX_SAVED_SCHEDULES, SavedScheduleLimit, SavedScheduleNotFound
 from aipm_rag.schedule import InvalidSchedule, build as build_schedule, parse_request as parse_schedule_request
 from aipm_rag.workflows import (
     LEAVE,
@@ -275,6 +277,9 @@ _FAILURES: tuple[tuple[type[Exception], int, str, str], ...] = (
     # not exist.
     (ConversationNotFound, 404, "conversation_not_found", "No such conversation."),
     (MessageNotFound, 404, "message_not_found", "No such answer."),
+    (SavedScheduleNotFound, 404, "saved_schedule_not_found", "No such saved schedule."),
+    (SavedScheduleLimit, 409, "saved_schedule_limit",
+     f"You already have {MAX_SAVED_SCHEDULES} saved schedules. Delete one to save another."),
     (ConnectorNotFound, 404, "connector_not_found", "No connector by this name is switched on."),
     (RejectedCredentials, 422, "connector_rejected_credentials",
      "The service refused these credentials. Nothing was stored."),
@@ -935,6 +940,8 @@ def create_app(
     @app.exception_handler(ActionNotFound)
     @app.exception_handler(ActionNotPending)
     @app.exception_handler(InvalidSchedule)
+    @app.exception_handler(SavedScheduleNotFound)
+    @app.exception_handler(SavedScheduleLimit)
     async def stored_data_failure(request: Request, error: Exception):
         status, code, message = describe_failure(error)
         # Types only: a driver's message can name the host and the user.
@@ -1351,6 +1358,7 @@ def create_app(
 
         return {"schedule": build_schedule(tasks, start, holidays)}
 
+    register_saved_schedules(app)
     register_feedback(app)
     register_library(app)
     shared = shared_state()

@@ -8,11 +8,12 @@ docs/app-database.md.
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Identity,
@@ -30,7 +31,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # The migration a running server expects. A test fails if this is not the
 # head of alembic_app/versions.
-APP_SCHEMA_REVISION = "f4b6d8e0a2c7"
+APP_SCHEMA_REVISION = "a8d2c4e6f1b3"
 
 APP_TABLES = (
     "users", "conversations", "messages", "feedback",
@@ -38,6 +39,7 @@ APP_TABLES = (
     "answer_cache",
     "queue_tickets", "limit_events",
     "connector_credentials", "connector_actions",
+    "saved_schedules",
 )
 
 # SHA-256, in hexadecimal.
@@ -395,4 +397,32 @@ class ConnectorActionDB(AppBase):
     result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = _created_at()
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = _created_at()
+
+
+SAVED_SCHEDULE_NAME_MAX_LENGTH = 120
+
+
+class SavedScheduleDB(AppBase):
+    """The input of a schedule, kept under a name by the user who saved it:
+    the start date, the tasks and the holidays. The computed dates are not
+    stored; `aipm_rag.schedule.build` makes them again. Checked by
+    `aipm_rag.schedule` before it is written, so what is here can always
+    be scheduled."""
+
+    __tablename__ = "saved_schedules"
+    __table_args__ = (
+        # Listing a user's saved schedules, most recently updated first.
+        Index("ix_saved_schedules_user_updated", "user_id", "updated_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(SAVED_SCHEDULE_NAME_MAX_LENGTH), nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    tasks: Mapped[list] = mapped_column(JSONB, nullable=False)
+    holidays: Mapped[list] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _created_at()

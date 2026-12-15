@@ -65,3 +65,15 @@ gives 19 working days ending 29 January 2026, the critical path A, B, D, and 7 d
 - `tests/test_schedule.py`: the arithmetic on known projects and by the method's own rules on a wider one; every refusal and its message; that no message quotes text that was not checked first; the route; the workflow with a scripted model, including refusal, correction, and a question asked in between.
 - On the live Azure model, by calling the code directly: a seven-task project typed loosely ("1 week", "(4d)", "DB design after requirements") was read correctly and scheduled; a three-task loop was refused by name and then scheduled correctly after a one-line correction.
 - Not checked: the workflow through the web routes on the live site, and the page's chart.
+
+## Saved schedules
+
+A user can keep a schedule under a name. What is stored is the **input** (name, start date, tasks, holidays) in the `saved_schedules` table of the application database, not the computed dates: a page opens one and sends it to `POST /schedules`.
+
+- Routes: `POST` and `GET /saved-schedules`; `GET`, `PUT` and `DELETE /saved-schedules/{id}`. Shapes and codes are in [api.md](api.md#saved-schedules).
+- **Owner only.** Every query carries the owner from the verified session (`saved_schedule_store.py`). Someone else's saved schedule is the same 404 as one that does not exist, for an admin too.
+- **Checked before it is stored.** `api_saved_schedules.parse_saved` runs the same checks as `POST /schedules`, including the loop check, so a saved schedule can always be scheduled. A weekend start date is stored as typed; the scheduler moves it.
+- **At most 50 for each user** (`MAX_SAVED_SCHEDULES`), counted with the user's row locked so two saves at once cannot both be the fiftieth. Replacing does not count.
+- No model is asked and nothing counts towards the question limits.
+- A database from before this needs the migration and a grant: [app-database.md](app-database.md#upgrading-a-database-made-before-saved-schedules).
+
