@@ -3,6 +3,7 @@ import {
   parseAdminMetrics,
   parseAction,
   parseComputedSchedule,
+  parsePlanDraft,
   parseSavedSchedule,
   parseSavedSchedules,
   parseConnector,
@@ -69,6 +70,7 @@ export const ROUTES = {
   connectors: '/connectors',
   /** Schedules a task list. No model, nothing stored. */
   schedules: '/schedules',
+  scheduleDraft: '/schedules/draft',
   /** Schedules kept in the account. Absent (404 or 405) on a server from before them. */
   savedSchedules: '/saved-schedules',
   savedSchedule: (id: string) => `/saved-schedules/${encodeURIComponent(id)}`,
@@ -673,6 +675,29 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
         // Left out when there are none, so a server from before holidays is asked what it knows.
         body: holidays.length > 0 ? { start_date: startDate, tasks, holidays } : { start_date: startDate, tasks },
         signal,
+      }),
+
+    async canDraftPlan(signal) {
+      // There is no route that says whether drafting is offered, so an empty
+      // request asks. Where the route exists it is refused as invalid (422,
+      // which the server does not count as a question); where it does not, or
+      // workflows are off, the answer is 404 or 405.
+      try {
+        await call('POST', ROUTES.scheduleDraft, nothing, { body: {}, signal });
+        return true;
+      } catch (error) {
+        if (!(error instanceof AssistantApiError)) return false;
+        if (error.status === 404 || error.status === 405) return false;
+        // Refused for any other reason by a server that was reached: the route is there.
+        return error.status !== undefined;
+      }
+    },
+    draftPlan: (description, startDate, signal) =>
+      call('POST', ROUTES.scheduleDraft, parsePlanDraft, {
+        body: startDate ? { description, start_date: startDate } : { description },
+        signal,
+        // The model is asked, so this waits as long as a question does.
+        timeoutMs,
       }),
 
     async listSavedSchedules(signal) {

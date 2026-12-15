@@ -108,6 +108,18 @@ How the model turns the question into issues is the backend's work: the page doe
 
 The mock schedules what it can read from replies such as "Design, 4 days" and "Build after Design", and a sample project otherwise (`src/api/mock/schedule.ts`).
 
+#### A plan from a description
+
+Where the server drafts plans (`POST /schedules/draft`), the page has a "Describe your project" box above the task fields. The assistant proposes the tasks, their lengths and their order; the server checks and schedules them; the page puts them in the fields and draws the chart.
+
+- **Marked as a draft.** The server's fixed notice (a draft from general practice, not from the course documents) and the model's assumptions are shown in a panel labelled "Draft" above the tasks. The panel stays across a reload and goes on "Start over" or when a saved schedule is opened.
+- **Nothing typed is lost without asking.** If the fields already hold tasks, the page asks before a draft replaces them.
+- **Longer than asked for.** When the description gave a time (the server's `target_days`) and the drawn plan is longer, the page says so above the chart, with both numbers, until the plan fits.
+- **Saving** a draft is the ordinary "Save as".
+- **Speaking.** The box has the same microphone as the question box.
+- **Refusals.** A description under 10 characters is not sent. The server's sentence is shown when it says the description is not a project. When the model's plan could not be used, nothing is filled in and the page says to try again. It counts as a question, so the busy and limit messages are the ones for asking.
+- **Whether it is offered.** No route says so, so the page sends the route an empty request when it opens: 404 or 405 means not offered (also when guided workflows are off) and the box is not shown; a refusal such as 422 means it is. The server does not count a 422 as a question.
+
 ## Actions that need confirming
 
 When the signed-in user has connected a service such as Jira, the backend may answer a request like "create these backlog items in Jira project DEMO" with a *proposed action* (`docs/api.md`, "Connectors and actions"). The page shows it as a card under the answer:
@@ -396,5 +408,6 @@ Without a token it checks liveness, that `GET /me` is refused, and the two sign-
 - Answers are shown as plain text. Markdown in an answer is not rendered.
 - History is kept in memory only.
 - **Speaking has never been heard.** The microphone button was tested with a stand-in for the browser's speech recognition and looked at in headless Chrome; nobody has spoken into it. Transcription quality, the language used (the browser's own) and behaviour in Safari are the browser's and are unchecked.
+- **No real draft has been seen on the page.** Against the backend's draft-plan branch the availability check (422 to the empty request) and a 503 `model_unavailable` were seen in a browser; no language model was reachable from that machine, so a draft from the real model has only been read by the page's parser in tests written from `docs/api.md`.
 - Interface text is English only.
 - Checked by eye in Chrome at desktop and phone widths; not tested in other browsers or with a screen reader.
