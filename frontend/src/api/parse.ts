@@ -150,6 +150,12 @@ function day(record: Record<string, unknown>, key: string): string {
 }
 
 /** A schedule whose figures do not hold together would draw a wrong chart, so it is refused whole. */
+/** The body of `POST /schedules`: `{schedule}`. */
+export function parseComputedSchedule(body: unknown): Schedule {
+  if (!isRecord(body)) throw new Error('The schedule response is not an object.');
+  return parseSchedule(body.schedule);
+}
+
 export function parseSchedule(body: unknown): Schedule {
   if (!isRecord(body)) fail('a schedule is not an object');
   if (!wholeNumber(body.duration_days, 1)) fail('a schedule must last at least a day');

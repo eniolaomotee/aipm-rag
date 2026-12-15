@@ -3829,3 +3829,158 @@ button.cite[aria-expanded='true'] .cite__n {
     background: none;
   }
 }
+
+/* --- Schedule page: the task list ---------------------------------------- */
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  width: 100%;
+}
+
+.plan__start {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  max-width: 16rem;
+}
+
+.plan__tasks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.plan__task {
+  display: grid;
+  grid-template-columns: 2.25rem minmax(0, 1fr) 5.5rem 8.5rem auto;
+  align-items: end;
+  gap: var(--space-sm);
+  animation: rise 320ms var(--ease-expo) both;
+}
+
+.plan__id {
+  display: grid;
+  place-items: center;
+  height: 2.875rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent-wash);
+  color: var(--accent-strong);
+  font-weight: 700;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+/* The column headings are said once, by the first row; each field keeps its own label for a screen reader. */
+.plan__which,
+.plan__task:not(:first-child) .composer__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.plan__task {
+  position: relative;
+}
+
+.plan__remove {
+  height: 2.875rem;
+  margin: 0;
+}
+
+.plan__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  align-items: center;
+}
+
+.plan__buttons .button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+}
+
+.plan__problems {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid color-mix(in oklch, var(--error) 40%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklch, var(--error) 6%, var(--paper-raised));
+  color: var(--error);
+  font-size: var(--text-sm);
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+p.plan__problems {
+  display: block;
+}
+
+.plan__stale {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+
+.plan__result {
+  min-width: 0;
+}
+
+@media (max-width: 40rem) {
+  .plan__task {
+    grid-template-columns: 2.25rem minmax(0, 1fr) minmax(0, 1fr);
+    padding-bottom: var(--space-sm);
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .plan__field--name {
+    grid-column: 2 / -1;
+  }
+
+  .plan__field--days {
+    grid-column: 2;
+  }
+
+  .plan__field--after {
+    grid-column: 3;
+  }
+
+  .plan__remove {
+    grid-column: 2 / -1;
+    justify-self: start;
+    height: auto;
+  }
+
+  /* Stacked, the rows no longer line up under one set of headings. */
+  .plan__which,
+  .plan__task:not(:first-child) .composer__label {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plan__task {
+    animation: none;
+  }
+}

@@ -77,7 +77,19 @@ One activity, "Schedule and critical path", ends with a schedule the server comp
 
 The chart is a table, so it reads the same without the bars, and it scrolls sideways inside its own frame on a narrow screen. A schedule whose figures do not hold together is not drawn; the answer's text, which says the same in words, is still shown. A reopened conversation draws the chart again from the stored answer.
 
-The page does not yet let a task be edited (`POST /schedules`). The mock schedules what it can read from replies such as "Design, 4 days" and "Build after Design", and a sample project otherwise (`src/api/mock/schedule.ts`).
+### The Schedule page
+
+`/schedule`, in the side panel, is the same chart without the conversation (`src/pages/SchedulePage.tsx`). The user sets a start date and lists tasks: a name, a length in working days, and the letters of the tasks each one comes after. **Draw the schedule** sends the list to `POST /schedules`; the server does the arithmetic, no language model is asked, and nothing is stored.
+
+- Each task gets a letter (A to Z, then T27 onwards). Removing a task takes its letter out of what the others come after.
+- What the server would refuse for a single field (no name, a length outside 1 to 365, a letter that is not in the list) is said by the page first, naming the task, and the field is marked. What only the server can tell, such as tasks that depend on each other in a loop, is shown in the server's own words (`invalid_schedule`).
+- After an edit the chart stays, with a note that it is behind the fields, until it is drawn again.
+- **Fill in an example** loads a seven-task project. **Start over** clears the list.
+- The list is kept in the tab's session storage, so a look at another page does not lose it. It is removed at sign-out and when the tab closes. It is not saved to the account.
+
+Not built: saving a schedule, sending its tasks to Jira from this page, dependency arrows, holidays, and dark mode for the chart.
+
+The mock schedules what it can read from replies such as "Design, 4 days" and "Build after Design", and a sample project otherwise (`src/api/mock/schedule.ts`).
 
 ## Actions that need confirming
 
