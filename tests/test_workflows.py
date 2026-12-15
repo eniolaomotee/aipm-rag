@@ -730,7 +730,7 @@ def test_the_check_script_walks_every_workflow_and_cleans_up(serve, workflow):
 
     # The last call writes the result, or for a schedule reads the task list.
     last = {"result": "The result."} if workflow.kind == "text" else {
-        "start_date": "2026-01-05", "unclear": [],
+        "start_date": "2026-01-05", "unclear_tasks": [], "unknown_dependencies": [],
         "tasks": [{"id": "A", "name": "Design", "duration_days": 5, "depends_on": []}],
     }
     http, _ = serve(*[note()] * len(workflow.questions), last)

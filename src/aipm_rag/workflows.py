@@ -464,9 +464,10 @@ Return:
 - "tasks": one entry per task the student listed, in their order:
   - "id": "A" for the first task, "B" for the second, and so on (after "Z": "A2", "B2", ...).
   - "name": the task's name in the student's words, at most 120 characters, without its duration.
-  - "duration_days": its length in whole working days. A week is 5 days and a month is 20. A task with no duration you can read is left out and its name goes in "unclear".
+  - "duration_days": its length in whole working days. A week is 5 days and a month is 20. A task with no duration you can read is left out and its name goes in "unclear_tasks".
   - "depends_on": the ids of the tasks the student said it must wait for. Empty if they named none. Never guess a dependency the student did not state.
-- "unclear": names of tasks you left out, or dependencies that name a task not in the list. Empty if none.
+- "unclear_tasks": the names of tasks you left out because they had no duration you could read. Empty if none.
+- "unknown_dependencies": one entry for each time the student said a task waits for something that is not a task in the list: "task", the name of the task that waits, and "waits_for", the name they gave that is not in the list. Empty if none. A dependency between two tasks in the list never goes here, whether you used it or a correction withdrew it.
 
 "corrections", when present, is what the student typed afterwards because their answers could not be scheduled, oldest first. Apply each one to the list: a correction changes only what it mentions, and everything else the student said still holds.
 
@@ -490,9 +491,18 @@ TASKS_SCHEMA = {
                 "additionalProperties": False,
             },
         },
-        "unclear": {"type": "array", "items": {"type": "string"}},
+        "unclear_tasks": {"type": "array", "items": {"type": "string"}},
+        "unknown_dependencies": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"task": {"type": "string"}, "waits_for": {"type": "string"}},
+                "required": ["task", "waits_for"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["start_date", "tasks", "unclear"],
+    "required": ["start_date", "tasks", "unclear_tasks", "unknown_dependencies"],
     "additionalProperties": False,
 }
 
@@ -618,11 +628,13 @@ def _scheduled(state: State, message: str, client, config, today: date) -> Workf
     if read is None or not isinstance(read.get("tasks"), list):
         raise WorkflowResultFailed(f"the model returned no task list for {workflow.name}")
 
+    listed, without_duration = _with_durations(read["tasks"])
+
     try:
-        if not read["tasks"]:
+        if not listed:
             raise scheduling.InvalidSchedule(NO_TASKS)
 
-        tasks = scheduling.parse_tasks(read["tasks"])
+        tasks = scheduling.parse_tasks(listed)
 
         try:
             start, assumed = scheduling.parse_date(read.get("start_date")), False
@@ -634,7 +646,7 @@ def _scheduled(state: State, message: str, client, config, today: date) -> Workf
     except scheduling.InvalidSchedule as error:
         # Asked again: the same step, and this reply kept as an attempt.
         waiting = State(workflow, state.step, state.replies, attempts=(*state.attempts, message))
-        problem = _by_name(str(error), read["tasks"])
+        problem = _by_name(str(error), listed)
 
         return WorkflowAnswer(f"{problem} {RETRY}\n\n{waiting.question}", waiting, by_model=True)
 
@@ -643,15 +655,87 @@ def _scheduled(state: State, message: str, client, config, today: date) -> Workf
     if assumed:
         text += "\n\nI could not read a start date in your answers, so this starts on the next working day."
 
-    unclear = [item.strip()[:120] for item in read.get("unclear") or () if isinstance(item, str) and item.strip()]
-
-    if unclear:
-        text += "\n\nLeft out because I could not read a duration or a task for them: " + "; ".join(unclear[:10]) + "."
+    text += _left_out({**read, "unclear_tasks": [*without_duration, *(read.get("unclear_tasks") or ())]}, tasks)
 
     return WorkflowAnswer(
         text, State(workflow, state.step, (*state.replies, message), done=True), by_model=True,
         schedule=computed,
     )
+
+
+def _with_durations(listed: list) -> tuple[list, list]:
+    """The model's tasks without those it gave no usable duration, and the
+    names of those. The model is told to leave such a task out; when it
+    lists one with a duration of 0 instead, it is left out here, and nothing
+    waits for it."""
+
+    def usable(task) -> bool:
+        duration = task.get("duration_days") if isinstance(task, dict) else 1
+
+        return not isinstance(duration, int) or isinstance(duration, bool) or duration >= 1
+
+    dropped = [task for task in listed if not usable(task)]
+
+    if not dropped:
+        return listed, []
+
+    ids = {task.get("id") for task in dropped}
+    kept = [
+        {**task, "depends_on": [d for d in task["depends_on"] if d not in ids]}
+        if isinstance(task, dict) and isinstance(task.get("depends_on"), list) else task
+        for task in listed if usable(task)
+    ]
+
+    return kept, [task["name"] for task in dropped if isinstance(task.get("name"), str)]
+
+
+def _left_out(read: dict, tasks: list) -> str:
+    """What to add to a schedule about what is not in it: tasks with no
+    duration, and dependencies on something that is not a task.
+
+    The model reports both and is believed only where the schedule agrees:
+    an entry naming a task that was scheduled is dropped, so a dependency
+    that was used, or that a correction withdrew, is never listed."""
+
+    def key(name) -> str:
+        return " ".join(name.split()).casefold() if isinstance(name, str) else ""
+
+    def shown(name: str) -> str:
+        return " ".join(name.split())[:scheduling.MAX_NAME_CHARACTERS]
+
+    scheduled = {key(task.name) for task in tasks}
+
+    names = {}
+
+    for name in read.get("unclear_tasks") or ():
+        if key(name) and key(name) not in scheduled:
+            names.setdefault(key(name), shown(name))
+
+    names = list(names.values())
+
+    waits = []
+
+    for entry in read.get("unknown_dependencies") or ():
+        if not isinstance(entry, dict):
+            continue
+
+        task, unknown = entry.get("task"), entry.get("waits_for")
+
+        if key(task) in scheduled and key(unknown) and key(unknown) not in scheduled:
+            line = f'{shown(task)} waiting for "{shown(unknown)}"'
+
+            if line not in waits:
+                waits.append(line)
+
+    text = ""
+
+    if names:
+        text += "\n\nLeft out because I could not read a duration for them: " + "; ".join(names[:10]) + "."
+
+    if waits:
+        text += "\n\nIgnored because no task in your list has that name: " + "; ".join(waits[:10]) + "."
+
+    return text
 
 
 def _by_name(problem: str, tasks: list) -> str:
