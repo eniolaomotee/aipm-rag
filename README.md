@@ -1,4 +1,4 @@
-# aipm-rag
+# Project Management AI Assistant
 
 A retrieval-augmented generation system for documents, built on PostgreSQL and pgvector. It ingests PDF, Word and Excel files, and retrieves the passages most relevant to a question using vector search, BM25, rank fusion and a cross-encoder reranker.
 
