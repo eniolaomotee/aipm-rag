@@ -58,7 +58,7 @@ A first decision that cannot be read falls back to the documents. A connected us
 
 ## Jira
 
-`AIPM_CONNECTORS=jira` switches it on (`src/aipm_rag/connectors/jira.py`). Each user connects their own Jira Cloud site on `PUT /connectors/jira/credentials` with three values:
+`AIPM_CONNECTORS=jira` switches it on (`src/aipm_rag/connectors/jira.py`). To check it against a real site without the server, the database or a model, put `AIPM_JIRA_SITE`, `AIPM_JIRA_EMAIL`, `AIPM_JIRA_TOKEN` and `AIPM_JIRA_PROJECT` in `.env` and run `uv run python -m scripts.jira_check` (reads only) or add `--write` to create one issue and move it; those four settings are read by that script and by the Hermes digests only, never by the API. Each user connects their own Jira Cloud site on `PUT /connectors/jira/credentials` with three values:
 
 | Field | What it is |
 |---|---|
