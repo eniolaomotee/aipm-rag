@@ -1,8 +1,29 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { AssistantApiError, MAX_CREDENTIAL_CHARS, type Connector, type WorkspaceClient } from '../api/types';
 import { errorCopy, formatWhen, plural } from '../lib/format';
+import { navigate, normalise, ownPath } from '../router';
 
-type ConnectionsClient = Pick<WorkspaceClient, 'listConnectors' | 'connect' | 'disconnect'>;
+type ConnectionsClient = Pick<WorkspaceClient, 'listConnectors' | 'connect' | 'disconnect' | 'startConnection'>;
+
+/**
+ * Send the browser to where the user approves access. Only to an https
+ * address, or to a path on this site (which is what the mock gives).
+ */
+export function leaveToApprove(address: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(address, window.location.origin);
+  } catch {
+    return false;
+  }
+  if (url.origin === window.location.origin) {
+    navigate(url.pathname + url.search);
+    return true;
+  }
+  if (url.protocol !== 'https:') return false;
+  window.location.assign(url.href);
+  return true;
+}
 
 /** What to type in each of Jira's fields, in the server's own terms (docs/api.md). */
 const HINTS: Record<string, Record<string, { placeholder?: string; help: string }>> = {
@@ -20,16 +41,19 @@ function ConnectorRow({
   connector,
   client,
   onChange,
+  leave,
 }: {
   connector: Connector;
   client: ConnectionsClient;
   onChange: (next: Connector) => void;
+  leave: (address: string) => boolean;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const [touched, setTouched] = useState(false);
-  const [busy, setBusy] = useState<'connecting' | 'disconnecting' | null>(null);
+  const [busy, setBusy] = useState<'connecting' | 'disconnecting' | 'leaving' | null>(null);
+  const oauth = connector.auth === 'oauth';
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -83,6 +107,35 @@ function ConnectorRow({
     }
   }
 
+  /** Connect by approving on the service's own page: nothing is typed here. */
+  async function approve() {
+    if (busy) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy('leaving');
+    setProblem(null);
+    setSaid(null);
+    try {
+      const here = ownPath(normalise(window.location.pathname)) ?? undefined;
+      const start = await client.startConnection(connector.name, here, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!leave(start.authorize_url)) {
+        setProblem(`${connector.title}'s sign-in page could not be opened. Nothing was connected.`);
+        setBusy(null);
+      }
+      // Otherwise the browser is on its way out; the button stays busy until it goes.
+    } catch (caught) {
+      if (controller.signal.aborted) return;
+      const error = toError(caught);
+      setProblem(
+        error.code === 'rate_limited'
+          ? `Too many tries. Wait ${plural(Math.ceil((error.retryAfterS ?? 600) / 60), 'minute', 'minutes')} and try again.`
+          : `${errorCopy(error.code).title}. Nothing was connected.`,
+      );
+      setBusy(null);
+    }
+  }
+
   async function disconnect() {
     if (busy) return;
     const controller = new AbortController();
@@ -93,8 +146,12 @@ function ConnectorRow({
     try {
       await client.disconnect(connector.name, controller.signal);
       if (controller.signal.aborted) return;
-      setSaid(`${connector.title} is disconnected. Nothing was changed in ${connector.title} itself.`);
-      onChange({ ...connector, connected: false, account: null, connected_at: null });
+      setSaid(
+        oauth
+          ? `${connector.title} is disconnected: this site has forgotten its access. To withdraw the approval itself, remove the app under connected apps in your Atlassian account.`
+          : `${connector.title} is disconnected. Nothing was changed in ${connector.title} itself.`,
+      );
+      onChange({ ...connector, connected: false, account: null, connected_at: null, site: null });
     } catch (caught) {
       if (controller.signal.aborted) return;
       setProblem(`It could not be disconnected: ${errorCopy(toError(caught).code).title.toLowerCase()}.`);
@@ -113,6 +170,7 @@ function ConnectorRow({
               <>
                 <span className="connection__on">Connected</span>
                 {connector.account && <> as {connector.account}</>}
+                {connector.site && <> · {connector.site.name}</>}
                 {connector.connected_at && (
                   <>
                     {' '}
@@ -132,14 +190,19 @@ function ConnectorRow({
               type="button"
               className={connector.connected ? 'button button--quiet button--small' : 'button button--primary button--small'}
               disabled={busy !== null}
-              aria-label={`${connector.connected ? 'Change details for' : 'Connect'} ${connector.title}`}
+              aria-label={
+                oauth
+                  ? `${connector.connected ? 'Connect again to' : 'Connect'} ${connector.title}`
+                  : `${connector.connected ? 'Change details for' : 'Connect'} ${connector.title}`
+              }
               onClick={() => {
+                if (oauth) return void approve();
                 setProblem(null);
                 setSaid(null);
                 setOpen(true);
               }}
             >
-              {connector.connected ? 'Change details' : 'Connect'}
+              {busy === 'leaving' ? 'Opening…' : oauth ? (connector.connected ? 'Connect again' : 'Connect') : connector.connected ? 'Change details' : 'Connect'}
             </button>
             {connector.connected && (
               <button
@@ -156,7 +219,13 @@ function ConnectorRow({
         )}
       </div>
 
-      {open && (
+      {oauth && !connector.connected && (
+        <p className="composer__help connection__how">
+          You approve access on {connector.title}’s own sign-in page and come straight back. No password or token is typed here.
+        </p>
+      )}
+
+      {open && !oauth && (
         <form className="account-form connection__form" onSubmit={(event) => void submit(event)} noValidate aria-label={`Connect ${connector.title}`}>
           {connector.fields.map((field) => {
             const hint = hints[field.name];
@@ -220,7 +289,14 @@ function ConnectorRow({
  * The outside services the signed-in user can connect, such as Jira. Shows
  * nothing when the server has none switched on, or cannot say.
  */
-export function Connections({ client }: { client: ConnectionsClient }) {
+export function Connections({
+  client,
+  leave = leaveToApprove,
+}: {
+  client: ConnectionsClient;
+  /** Sends the browser to the service's sign-in page. Replaced in tests. */
+  leave?: (address: string) => boolean;
+}) {
   const [connectors, setConnectors] = useState<Connector[]>([]);
 
   useEffect(() => {
@@ -251,6 +327,7 @@ export function Connections({ client }: { client: ConnectionsClient }) {
             key={connector.name}
             connector={connector}
             client={client}
+            leave={leave}
             onChange={(next) => setConnectors((all) => all.map((one) => (one.name === next.name ? next : one)))}
           />
         ))}
