@@ -1347,9 +1347,9 @@ def create_app(
         except ValueError:
             raise InvalidSchedule("The request must be JSON with start_date and tasks.") from None
 
-        start, tasks = parse_schedule_request(payload)
+        start, tasks, holidays = parse_schedule_request(payload)
 
-        return {"schedule": build_schedule(tasks, start)}
+        return {"schedule": build_schedule(tasks, start, holidays)}
 
     register_feedback(app)
     register_library(app)
