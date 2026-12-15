@@ -953,7 +953,8 @@ At most 60 tasks. Every dependency is finish-to-start with no lag.
 | `duration_days` | integer | Working days from start to finish, inclusive: the length of the critical path. |
 | `tasks` | array of ScheduledTask | In an order in which every task comes after the tasks it depends on. |
 | `critical_path` | array of string | The `id`s of one longest chain of dependent tasks, in order. |
-| `calendar` | string | Always `"weekdays"`: Monday to Friday are working days. Holidays are not known. |
+| `calendar` | string | Always `"weekdays"`: Monday to Friday are working days, except the `holidays`. |
+| `holidays` | array of string | **Planned, not built.** The holidays that were skipped: those given that fall on a weekday from `start_date` to `finish_date`, each once, in date order. Empty when none was given or none falls inside the project. |
 
 A ScheduledTask has the four fields of a Task and:
 
@@ -969,11 +970,21 @@ Start and finish are both inclusive: a 3-day task that starts on day 1 has `earl
 
 A start date that falls on a weekend is moved to the following Monday.
 
+#### Holidays
+
+**Planned, not built.** Until it is, `holidays` in a request is refused like any unknown field and a Schedule has no `holidays`.
+
+A holiday is a date on which nobody works. `holidays` is an optional array of `YYYY-MM-DD` strings, at most 100. A date given twice or one that falls on a weekend is accepted and changes nothing. The order does not matter.
+
+A holiday is not a working day: it has no day number, no task starts, runs or finishes on it, and a task that spans one finishes one working day later. A start date that falls on a holiday is moved to the next working day. `duration_days`, slack and the critical path are counted in working days, so holidays move dates and nothing else.
+
+The server knows no country's public holidays: it uses the dates it is given and no others.
+
 #### `POST /schedules`
 
 Computes a schedule from a task list. Needs sign-in. No model is asked, nothing is stored, and it does not count towards the question limits, so a page can call it again each time the user edits a task.
 
-Request: `{"start_date": "2026-01-05", "tasks": [Task, ...]}`. Any other field is refused.
+Request: `{"start_date": "2026-01-05", "tasks": [Task, ...]}`, and optionally `"holidays": ["2026-01-19", ...]` (planned; see [Holidays](#holidays)). Any other field is refused.
 
 Response, status 200: `{"schedule": Schedule}`.
 
@@ -985,7 +996,9 @@ Errors, all 422 `invalid_schedule`, with a message that names the task and says 
 | Two tasks share an `id` | `Two tasks have the id "B".` |
 | A dependency names no task | `Task "C" depends on "X", which is not in the list.` |
 | A task depends on itself | `Task "C" depends on itself.` |
-| The body is not JSON, or has a field other than `start_date` and `tasks` | `Only start_date and tasks are accepted.` |
+| The body is not JSON, or has a field other than `start_date` and `tasks` | `Only start_date and tasks are accepted.` Once holidays are built: `Only start_date, tasks and holidays are accepted.` |
+| Planned: `holidays` is not an array, or one is not a date | `holidays.3: must be a date as YYYY-MM-DD` |
+| Planned: more than 100 holidays | `Give at most 100 holidays.` |
 | The dependencies form a loop | `Tasks "B" and "D" depend on each other, directly or through other tasks.` |
 | The list is empty or has more than 60 tasks | `Give between 1 and 60 tasks.` |
 
@@ -1010,6 +1023,70 @@ This workflow's questions come without the model's short note: its replies are d
 The stored answer keeps `schedule`, so a reopened conversation can draw the chart again. A page that lets the user edit a task sends the edited list to `POST /schedules`; the edit is not stored in the conversation.
 
 Putting the tasks into Jira afterwards is an ordinary question, proposed as an [action](#connectors-and-actions) to confirm.
+
+### Saved schedules
+
+**Planned, not built** (issue #209). Until it is, these routes answer 404 or 405, and a page should hide saving when `GET /saved-schedules` does.
+
+A saved schedule is the **input** of a schedule, kept in the user's account under a name: the start date, the tasks and the holidays. The computed dates are not stored. To show one, a page sends its `start_date`, `tasks` and `holidays` to [`POST /schedules`](#post-schedules).
+
+- **Its owner only.** A saved schedule belongs to the user who saved it. No route takes a user identifier, an admin has no more access than a student, and one that is someone else's gets the same 404 as one that does not exist, as does an identifier that is not a UUID.
+- **Checked when saved.** A save is accepted only if `POST /schedules` would accept the same `start_date`, `tasks` and `holidays`, so one that was saved can always be opened and scheduled.
+- **No model, no question.** Nothing here asks the model or counts towards the question limits.
+- **Deleted with the account.** Removing a user removes their saved schedules.
+- **At most 50 for each user.**
+
+#### SavedSchedule
+
+| Field | Type | |
+|---|---|---|
+| `id` | string | A UUID. |
+| `name` | string | Not blank, at most 120 characters, as given with the spaces around it removed. Names need not be unique. |
+| `start_date` | string | `YYYY-MM-DD`, as given: not moved off a weekend or a holiday. |
+| `tasks` | array of [Task](#task-input) | As given, in the order given, each with all four fields (`depends_on` empty when it was left out). |
+| `holidays` | array of string | Each date once, in date order. Empty when none was given. |
+| `created_at`, `updated_at` | string | [Times](#identifiers-times-and-lists). `updated_at` changes when it is replaced. |
+
+#### `POST /saved-schedules`
+
+Request: `{"name": "Capstone plan", "start_date": "2026-01-05", "tasks": [Task, ...]}` and optionally `"holidays"`. Any other field is refused.
+
+Response, status 201: the SavedSchedule.
+
+Errors: 422 `invalid_schedule`, with the messages of `POST /schedules` and, for the name, `name: must not be blank and at most 120 characters`; 409 `saved_schedule_limit` when the user already has 50; `storage_unavailable`; and those of sign-in.
+
+#### `GET /saved-schedules`
+
+The caller's saved schedules, most recently updated first. All of them: with at most 50 there is no `limit`, no `cursor` and no `next_cursor`.
+
+Response, status 200:
+
+```json
+{"saved_schedules": [{"id": "…", "name": "Capstone plan", "start_date": "2026-01-05", "task_count": 7, "created_at": "…", "updated_at": "…"}]}
+```
+
+Tasks and holidays are not included. Errors: `storage_unavailable`, and those of sign-in.
+
+#### `GET /saved-schedules/{id}`
+
+Response, status 200: the SavedSchedule. Errors: 404 `saved_schedule_not_found`; `storage_unavailable`; and those of sign-in.
+
+#### `PUT /saved-schedules/{id}`
+
+Replaces the name, start date, tasks and holidays of one of the caller's saved schedules. The request is the same as for `POST /saved-schedules`, with every field given again: `holidays` left out means none. `id` and `created_at` are kept.
+
+Response, status 200: the SavedSchedule. Errors: 404 `saved_schedule_not_found`; 422 `invalid_schedule`; `storage_unavailable`; and those of sign-in. Two saves at once do not fail: the last one wins.
+
+#### `DELETE /saved-schedules/{id}`
+
+Deletes it permanently. Status 204. Errors: 404 `saved_schedule_not_found`, also when it was already deleted; `storage_unavailable`; and those of sign-in.
+
+#### Codes
+
+| Status | `code` | Meaning | Retry? |
+|---|---|---|---|
+| 404 | `saved_schedule_not_found` | No such saved schedule, or it is not this user's. | No |
+| 409 | `saved_schedule_limit` | The user already has 50 saved schedules. | After deleting one |
 
 ### Errors
 
@@ -1214,6 +1291,8 @@ This section does not change silently. After it is merged, any change to a shape
 | 10 | Connectors and actions | `GET /connectors`; `PUT`, `DELETE /connectors/{name}/credentials`; `GET /actions/{id}`; `POST /actions/{id}/confirm`, `/cancel`; `POST /ask` gains `connector_reads`, `proposed_action` and `basis` `"connectors"` | Planned; off unless `AIPM_CONNECTORS` is set. See [Connectors and actions](#connectors-and-actions) |
 | 11 | Guided workflows | `GET /workflows`; `POST /ask` gains `workflow`; `DELETE /conversations/{id}/workflow` | Built; see [Guided workflows](#guided-workflows) |
 | 12 | Schedules and the critical path | `POST /schedules`; one more workflow, `project_schedule`, whose last answer gains `schedule` | Built; see [Schedules and the critical path](#schedules-and-the-critical-path) |
+| 13 | Saved schedules | `POST`, `GET /saved-schedules`; `GET`, `PUT`, `DELETE /saved-schedules/{id}` | Planned; see [Saved schedules](#saved-schedules) |
+| 14 | Holidays in a schedule | `POST /schedules` gains `holidays`; a Schedule gains `holidays` | Planned; see [Holidays](#holidays) |
 
 ### Conventions for the planned routes
 
@@ -1291,6 +1370,8 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 409 | `action_not_pending` | 10 |
 | 404 | `workflow_not_found` | 11 |
 | 422 | `invalid_schedule` | 12 |
+| 404 | `saved_schedule_not_found` | 13 |
+| 409 | `saved_schedule_limit` | 13 |
 
 `invalid_request` (422) is reused for every planned request body and query parameter that is malformed. An identifier in a path that is not a UUID is simply not found: the route's 404.
 
@@ -1320,3 +1401,4 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-14 | **Added: guided workflows (item 11).** Planned, not built; off unless `AIPM_WORKFLOWS=on`, and with it unset no existing route, shape, code or status changes. `GET /workflows` lists them. `POST /ask` and `POST /ask/events` gain the optional request field `workflow` (a name starts one, `"none"` leaves it). `DELETE /conversations/{id}/workflow` leaves one without a question, and `GET /conversations/{id}` gains the top-level field `workflow` (the current state, or null). While a conversation is in a workflow, its answers gain the field `workflow` (name, title, step, steps, question, done), and a workflow's own answers have the new `basis` value `"workflow"`. One new code, 404 `workflow_not_found`. A client that sends no `workflow` and ignores unknown fields is unaffected. | this pull request |
 | 2026-12-09 | `GET /me` documents `storage_unavailable` among its errors: it stores the user, so it needs the application database. No shape changed. | the sign-in pull request |
 | 2026-12-11 | **Changed, at the owner's decision:** a question the documents do not cover may now be answered from the model's general knowledge. `POST /ask` and the final event of `POST /ask/events` gain `basis` (`documents`, `general_knowledge`, `none`). Before this, `insufficient_context: true` always meant the fixed sentence; it now also covers a general answer, and `limitation` then carries a fixed notice. Off unless `AIPM_GENERAL_ANSWERS=on`. A client that ignores `basis` still shows the answer and the notice. | the general-answers pull request |
+| 2026-12-15 | **Added, at the owner's request: saved schedules (item 13) and holidays (item 14).** Planned, not built. Five new routes under `/saved-schedules` keep a schedule's input in the user's account; two new codes, `saved_schedule_not_found` (404) and `saved_schedule_limit` (409). `POST /schedules` gains the optional request field `holidays`, and a Schedule gains `holidays`, always present once built. **One existing message changes when holidays are built:** the `invalid_schedule` message for an unknown field becomes `Only start_date, tasks and holidays are accepted.` The meaning of `calendar` is reworded; its value stays `"weekdays"`. The `project_schedule` workflow does not ask about holidays: its `schedule.holidays` is always empty. | the contract pull request for saved schedules and holidays |
