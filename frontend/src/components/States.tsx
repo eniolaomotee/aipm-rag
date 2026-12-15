@@ -3,40 +3,68 @@ import type { AssistantApiError, HealthProblem, Progress } from '../api/types';
 import { errorCopy, healthCopy, plural } from '../lib/format';
 import { Icon } from './Icon';
 import { ProgressSteps } from './ProgressSteps';
+import { useRotation } from './RotatingHeadline';
 import { AssistantLabel } from './Speaker';
 
-export const EXAMPLE_QUESTIONS = [
-  'What does a project charter contain?',
-  'What are the stages of managing a meeting?',
-  'How is a risk register structured?',
+const EXAMPLES = [
+  { topic: 'Starting a project', question: 'What does a project charter contain?' },
+  { topic: 'Meetings', question: 'What are the stages of managing a meeting?' },
+  { topic: 'Risk', question: 'How is a risk register structured?' },
 ];
 
-const TITLE_WORDS = ['Answers', 'come', 'with', 'their', 'sources'];
+export const EXAMPLE_QUESTIONS = EXAMPLES.map((example) => example.question);
+
+const TITLE_START = 'Answers come';
+
+/** How the title ends, in turn. The first is the one read out, and the one shown when motion is off. */
+export const TITLE_ENDINGS = ['with their sources', 'from the course documents', 'ready for you to check'];
 
 export function EmptyState({ onPick }: { onPick: (question: string) => void }) {
+  const turn = useRotation(TITLE_ENDINGS.length);
+
   return (
     <section className="empty" aria-labelledby="empty-heading">
       <h2 id="empty-heading" className="empty__title">
-        {/* Word by word, so each can arrive in turn. The spaces keep it one sentence to a reader. */}
-        {TITLE_WORDS.map((word, index) => (
-          <span key={word} className={index === TITLE_WORDS.length - 1 ? 'empty__word empty__word--marked' : 'empty__word'}>
-            {word}
-            {index < TITLE_WORDS.length - 1 ? ' ' : ''}
-          </span>
-        ))}
+        {/* A reader hears one sentence, once. The moving copies below are for the eye only. */}
+        <span className="visually-hidden">
+          {TITLE_START} {TITLE_ENDINGS[0]}
+        </span>
+        <span className="empty__start" aria-hidden="true">
+          {TITLE_START.split(' ').map((word) => (
+            <span key={word} className="empty__word">
+              {word}{' '}
+            </span>
+          ))}
+        </span>
+        <span className="empty__endings" aria-hidden="true">
+          {TITLE_ENDINGS.map((ending, at) => (
+            <span key={ending} className={`empty__ending${at === turn ? ' is-on' : ''}`}>
+              <span className="empty__marked">
+                {ending.split(' ').map((word, n) => (
+                  <span key={n} className="empty__word" style={{ animationDelay: `${140 + n * 70}ms` }}>
+                    {word}{' '}
+                  </span>
+                ))}
+              </span>
+            </span>
+          ))}
+        </span>
       </h2>
       <p className="empty__text">
-        The assistant reads the approved project-management documents and answers from them only. Each answer lists the
-        passages it relies on. When the documents don’t cover a question, it says so.
+        Ask about project management in your own words. The answer comes from the approved course documents, and says so
+        when they don’t cover it.
       </p>
 
       <p className="eyebrow">Suggested questions</p>
       <ul className="examples">
-        {EXAMPLE_QUESTIONS.map((question) => (
+        {EXAMPLES.map(({ topic, question }) => (
           <li key={question}>
-            <button type="button" className="example" onClick={() => onPick(question)}>
+            <button type="button" className="example" aria-label={question} onClick={() => onPick(question)}>
+              <span className="example__topic">{topic}</span>
               <span className="example__text">{question}</span>
-              <Icon name="arrow" />
+              <span className="example__go">
+                Ask this <Icon name="arrow" />
+              </span>
             </button>
           </li>
         ))}
