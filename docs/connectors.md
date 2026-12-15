@@ -83,6 +83,30 @@ What holds whatever Jira or the model does:
 
 Known limits: sprints and boards are not read yet; an issue cannot be edited, assigned or commented on; descriptions are plain text; issue types are the four above, so a project without one of them refuses that issue. The calls follow Atlassian's published description of the Jira Cloud REST API version 3 and are tested against a fake Jira: **not yet run against a real Jira site.**
 
+## Slack
+
+`AIPM_CONNECTORS=slack` switches it on (`src/aipm_rag/connectors/slack.py`). Each user connects with one value on `PUT /connectors/slack/credentials`:
+
+| Field | What it is |
+|---|---|
+| `token` | A Slack app token, `xoxb-…` (bot) or `xoxp-…` (user), from a Slack app the user installed in their workspace at api.slack.com/apps. Scopes needed: `channels:read`, `groups:read`, `channels:history`, `groups:history` and `chat:write`. Stored encrypted; never shown again. |
+
+| Operation | Kind | What it does |
+|---|---|---|
+| `list_channels` | read | The channels the app can see, public and private, not archived: ID, name, private or not, member or not. At most 100. |
+| `read_channel` | read | The latest messages of one channel, newest first: who, text, time. At most 50. |
+| `post_message` | write | One message, up to 3,000 characters, to one channel. |
+
+What holds whatever Slack or the model does:
+
+- **Only Slack's Web API is called**, at `https://slack.com/api/`. Redirects are not followed. A stored value that is not an `xoxb-` or `xoxp-` token is never sent.
+- **Channel IDs are checked** (`C…` or `G…`, uppercase) before they are sent, so a channel name or anything else the model wrote cannot become another parameter.
+- **A posted message is plain text.** `&`, `<` and `>` are escaped, so `<!channel>`, `<@U…>` and links in it arrive as text: a message can ping nobody the user did not see in the details. Links and media are not unfurled.
+- **Nothing Slack replies is repeated in an error or a log line.** Slack answers most failures with status 200 and `ok: false`; its error code picks the fixed error: a revoked or invalid token is refused credentials; a missing scope or a channel the app is not in is refused credentials while connecting, afterwards "Slack does not allow this app to do that"; `ratelimited`, 429, 5xx or a timeout is "could not be reached".
+- **Message text is data**, cut to 500 characters a message; summaries are written from counts and IDs.
+
+Known limits: threads, files and reactions are not read; a message cannot be edited or deleted; a bot token reads only channels the app was added to. Tested against a fake Slack: **not yet run against a real workspace.**
+
 ## What a connector's own code cannot do
 
 These hold for every connector, whatever its code does (`connectors/dispatch.py`):
