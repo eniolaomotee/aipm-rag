@@ -727,15 +727,19 @@ The user never types a secret into the page. The steps:
 1. The page calls `POST /connectors/{name}/oauth/start` and sends the browser to the `authorize_url` it returns, which is on the service's own domain (for Jira, `https://auth.atlassian.com/authorize`).
 2. The user signs in there and approves. The scopes asked for are fixed by the server: for Jira, `read:jira-work`, `write:jira-work`, `read:jira-user` and `offline_access`.
 3. The service sends the browser back to the page at `<page address>/connectors/{name}/callback` with `code` and `state`, or with `error` when the user declined.
-4. The page posts both to `POST /connectors/{name}/oauth/callback`. The server exchanges the code and stores what it gets back.
+4. The page posts both to `POST /connectors/{name}/oauth/callback`, with its session as on every route. The server exchanges the code and stores what it gets back.
+
+The session is a bearer token the page holds, not a cookie, so coming back from Atlassian by a top-level navigation changes nothing: the page sends the token itself. If the session ended meanwhile the callback answers 401 `unauthenticated` like any route, nothing is connected, and the `state` is not used up; after signing in again the user starts over, since the page no longer holds the `code`.
 
 ##### `POST /connectors/{name}/oauth/start`
 
-No body. Status 200:
+Request: no body, or `{"return_to": "/schedule"}`. Status 200:
 
 ```json
 {"authorize_url": "https://auth.atlassian.com/authorize?…", "expires_at": "2026-12-16T09:22:00Z"}
 ```
+
+`return_to` is where the page wants to bring the user back to afterwards. It is kept with the `state` and handed back by the callback, so it survives the sign-in opening in another tab. It must be a path on the page's own site: it starts with one `/`, has no `//`, no backslash, no scheme and no control character, and is at most 200 characters. Anything else is 422 `invalid_request`. The server never redirects to it; the page does, and should still treat it as a path only.
 
 The address carries a `state`: random, stored by the server only as a hash, bound to this user and this connector, usable once, for 10 minutes. The page must not build or change the address. One user may start 10 times in any 10 minutes; after that, 429 `rate_limited`.
 
@@ -745,13 +749,13 @@ Errors: 404 `connector_not_found`; 409 `connector_uses_credentials` for a connec
 
 Request: `{"code": "…", "state": "…"}`, each a non-blank string of at most 2,000 characters. The signed-in user must be the one who started. When the service sent `error` instead of `code` the page shows that the connection was cancelled and does not call this route.
 
-Status 200, the Connector. For Jira:
+Status 200, `{"connector": Connector, "return_to": "/schedule"}`; `return_to` is what was given at the start, or null. For Jira:
 
 - The account reaches **one** Jira site: `connected` is true and `site` is that site.
 - The account reaches **several**: `connected` is false, `site` is null, and the page asks which with the two routes below. Nothing can be read or written until one is chosen.
 - The account reaches **none**: 422 `connector_rejected_credentials`, and nothing is stored.
 
-Errors: 404 `connector_not_found`; 422 `invalid_request`; 422 `oauth_state_invalid`, with one message, for a `state` that is unknown, expired, already used, or was started by another user; 422 `connector_rejected_credentials` when the service refuses the code; 503 `connector_unavailable`; `storage_unavailable`; and those of sign-in.
+Errors: 404 `connector_not_found`; 422 `invalid_request`; 422 `oauth_state_invalid`, with one message, for a `state` that is unknown, expired, already used, or was started by another user. A second post of the same `code` and `state` (the callback page reloaded) gets this, never a 5xx: the page then reads `GET /connectors`, which says whether the first one connected; 422 `connector_rejected_credentials` when the service refuses the code; 503 `connector_unavailable`; `storage_unavailable`; and those of sign-in.
 
 ##### `GET /connectors/jira/sites` and `PUT /connectors/jira/site`
 
