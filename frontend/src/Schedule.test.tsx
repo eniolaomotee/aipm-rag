@@ -1,0 +1,299 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHttpClient } from './api/httpClient';
+import { createMockClient } from './api/mock/mockClient';
+import { computeSchedule } from './api/mock/schedule';
+import { AssistantApiError } from './api/types';
+import { blankDraft, loadDraft, nextId, readDraft, saveDraft, without } from './lib/scheduleDraft';
+import { SchedulePage } from './pages/SchedulePage';
+import { Root } from './Root';
+import { PATHS } from './router';
+import { clearSession } from './session';
+
+type User = ReturnType<typeof userEvent.setup>;
+
+function open(client = createMockClient({ delayMs: 0 })) {
+  render(<SchedulePage client={client} />);
+  return { user: userEvent.setup(), client };
+}
+
+async function fillTask(user: User, id: string, name: string, days: string, after = '') {
+  await user.type(screen.getByLabelText(`Task ${id}`), name);
+  await user.type(screen.getByLabelText(`Days for task ${id}`), days);
+  if (after) await user.type(screen.getByLabelText(`Comes after (task ${id})`), after);
+}
+
+const chart = () => screen.findByRole('table', {}, { timeout: 8000 });
+
+beforeEach(() => window.sessionStorage.clear());
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.sessionStorage.clear();
+  window.history.replaceState(null, '', '/');
+});
+
+describe('the draft', () => {
+  it('gives ids A to Z and then T27, skipping those in use', () => {
+    expect(nextId([])).toBe('A');
+    expect(nextId([{ id: 'A' }, { id: 'C' }])).toBe('B');
+    const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((id) => ({ id }));
+    expect(nextId(letters)).toBe('T27');
+    expect(nextId([...letters, { id: 'T27' }])).toBe('T28');
+  });
+
+  it('reads a draft into the tasks the scheduler takes', () => {
+    const read = readDraft({
+      start: '2026-01-05',
+      tasks: [
+        { id: 'A', name: '  Scope ', days: ' 3 ', after: '' },
+        { id: 'B', name: 'Build', days: '5', after: 'a, A' },
+      ],
+    });
+    expect(read).toEqual({
+      tasks: [
+        { id: 'A', name: 'Scope', duration_days: 3, depends_on: [] },
+        { id: 'B', name: 'Build', duration_days: 5, depends_on: ['A'] },
+      ],
+    });
+  });
+
+  it('names the task and the field for each thing that stops it', () => {
+    const read = readDraft({
+      start: '',
+      tasks: [
+        { id: 'A', name: ' ', days: '0', after: 'A' },
+        { id: 'B', name: 'Build', days: '2.5', after: 'X' },
+        { id: 'C', name: 'Test', days: '366', after: '' },
+      ],
+    });
+    if (!('problems' in read)) throw new Error('expected problems');
+    expect(read.problems.map((problem) => problem.at ?? null)).toEqual([
+      null,
+      { id: 'A', field: 'name' },
+      { id: 'A', field: 'days' },
+      { id: 'A', field: 'after' },
+      { id: 'B', field: 'days' },
+      { id: 'B', field: 'after' },
+      { id: 'C', field: 'days' },
+    ]);
+    expect(read.problems[5]!.message).toBe('Task B comes after “X”, which is not in the list.');
+  });
+
+  it('takes a removed task out of what the others come after', () => {
+    const left = without(
+      [
+        { id: 'A', name: 'One', days: '1', after: '' },
+        { id: 'B', name: 'Two', days: '1', after: 'A' },
+        { id: 'C', name: 'Three', days: '1', after: 'a, B' },
+      ],
+      'A',
+    );
+    expect(left).toEqual([
+      { id: 'B', name: 'Two', days: '1', after: '' },
+      { id: 'C', name: 'Three', days: '1', after: 'B' },
+    ]);
+  });
+
+  it('is kept for the tab, ignores what it cannot read, and goes at sign-out', () => {
+    expect(loadDraft()).toBeNull();
+    const draft = { start: '2026-01-05', tasks: [{ id: 'A', name: 'One', days: '1', after: '' }] };
+    saveDraft(draft);
+    expect(loadDraft()).toEqual(draft);
+    window.sessionStorage.setItem('aipm.schedule.draft', '{"start":1}');
+    expect(loadDraft()).toBeNull();
+    saveDraft(draft);
+    clearSession();
+    expect(loadDraft()).toBeNull();
+  });
+});
+
+describe('the Schedule page', () => {
+  it('starts with one empty task and today as the start', () => {
+    open();
+    expect(screen.getByRole('heading', { name: 'Schedule and critical path' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Project starts')).toHaveValue(blankDraft().start);
+    expect(within(screen.getByRole('list', { name: 'Tasks' })).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Remove task A' })).toBeDisabled();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('sends the typed tasks to the scheduler and draws what comes back', async () => {
+    const { user, client } = open();
+    const sent = vi.spyOn(client, 'computeSchedule');
+    await user.clear(screen.getByLabelText('Project starts'));
+    await user.type(screen.getByLabelText('Project starts'), '2026-01-05');
+    await fillTask(user, 'A', 'Agree the scope', '3');
+    await user.click(screen.getByRole('button', { name: 'Add a task' }));
+    // The new row takes the cursor.
+    expect(screen.getByLabelText('Task B')).toHaveFocus();
+    await fillTask(user, 'B', 'Build it', '5', 'a');
+    await user.click(screen.getByRole('button', { name: 'Draw the schedule' }));
+
+    const table = await chart();
+    expect(sent).toHaveBeenCalledWith(
+      '2026-01-05',
+      [
+        { id: 'A', name: 'Agree the scope', duration_days: 3, depends_on: [] },
+        { id: 'B', name: 'Build it', duration_days: 5, depends_on: ['A'] },
+      ],
+      expect.anything(),
+    );
+    expect(within(table).getAllByRole('row')).toHaveLength(3);
+    expect(within(table).getByRole('rowheader', { name: /^Build it/ })).toBeInTheDocument();
+    expect(screen.getByText('8 working days')).toBeInTheDocument();
+    expect(screen.getByText('Wednesday 14 January 2026')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Draw it again' })).toBeInTheDocument();
+  });
+
+  it('says what is missing without asking the server, and marks the fields', async () => {
+    const { user, client } = open();
+    const sent = vi.spyOn(client, 'computeSchedule');
+    await user.type(screen.getByLabelText('Comes after (task A)'), 'Z');
+    await user.click(screen.getByRole('button', { name: 'Draw the schedule' }));
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Task A needs a name.');
+    expect(alert).toHaveTextContent('Task A needs a length in whole working days, from 1 to 365.');
+    expect(alert).toHaveTextContent('Task A comes after “Z”, which is not in the list.');
+    expect(screen.getByLabelText('Task A')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Days for task A')).toHaveAttribute('aria-invalid', 'true');
+    expect(sent).not.toHaveBeenCalled();
+
+    // Typing clears the complaint.
+    await user.type(screen.getByLabelText('Task A'), 'Scope');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows the server’s own words when the tasks depend on each other', async () => {
+    const { user } = open();
+    await fillTask(user, 'A', 'One', '1', 'B');
+    await user.click(screen.getByRole('button', { name: 'Add a task' }));
+    await fillTask(user, 'B', 'Two', '1', 'A');
+    await user.click(screen.getByRole('button', { name: 'Draw the schedule' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/depend on each other/);
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('says so when the scheduler cannot be reached, and can be tried again', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    const call = vi.spyOn(client, 'computeSchedule');
+    call.mockRejectedValueOnce(new AssistantApiError('network_error', 'down'));
+    const { user } = open(client);
+    await fillTask(user, 'A', 'One', '2');
+    await user.click(screen.getByRole('button', { name: 'Draw the schedule' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Draw the schedule' }));
+    expect(await chart()).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('fills in an example, and says when the chart is behind the fields', async () => {
+    saveDraft({ ...blankDraft(), start: '2026-01-05' });
+    const { user } = open();
+    await user.click(screen.getByRole('button', { name: 'Fill in an example' }));
+    expect(within(screen.getByRole('list', { name: 'Tasks' })).getAllByRole('listitem')).toHaveLength(7);
+    expect(screen.getByLabelText('Comes after (task G)')).toHaveValue('E, F');
+    await user.click(screen.getByRole('button', { name: 'Draw the schedule' }));
+    const table = await chart();
+    expect(within(table).getAllByRole('row')).toHaveLength(8);
+    expect(screen.queryByText(/changed the tasks since/)).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Days for task C'), '0');
+    expect(screen.getByRole('status')).toHaveTextContent('You have changed the tasks since this was drawn.');
+    await user.click(screen.getByRole('button', { name: 'Draw it again' }));
+    // 3 + 5 + 80 + 4 + 1 on the critical path.
+    expect(await screen.findByText('93 working days', {}, { timeout: 8000 })).toBeInTheDocument();
+    expect(screen.queryByText(/changed the tasks since/)).not.toBeInTheDocument();
+  }, 20_000);
+
+  it('removes a task and its mentions, and starts over', async () => {
+    const { user } = open();
+    await user.click(screen.getByRole('button', { name: 'Fill in an example' }));
+    await user.click(screen.getByRole('button', { name: 'Remove task F' }));
+    expect(screen.queryByLabelText('Task F')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Comes after (task G)')).toHaveValue('E');
+
+    // The freed letter is used again.
+    await user.click(screen.getByRole('button', { name: 'Add a task' }));
+    expect(screen.getByLabelText('Task F')).toHaveValue('');
+
+    await user.click(screen.getByRole('button', { name: 'Start over' }));
+    expect(within(screen.getByRole('list', { name: 'Tasks' })).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByLabelText('Task A')).toHaveValue('');
+  });
+
+  it('keeps what was typed when the page is left and come back to', async () => {
+    const first = render(<SchedulePage client={createMockClient({ delayMs: 0 })} />);
+    const user = userEvent.setup();
+    await fillTask(user, 'A', 'Agree the scope', '3');
+    first.unmount();
+
+    render(<SchedulePage client={createMockClient({ delayMs: 0 })} />);
+    expect(screen.getByLabelText('Task A')).toHaveValue('Agree the scope');
+    expect(screen.getByLabelText('Days for task A')).toHaveValue('3');
+  });
+
+  it('stops adding at sixty tasks', () => {
+    const tasks = Array.from({ length: 60 }, (_, at) => ({ id: `T${at + 30}`, name: 'x', days: '1', after: '' }));
+    saveDraft({ start: '2026-01-05', tasks });
+    open();
+    expect(screen.getByRole('button', { name: 'Add a task' })).toBeDisabled();
+  });
+});
+
+describe('the scheduler behind the page', () => {
+  it('the mock answers as the scheduler does, and refuses in its words', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    const tasks = [
+      { id: 'A', name: 'One', duration_days: 2, depends_on: [] },
+      { id: 'B', name: 'Two', duration_days: 3, depends_on: ['A'] },
+    ];
+    expect(await client.computeSchedule('2026-01-05', tasks)).toEqual(computeSchedule('2026-01-05', tasks));
+    await expect(client.computeSchedule('2026-01-05', [{ ...tasks[0]!, duration_days: 0 }])).rejects.toMatchObject({
+      code: 'invalid_schedule',
+      message: 'tasks.0.duration_days: must be between 1 and 365',
+    });
+    await expect(client.computeSchedule('2026-01-05', [])).rejects.toMatchObject({ code: 'invalid_schedule' });
+  });
+
+  it('over HTTP, posts start_date and tasks and reads {schedule}', async () => {
+    const tasks = [{ id: 'A', name: 'One', duration_days: 2, depends_on: [] }];
+    const schedule = computeSchedule('2026-01-05', tasks);
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ schedule }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+    const client = createHttpClient({ baseUrl: '/api' });
+    expect(await client.computeSchedule('2026-01-05', tasks)).toEqual(schedule);
+    const [url, init] = fetched.mock.calls[0]!;
+    expect(String(url)).toBe('/api/schedules');
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual({ start_date: '2026-01-05', tasks });
+  });
+
+  it('over HTTP, a refusal keeps the server’s message', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { code: 'invalid_schedule', message: 'Two tasks have the id "B".', request_id: 'r1' } }), {
+        status: 422,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await expect(createHttpClient({ baseUrl: '/api' }).computeSchedule('2026-01-05', [])).rejects.toMatchObject({
+      code: 'invalid_schedule',
+      message: 'Two tasks have the id "B".',
+    });
+  });
+});
+
+describe('getting to the page', () => {
+  it('is in the side panel and opens at /schedule', async () => {
+    render(<Root client={createMockClient({ delayMs: 0 })} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('link', { name: 'Schedule' }, { timeout: 8000 }));
+    expect(window.location.pathname).toBe(PATHS.schedule);
+    expect(await screen.findByRole('heading', { name: 'Schedule and critical path' })).toBeInTheDocument();
+  });
+});

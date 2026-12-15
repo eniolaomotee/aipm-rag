@@ -234,6 +234,8 @@ export type ApiErrorCode =
   | 'connector_rejected_credentials'
   /** The service could not be reached, or did not answer in time. */
   | 'connector_unavailable'
+  /** The task list cannot be scheduled. The message names the task and says what to correct; it is safe to show. */
+  | 'invalid_schedule'
   /** The action has already been confirmed or cancelled, or has expired. */
   | 'action_not_pending'
   | 'question_in_progress'
@@ -495,6 +497,12 @@ export interface WorkspaceClient extends AssistantClient {
   connect(name: string, credentials: Record<string, string>, signal?: AbortSignal): Promise<Connector>;
   /** Forget this user's credentials. Nothing is changed in the service. Safe when there were none. */
   disconnect(name: string, signal?: AbortSignal): Promise<void>;
+
+  /**
+   * Schedule a task list by the critical path method. The server does the
+   * arithmetic; no model is asked and nothing is stored.
+   */
+  computeSchedule(startDate: string, tasks: ScheduleTask[], signal?: AbortSignal): Promise<Schedule>;
 
   /** A proposed action as it stands now. */
   getAction(id: string, signal?: AbortSignal): Promise<ConnectorAction>;
