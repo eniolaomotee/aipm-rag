@@ -3,6 +3,8 @@ import {
   parseAdminMetrics,
   parseAction,
   parseComputedSchedule,
+  parseSavedSchedule,
+  parseSavedSchedules,
   parseConnector,
   parseConnectors,
   parseAnswer,
@@ -67,6 +69,9 @@ export const ROUTES = {
   connectors: '/connectors',
   /** Schedules a task list. No model, nothing stored. */
   schedules: '/schedules',
+  /** Schedules kept in the account. Absent (404 or 405) on a server from before them. */
+  savedSchedules: '/saved-schedules',
+  savedSchedule: (id: string) => `/saved-schedules/${encodeURIComponent(id)}`,
   connectorCredentials: (name: string) => `/connectors/${encodeURIComponent(name)}/credentials`,
   /** An action a connector proposed: read it, confirm it or cancel it. */
   action: (id: string) => `/actions/${encodeURIComponent(id)}`,
@@ -180,6 +185,8 @@ const BACKEND_CODES: Record<string, ApiErrorCode> = {
   storage_unavailable: 'storage_unavailable',
   workflow_not_found: 'workflow_not_found',
   invalid_schedule: 'invalid_schedule',
+  saved_schedule_not_found: 'saved_schedule_not_found',
+  saved_schedule_limit: 'saved_schedule_limit',
   connector_not_found: 'not_found',
   connector_rejected_credentials: 'connector_rejected_credentials',
   connector_unavailable: 'connector_unavailable',
@@ -661,8 +668,26 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
       call('PUT', ROUTES.connectorCredentials(name), parseConnector, { body: { credentials }, signal }),
     disconnect: (name, signal) => call('DELETE', ROUTES.connectorCredentials(name), nothing, { signal }),
 
-    computeSchedule: (startDate, tasks, signal) =>
-      call('POST', ROUTES.schedules, parseComputedSchedule, { body: { start_date: startDate, tasks }, signal }),
+    computeSchedule: (startDate, tasks, signal, holidays = []) =>
+      call('POST', ROUTES.schedules, parseComputedSchedule, {
+        // Left out when there are none, so a server from before holidays is asked what it knows.
+        body: holidays.length > 0 ? { start_date: startDate, tasks, holidays } : { start_date: startDate, tasks },
+        signal,
+      }),
+
+    async listSavedSchedules(signal) {
+      try {
+        return await call('GET', ROUTES.savedSchedules, parseSavedSchedules, { signal });
+      } catch (error) {
+        // A backend from before saved schedules has no such route: saving is not offered.
+        if (error instanceof AssistantApiError && (error.status === 404 || error.status === 405)) return null;
+        throw error;
+      }
+    },
+    getSavedSchedule: (id, signal) => call('GET', ROUTES.savedSchedule(id), parseSavedSchedule, { signal }),
+    createSavedSchedule: (input, signal) => call('POST', ROUTES.savedSchedules, parseSavedSchedule, { body: input, signal }),
+    replaceSavedSchedule: (id, input, signal) => call('PUT', ROUTES.savedSchedule(id), parseSavedSchedule, { body: input, signal }),
+    deleteSavedSchedule: (id, signal) => call('DELETE', ROUTES.savedSchedule(id), nothing, { signal }),
 
     getAction: (id, signal) => call('GET', ROUTES.action(id), parseAction, { signal }),
     // Confirming waits while the service does the work, which for a list of issues is one request each.
