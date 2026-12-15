@@ -53,7 +53,7 @@ export function Root({ client }: { client: AssistantClient }) {
 
   // The Ask page is made anew, with a stored conversation to carry on with,
   // each time one is opened from the history.
-  const [ask, setAsk] = useState<{ key: number; resume?: ConversationDetail }>({ key: 0 });
+  const [ask, setAsk] = useState<{ key: number; resume?: ConversationDetail; send?: string }>({ key: 0 });
   const [activeId, setActiveId] = useState<string | null>(null);
   const [recentStamp, setRecentStamp] = useState(0);
   const onConversation = useCallback((id: string | null) => {
@@ -198,6 +198,7 @@ export function Root({ client }: { client: AssistantClient }) {
           client={session.client}
           account={account}
           resume={ask.resume}
+          send={ask.send}
           onConversation={onConversation}
         />
       </div>
@@ -228,7 +229,14 @@ export function Root({ client }: { client: AssistantClient }) {
 
       {workspace && page === 'schedule' && (
         <PageFrame account={account}>
-          <SchedulePage client={workspace} />
+          <SchedulePage
+            client={workspace}
+            onAsk={(question) => {
+              // A new conversation, so the request does not land in the middle of another.
+              setAsk((current) => ({ key: current.key + 1, send: question }));
+              navigate(PATHS.ask);
+            }}
+          />
         </PageFrame>
       )}
 

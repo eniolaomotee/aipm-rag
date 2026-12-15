@@ -75,6 +75,9 @@ One activity, "Schedule and critical path", ends with a schedule the server comp
 - one row per task with its dates, how far it can slip, what it waits for, and a bar on an axis of working days labelled by week;
 - critical tasks in violet **and** tagged "Critical" in words; the others in blue with a hatched tail for the room they have to slip.
 
+- an arrow from the end of each task to the task that waits for it, in violet along the critical path. The arrows are decoration: each row says "after ..." in words. Their positions are measured from the drawn bars, and again when the chart changes size;
+- a **Dark chart** switch that puts the chart alone on a dark surface, for a projector or a slide. The choice is remembered in this browser. The rest of the page stays light: the interface has no dark theme. The dark bar colours were checked for colour-blind separation and contrast against that surface, as the light ones were.
+
 The chart is a table, so it reads the same without the bars, and it scrolls sideways inside its own frame on a narrow screen. A schedule whose figures do not hold together is not drawn; the answer's text, which says the same in words, is still shown. A reopened conversation draws the chart again from the stored answer.
 
 ### The Schedule page
@@ -87,7 +90,11 @@ The chart is a table, so it reads the same without the bars, and it scrolls side
 - **Fill in an example** loads a seven-task project. **Start over** clears the list.
 - The list is kept in the tab's session storage, so a look at another page does not lose it. It is removed at sign-out and when the tab closes. It is not saved to the account.
 
-Not built: saving a schedule, sending its tasks to Jira from this page, dependency arrows, holidays, and dark mode for the chart.
+**Send these tasks to Jira** appears under a drawn chart when the server offers Jira (`GET /connectors`). With Jira connected, the user gives a project key and the page opens a new conversation on the Ask page with a question it has written: one numbered line per task, with its length, dates, what it follows and whether it is critical (`src/lib/jiraQuestion.ts`). The backend answers with a proposed action, and nothing is created until that is confirmed there (see "Actions that need confirming"). The page itself calls no Jira route. Without Jira connected it links to the Account page. The block is withdrawn while the chart is behind the fields, so only what is drawn is sent. A list too long for one question (4,000 characters) is refused with a message.
+
+How the model turns the question into issues is the backend's work: the page does not control the titles or descriptions it proposes, only what it asks for.
+
+Not built: saving a schedule, and holidays.
 
 The mock schedules what it can read from replies such as "Design, 4 days" and "Build after Design", and a sample project otherwise (`src/api/mock/schedule.ts`).
 

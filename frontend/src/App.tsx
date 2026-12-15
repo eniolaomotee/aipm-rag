@@ -17,12 +17,14 @@ interface AppProps {
   account?: ReactNode;
   /** A stored conversation to show and carry on with. Read once, when the page is created. */
   resume?: ConversationDetail;
+  /** A question to ask as soon as the page is created, sent from another page. Read once. */
+  send?: string;
   /** Told which stored conversation the questions belong to, whenever that changes. */
   onConversation?: (id: string | null) => void;
 }
 
 /** The page that asks questions and shows answers. */
-export function App({ client, account, resume, onConversation }: AppProps) {
+export function App({ client, account, resume, send, onConversation }: AppProps) {
   const {
     view,
     history,
@@ -85,6 +87,14 @@ export function App({ client, account, resume, onConversation }: AppProps) {
   useEffect(() => {
     if (asking !== null) waiting.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' });
   }, [asking]);
+
+  // Once, however many times the effect runs: a second send would ask twice.
+  const sent = useRef(false);
+  useEffect(() => {
+    if (!send || sent.current) return;
+    sent.current = true;
+    void ask(send);
+  }, [send, ask]);
 
   function startWorkflow(chosen: Workflow) {
     setDraft('');
