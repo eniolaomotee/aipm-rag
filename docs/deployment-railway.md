@@ -88,6 +88,37 @@ Set the `api` service's health check path to `/health` with a timeout of 300 sec
 
 `railway environment edit --service-config … deploy.healthcheckPath` reported "No changes to apply" with CLI 5.58.0; the dashboard, or the `serviceInstanceUpdate` mutation of Railway's API, sets it.
 
+## Configuration as code
+
+`.railway/railway.ts` describes the whole Railway project: the `web` and `aipm-rag` services and where they build from, the Postgres service and its volume, the health check on the API, the region and replica count, and the **name** of every variable each service has. It was imported from the live project with `railway config pull`.
+
+- **Railway does not read it when it deploys.** A merge to `main` deploys exactly as before. The file changes Railway only when someone runs `railway config apply`.
+- **No values of secrets are in it.** A variable written `preserve()` keeps whatever is set on Railway. Only three settings are written out, because they are not secret and a rebuild needs them: the two Dockerfile paths and the Caddyfile path. Never write a key, a password or an email address into this file, and never run `railway config pull --include-variables`.
+- **Why not `railway.toml`:** Railway has deprecated it (Config as Code) and stops reading it on 2027-01-01. Do not add one.
+
+### Checking that the file still matches Railway
+
+Needs Node 22.6 or newer, the Railway CLI signed in and linked to the project, and the SDK the file imports:
+
+```
+cd .railway && npm ci --ignore-scripts && cd ..
+railway config plan
+```
+
+`plan` only reads. "Your Railway configuration is already up to date." means the dashboard and the file agree. Anything else is drift: someone changed the dashboard, or the file. Run it after any change made in the dashboard, and bring the file up to date in a pull request (`railway config pull --force`, then review the diff).
+
+### Changing Railway from the file
+
+Change the file in a pull request, and after it is merged run `railway config plan`, read every line, then `railway config apply`.
+
+**An apply deletes what the file leaves out**: a service, a variable, and the database volume with every document and account in it. Never apply a plan that shows a delete you did not intend, and never pass `--confirm-destructive` to get past one. Nothing applies automatically: there is no workflow that runs `apply`, on purpose.
+
+### What is still by hand
+
+- Variable values: set with `railway variable set NAME --stdin` or in the dashboard.
+- The databases inside Postgres, their roles and grants, the corpus, and migrations: [The database](#the-database) and [app-database.md](app-database.md).
+- The public address is one Railway generated; generated addresses are not part of the file.
+
 ## Deploying
 
 ```

@@ -16,3 +16,4 @@ docs
 backups
 frontend/node_modules
 frontend/dist
+.railway
