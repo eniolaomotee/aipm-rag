@@ -814,6 +814,8 @@ def test_the_api_has_no_route_that_changes_the_documents(pipeline):
         # the list is empty.
         ("GET", "/workflows"),
         ("POST", "/schedules"),
+        # A draft task list from a description: asks the model, stores nothing.
+        ("POST", "/schedules/draft"),
         # A schedule's input kept in the caller's account. In the application database.
         ("POST", "/saved-schedules"),
         ("GET", "/saved-schedules"),
