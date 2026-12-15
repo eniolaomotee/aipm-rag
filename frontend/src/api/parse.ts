@@ -198,6 +198,10 @@ export function parseSchedule(body: unknown): Schedule {
     calendar: typeof body.calendar === 'string' ? body.calendar : 'weekdays',
     critical_path: ids(body.critical_path ?? [], 'critical_path'),
     tasks,
+    // Marked on the chart only; days that are not dates are left out and the schedule is still drawn.
+    ...(Array.isArray(body.holidays)
+      ? { holidays: body.holidays.filter((date): date is string => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) }
+      : {}),
   };
 }
 

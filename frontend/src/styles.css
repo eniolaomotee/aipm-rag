@@ -4146,3 +4146,71 @@ p.plan__problems {
   margin: 0;
   height: 2.875rem;
 }
+
+/* --- Schedule page: days off --------------------------------------------- */
+
+.plan__off {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.plan__off-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  align-items: center;
+}
+
+.plan__off-row .sign-in__field {
+  width: 16rem;
+  max-width: 100%;
+}
+
+.plan__off-row .button {
+  margin: 0;
+}
+
+.plan__off-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan__off-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.25rem 0.125rem 0.75rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--paper-raised);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan__off-remove {
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: var(--text-md);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.plan__off-remove:hover {
+  background: var(--accent-wash);
+  color: var(--accent-strong);
+}
+
+.plan__off-remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

@@ -12,12 +12,14 @@ const full = (date: string) =>
   `${WEEKDAYS[at(date).getUTCDay()]} ${at(date).getUTCDate()} ${MONTHS[at(date).getUTCMonth()]} ${at(date).getUTCFullYear()}`;
 
 /** The calendar date of each working day of the project, day 1 first. Weekends are skipped, as the server skips them. */
-function workingDates(start: string, days: number): string[] {
+function workingDates(start: string, days: number, off: ReadonlySet<string>): string[] {
   const date = at(start);
   const dates: string[] = [];
-  while (dates.length < days) {
+  // Bounded, so a schedule whose holidays leave no working day cannot hang the page.
+  for (let looked = 0; dates.length < days && looked < days * 7 + off.size + 7; looked += 1) {
     const weekday = date.getUTCDay();
-    if (weekday !== 0 && weekday !== 6) dates.push(date.toISOString().slice(0, 10));
+    const iso = date.toISOString().slice(0, 10);
+    if (weekday !== 0 && weekday !== 6 && !off.has(iso)) dates.push(iso);
     date.setUTCDate(date.getUTCDate() + 1);
   }
   return dates;
@@ -132,7 +134,10 @@ function Bar({ task, total }: { task: ScheduledTask; total: number }) {
 export function Gantt({ schedule }: { schedule: Schedule }) {
   const heading = useId();
   const total = schedule.duration_days;
-  const dates = workingDates(schedule.start_date, total);
+  const off = new Set(schedule.holidays ?? []);
+  const dates = workingDates(schedule.start_date, total, off);
+  // The server lists only the days off that fell on a working day of the project.
+  const skipped = [...off].filter((date) => date >= schedule.start_date && date <= schedule.finish_date).sort();
   const names = new Map(schedule.tasks.map((task) => [task.id, task.name]));
   const name = (id: string) => names.get(id) ?? id;
 
@@ -213,7 +218,7 @@ export function Gantt({ schedule }: { schedule: Schedule }) {
                 <div className="gantt__axis" aria-hidden="true">
                   {ticks.map((day) => (
                     <span key={day} style={{ left: share(day, total) }}>
-                      {short(dates[day])}
+                      {dates[day] ? short(dates[day]) : ''}
                     </span>
                   ))}
                 </div>
@@ -299,7 +304,16 @@ export function Gantt({ schedule }: { schedule: Schedule }) {
           </li>
         )}
       </ul>
-      <p className="gantt__note">Days are working days, Monday to Friday. Holidays are not taken into account.</p>
+      <p className="gantt__note">
+        Days are working days, Monday to Friday.{' '}
+        {skipped.length > 0 ? (
+          <>
+            {plural(skipped.length, 'day off is', 'days off are')} left out: {skipped.map(short).join(', ')}.
+          </>
+        ) : (
+          'Holidays are not taken into account.'
+        )}
+      </p>
     </section>
   );
 }
