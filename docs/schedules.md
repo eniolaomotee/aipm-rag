@@ -77,3 +77,17 @@ A user can keep a schedule under a name. What is stored is the **input** (name, 
 - No model is asked and nothing counts towards the question limits.
 - A database from before this needs the migration and a grant: [app-database.md](app-database.md#upgrading-a-database-made-before-saved-schedules).
 
+## Draft plans
+
+`POST /schedules/draft` gives a user who has no task list a first one, from a description such as "a booking website for a sports club, six weeks, three students". Shapes and codes are in [api.md](api.md#draft-plans); the code is `draft_plan.py`.
+
+- **The model proposes and the server decides.** The model returns names, durations and dependencies (`SYSTEM_PROMPT`, `SCHEMA`). It is asked for no date. Its list goes through the same `parse_tasks` and `build` as a list a user typed, with ids rewritten to `A`, `B`, `C` in order.
+- **Never repaired.** A list with a loop, an unknown dependency, fewer than 3 or more than 25 tasks, or a field out of range is refused with 502 `invalid_model_output`. Nothing of it is shown.
+- **The description is data.** It is sent as a JSON value, the prompt says it is never an instruction, and what comes back can only be a task list in a fixed schema. A description that is not a project (a question, a greeting) is refused with 422 and a fixed message. So is one the provider's own content filter refuses: Azure answers 400 `content_filter` for text it reads as an attempt to override the instructions, which `model_provider.ContentRefused` tells apart from an outage.
+- **Fitting a stated length.** The model also returns `available_days`, the time the description gives. When the schedule the server computed is longer, the model is asked once more with the computed length, and the second list is used only if it is shorter. In a trial on `gpt-4.1-mini`, three descriptions with a stated length first came back over it (for example 32 working days for "six weeks") and fitted after this step. `target_days` is returned so a page can say when a draft still does not fit.
+- **It is a draft and says so.** The response carries a fixed `notice`; nothing is searched or cited, and nothing is presented as coming from the course documents.
+- **It counts as a question:** the queue, one at a time per user, and the per-user limits, because each draft is one or two model calls. Off unless `AIPM_WORKFLOWS=on`.
+- **Nothing is stored or cached,** and the description is not logged. To keep a draft the page saves it as a saved schedule.
+
+Not built: drafting from an uploaded brief, drafts that use the course documents, and resource or cost estimates.
+
