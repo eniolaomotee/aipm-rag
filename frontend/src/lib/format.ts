@@ -94,6 +94,11 @@ const ERROR_COPY: Record<ApiErrorCode, ErrorCopy> = {
     advice: 'It may have been deleted. Start a new conversation and ask again.',
     retry: false,
   },
+  invalid_schedule: {
+    title: 'Those tasks cannot be scheduled',
+    advice: 'Check the durations and what each task comes after.',
+    retry: false,
+  },
   connector_rejected_credentials: {
     title: 'The service refused those details',
     advice: 'Check the address, the email and the token. Nothing was saved.',

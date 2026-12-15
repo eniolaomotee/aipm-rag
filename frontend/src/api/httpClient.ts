@@ -2,6 +2,7 @@ import {
   parseAdminFeedbackPage,
   parseAdminMetrics,
   parseAction,
+  parseComputedSchedule,
   parseConnector,
   parseConnectors,
   parseAnswer,
@@ -64,6 +65,8 @@ export const ROUTES = {
   conversation: (id: string) => `/conversations/${encodeURIComponent(id)}`,
   conversationWorkflow: (id: string) => `/conversations/${encodeURIComponent(id)}/workflow`,
   connectors: '/connectors',
+  /** Schedules a task list. No model, nothing stored. */
+  schedules: '/schedules',
   connectorCredentials: (name: string) => `/connectors/${encodeURIComponent(name)}/credentials`,
   /** An action a connector proposed: read it, confirm it or cancel it. */
   action: (id: string) => `/actions/${encodeURIComponent(id)}`,
@@ -176,6 +179,7 @@ const BACKEND_CODES: Record<string, ApiErrorCode> = {
   auth_unavailable: 'auth_unavailable',
   storage_unavailable: 'storage_unavailable',
   workflow_not_found: 'workflow_not_found',
+  invalid_schedule: 'invalid_schedule',
   connector_not_found: 'not_found',
   connector_rejected_credentials: 'connector_rejected_credentials',
   connector_unavailable: 'connector_unavailable',
@@ -656,6 +660,9 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
     connect: (name, credentials, signal) =>
       call('PUT', ROUTES.connectorCredentials(name), parseConnector, { body: { credentials }, signal }),
     disconnect: (name, signal) => call('DELETE', ROUTES.connectorCredentials(name), nothing, { signal }),
+
+    computeSchedule: (startDate, tasks, signal) =>
+      call('POST', ROUTES.schedules, parseComputedSchedule, { body: { start_date: startDate, tasks }, signal }),
 
     getAction: (id, signal) => call('GET', ROUTES.action(id), parseAction, { signal }),
     // Confirming waits while the service does the work, which for a list of issues is one request each.
