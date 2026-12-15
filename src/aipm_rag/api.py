@@ -61,6 +61,7 @@ from aipm_rag.connector_answer import ConnectorTurnFailed, connector_turn
 from aipm_rag.api_connectors import register as register_connectors
 from aipm_rag.api_conversations import register as register_conversations
 from aipm_rag.api_saved_schedules import register as register_saved_schedules
+from aipm_rag.draft_plan import DraftFailed, draft as draft_plan, parse_request as parse_draft_request
 from aipm_rag.saved_schedule_store import MAX_SAVED_SCHEDULES, SavedScheduleLimit, SavedScheduleNotFound
 from aipm_rag.schedule import InvalidSchedule, build as build_schedule, parse_request as parse_schedule_request
 from aipm_rag.workflows import (
@@ -1357,6 +1358,63 @@ def create_app(
         start, tasks, holidays = parse_schedule_request(payload)
 
         return {"schedule": build_schedule(tasks, start, holidays)}
+
+    @app.post("/schedules/draft")
+    async def draft_schedule(request: Request):
+        """A draft task list for a described project, proposed by the model
+        and checked and scheduled here. It counts as a question."""
+
+        if not workflows:
+            raise StarletteHTTPException(status_code=404, detail="Not Found")
+
+        request_id = request.state.request_id
+        started = time.monotonic()
+
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = None
+
+        def work() -> dict:
+            description, start = parse_draft_request(payload)
+            # Refused here, or given a place; then it waits for its turn.
+            ticket = questions.join(asker(request), None)
+
+            try:
+                ticket.wait()
+
+                try:
+                    return draft_plan(
+                        description, start, client if client is not None else default_client(settings), settings
+                    )
+                except GenerationUnavailable as error:
+                    raise ModelUnavailableError(str(error)) from error
+                except DraftFailed as error:
+                    raise InvalidGenerationOutputError(str(error)) from error
+            finally:
+                ticket.release()
+
+        try:
+            body = await run_in_threadpool(work)
+        except Exception as error:
+            status, code, message = describe_failure(error)
+            log = logger.exception if code == "internal_error" else logger.warning
+            # Types only, and never the description.
+            log(
+                "draft request_id=%s status=%s code=%s duration_ms=%.0f cause=%s",
+                request_id, status, code, (time.monotonic() - started) * 1000, _cause_names(error),
+            )
+            metrics.count(f"errors.{code}")
+
+            return _error_response(request, status, code, message, getattr(error, "retry_after_s", None))
+
+        logger.info(
+            "draft request_id=%s status=200 tasks=%s duration_ms=%.0f",
+            request_id, len(body["draft"]["tasks"]), (time.monotonic() - started) * 1000,
+        )
+        metrics.count("drafts")
+
+        return body
 
     register_saved_schedules(app)
     register_feedback(app)

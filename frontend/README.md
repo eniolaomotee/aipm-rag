@@ -38,6 +38,7 @@ Other commands:
 ## What the interface does
 
 - **Asking.** One question at a time, up to 4,000 characters (the backend's limit). Enter asks, Shift+Enter starts a new line.
+- **Speaking a question.** A microphone button beside "Ask" turns speech into text in the question box, using the browser's own speech recognition (the Web Speech API). Press it to start and again to stop. What was said is added after anything already typed; typing stops the listening. Nothing is ever sent by speaking: the student reads the text, edits it and presses Ask. The audio goes from the browser to its vendor's speech service, not to this app's backend, and the page says so while it listens. The button is absent where the browser has no speech recognition (Firefox), and a blocked or missing microphone is explained in words.
 - **Stop waiting.** A question in flight can be abandoned. This stops the page waiting; it does not stop the backend, which finishes the answer in the background and keeps one of its two slots until it has. The page says so next to the button.
 - **Answer.** The answer text only. How well the documents covered the question is not shown to the student; the Admin page still shows it.
 - **What an answer is based on.** The backend's `basis` decides how an answer is shown. `documents`: the answer with its sources. `general_knowledge`: the model's own answer, shown as a normal answer with the notice "This is general guidance. It does not come from your course documents, so check it against them." and no sources. `none`: the backend's fixed sentence, shown as plain text. An answer without `basis` (older backends and stored answers) is read as `none` if it declined, else `documents`.
@@ -106,6 +107,18 @@ How the model turns the question into issues is the backend's work: the page doe
 - Which saved schedule the fields came from is remembered for the tab, like the draft, and forgotten at sign-out.
 
 The mock schedules what it can read from replies such as "Design, 4 days" and "Build after Design", and a sample project otherwise (`src/api/mock/schedule.ts`).
+
+#### A plan from a description
+
+Where the server drafts plans (`POST /schedules/draft`), the page has a "Describe your project" box above the task fields. The assistant proposes the tasks, their lengths and their order; the server checks and schedules them; the page puts them in the fields and draws the chart.
+
+- **Marked as a draft.** The server's fixed notice (a draft from general practice, not from the course documents) and the model's assumptions are shown in a panel labelled "Draft" above the tasks. The panel stays across a reload and goes on "Start over" or when a saved schedule is opened.
+- **Nothing typed is lost without asking.** If the fields already hold tasks, the page asks before a draft replaces them.
+- **Longer than asked for.** When the description gave a time (the server's `target_days`) and the drawn plan is longer, the page says so above the chart, with both numbers, until the plan fits.
+- **Saving** a draft is the ordinary "Save as".
+- **Speaking.** The box has the same microphone as the question box.
+- **Refusals.** A description under 10 characters is not sent. The server's sentence is shown when it says the description is not a project. When the model's plan could not be used, nothing is filled in and the page says to try again. It counts as a question, so the busy and limit messages are the ones for asking.
+- **Whether it is offered.** No route says so, so the page sends the route an empty request when it opens: 404 or 405 means not offered (also when guided workflows are off) and the box is not shown; a refusal such as 422 means it is. The server does not count a 422 as a question.
 
 ## Actions that need confirming
 
@@ -293,7 +306,7 @@ An `unauthenticated` reply from any later request returns the user to the sign-i
 |---|---|
 | `/` | Ask |
 | `/history` | The user's stored conversations: open one again, or delete it |
-| `/library` | The approved documents the assistant answers from |
+| `/library` | The approved documents the assistant answers from (admins only) |
 | `/admin` | Admins only: who can sign in, and what people said about answers |
 | `/account` | Set or change a password; only on a backend that has passwords |
 | `/sign-in`, `/sign-in/verify` | Sign in; where an emailed link lands |
@@ -302,13 +315,15 @@ Paths are handled in the browser (`src/router.tsx`, no library). `vite` and `vit
 
 The Ask page stays in memory while another page is shown, so a conversation and a question in flight survive a look elsewhere.
 
-History and Library are offered only when the backend names the signed-in user, since both need what it stores. On a backend without sign-in routes or `GET /me` their addresses show "no page at this address".
+History is offered only when the backend names the signed-in user, since it needs what the backend stores. On a backend without sign-in routes or `GET /me` its address shows "no page at this address". Library and Admin are offered to admins only.
 
 ### History
 
 Lists `GET /conversations`, most recently used first, 20 at a time with "Show more". "Open" fetches the conversation and shows it on the Ask page: its turns, the newest in view, each with the rating it was given; the next question is a follow-up in it. A stored answer is shown as it was given at the time, so a source it cites may since have been replaced. "Delete" asks once more before calling `DELETE /conversations/{id}`; if the deleted conversation is the one open on the Ask page, that page starts afresh. A conversation that cannot be deleted because a question in it is still being answered says so.
 
 ### Library
+
+Offered only when `GET /me` says the user is an admin: a student has no link to it and its address shows "no page at this address". Which documents the assistant answers from is the owner's business, not a student's. This hides the page; it is the backend that has to refuse a student on `GET /documents`, and until it does, a student who calls that route directly still gets the list. Sources under an answer are unchanged: a student still sees the titles of the documents an answer cites.
 
 Lists `GET /documents` with a filter by collection, and shows each document's kind, version, attribution and terms of use, or "None recorded". Documents cannot be opened or downloaded: the backend offers no route for it.
 
@@ -394,5 +409,7 @@ Without a token it checks liveness, that `GET /me` is refused, and the two sign-
 - No answer text is streamed: the answer appears whole, by design.
 - Answers are shown as plain text. Markdown in an answer is not rendered.
 - History is kept in memory only.
+- **Speaking has never been heard.** The microphone button was tested with a stand-in for the browser's speech recognition and looked at in headless Chrome; nobody has spoken into it. Transcription quality, the language used (the browser's own) and behaviour in Safari are the browser's and are unchecked.
+- **No real draft has been seen on the page.** Against the backend's draft-plan branch the availability check (422 to the empty request) and a 503 `model_unavailable` were seen in a browser; no language model was reachable from that machine, so no draft was produced there. A real response from the hosted model, supplied by the backend session, is kept as a fixture (`src/fixtures/planDraft.ts`) and the page is tested with it.
 - Interface text is English only.
 - Checked by eye in Chrome at desktop and phone widths; not tested in other browsers or with a screen reader.

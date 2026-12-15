@@ -1,5 +1,7 @@
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef } from 'react';
 import { MAX_QUESTION_CHARS } from '../api/types';
+import { useDictation } from '../hooks/useDictation';
+import { MicButton } from './MicButton';
 
 interface ComposerProps {
   value: string;
@@ -32,14 +34,24 @@ export function Composer({
   const fieldId = useId();
   const helpId = useId();
   const field = useRef<HTMLTextAreaElement>(null);
+  // Speaking fills the field; it never sends. The person reads it, then asks.
+  const dictation = useDictation(onChange);
 
   const tooLong = value.length > MAX_QUESTION_CHARS;
   const canAsk = !busy && !tooLong && value.trim().length > 0;
 
   function submit(event?: FormEvent) {
     event?.preventDefault();
-    if (canAsk) onAsk(value);
+    if (!canAsk) return;
+    dictation.stop();
+    onAsk(value);
   }
+
+  // Nothing is heard while an answer is being written.
+  const stopListening = dictation.stop;
+  useEffect(() => {
+    if (busy) stopListening();
+  }, [busy, stopListening]);
 
   // "/" from anywhere on the page goes to the question field, as it does in
   // a search box. Not while something is being typed elsewhere.
@@ -92,7 +104,11 @@ export function Composer({
           }
           aria-describedby={helpId}
           aria-invalid={tooLong || undefined}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => {
+            // Typing takes over from speaking, so the two never overwrite each other.
+            dictation.stop();
+            onChange(event.target.value);
+          }}
           onKeyDown={onKeyDown}
         />
         {value === '' && (
@@ -101,6 +117,18 @@ export function Composer({
           </kbd>
         )}
       </div>
+
+      {dictation.listening && (
+        <p className="composer__heard" role="status">
+          Listening. Your browser’s speech service turns what you say into text; nothing is sent until you
+          press {reply ? 'Reply' : 'Ask'}.
+        </p>
+      )}
+      {dictation.problem && !dictation.listening && (
+        <p className="composer__heard composer__heard--problem" role="alert">
+          {dictation.problem}
+        </p>
+      )}
 
       <div className="composer__foot">
         <p id={helpId} className={tooLong ? 'composer__help composer__help--error' : 'composer__help'}>
@@ -117,6 +145,15 @@ export function Composer({
                   : 'Enter to ask, Shift+Enter for a new line. Each question is answered on its own.'}
         </p>
 
+        {dictation.supported && (
+          <MicButton
+            listening={dictation.listening}
+            onStart={() => dictation.start(value)}
+            onStop={dictation.stop}
+            disabled={busy}
+            what={reply ? 'reply' : 'question'}
+          />
+        )}
         <button type="submit" className="button button--primary" disabled={!canAsk}>
           {busy ? 'Answering…' : reply ? 'Reply' : 'Ask'}
         </button>

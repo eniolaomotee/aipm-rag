@@ -35,11 +35,33 @@ beforeEach(() => clearSession());
 afterEach(() => vi.restoreAllMocks());
 
 describe('moving between pages', () => {
-  it('offers History and Library to a signed-in user and marks the current page', async () => {
+  it('offers History to a signed-in user and marks the current page', async () => {
     const user = await open(createMockClient({ delayMs: 0 }));
     const nav = screen.getAllByRole('navigation', { name: 'Pages' })[0];
 
     expect(within(nav).getByRole('link', { name: 'Ask' })).toHaveAttribute('aria-current', 'page');
+
+    await user.click(within(nav).getByRole('link', { name: 'History' }));
+
+    expect(window.location.pathname).toBe('/history');
+    expect(screen.getByRole('link', { name: 'History' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('keeps the Library from a student: no link, and no page at its address', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    const list = vi.spyOn(client, 'listDocuments');
+    await open(client, '/library');
+
+    expect(screen.queryByRole('link', { name: 'Library' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'The library' })).not.toBeInTheDocument();
+    expect(screen.getByText(/no page at this address/i)).toBeInTheDocument();
+    expect(list).not.toHaveBeenCalled();
+    await expect(client.listDocuments()).rejects.toMatchObject({ code: 'forbidden', status: 403 });
+  });
+
+  it('offers the Library to an admin', async () => {
+    const user = await open(createMockClient({ delayMs: 0, role: 'admin' }));
+    const nav = screen.getAllByRole('navigation', { name: 'Pages' })[0];
 
     await user.click(within(nav).getByRole('link', { name: 'Library' }));
 
@@ -253,7 +275,7 @@ describe('history', () => {
 
 describe('library', () => {
   it('lists the approved documents with their kind, attribution and terms', async () => {
-    await open(createMockClient({ delayMs: 0 }), '/library');
+    await open(createMockClient({ delayMs: 0, role: 'admin' }), '/library');
 
     const list = await screen.findByRole('list', { name: 'Documents' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(libraryDocuments.length);
@@ -265,14 +287,14 @@ describe('library', () => {
   });
 
   it('says when no attribution or terms are recorded, rather than leaving a gap', async () => {
-    await open(createMockClient({ delayMs: 0 }), '/library');
+    await open(createMockClient({ delayMs: 0, role: 'admin' }), '/library');
 
     const template = (await screen.findByRole('heading', { name: 'Sample Charter Template (mock data)' })).closest('li')!;
     expect(within(template).getAllByText('None recorded')).toHaveLength(2);
   });
 
   it('filters by collection, asking the backend for that collection', async () => {
-    const client = createMockClient({ delayMs: 0 });
+    const client = createMockClient({ delayMs: 0, role: 'admin' });
     const list = vi.spyOn(client, 'listDocuments');
     const user = await open(client, '/library');
     await screen.findByRole('list', { name: 'Documents' });
@@ -290,7 +312,7 @@ describe('library', () => {
   });
 
   it('shows a failure to load as a failure, not as an empty library', async () => {
-    const client = createMockClient({ delayMs: 0 });
+    const client = createMockClient({ delayMs: 0, role: 'admin' });
     vi.spyOn(client, 'listDocuments').mockRejectedValue(new AssistantApiError('retrieval_failed', '', 503));
 
     await open(client, '/library');

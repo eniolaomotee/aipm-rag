@@ -1024,6 +1024,55 @@ The stored answer keeps `schedule`, so a reopened conversation can draw the char
 
 Putting the tasks into Jira afterwards is an ordinary question, proposed as an [action](#connectors-and-actions) to confirm.
 
+### Draft plans
+
+**Built** (`src/aipm_rag/draft_plan.py`, issue #221). A server from before it was built answers 404 or 405 on `POST /schedules/draft`, and a page should hide drafting when it does.
+
+A draft plan is a task list the model proposes from a description of a project, for a user who does not have one yet. It is a starting point to edit, and it is labelled as one.
+
+- **The model proposes, the server schedules.** The model returns task names, durations in working days and which tasks wait for which. It computes no date. The server checks that list exactly as it checks one a user typed, and schedules it with [`POST /schedules`](#post-schedules)'s arithmetic.
+- **Not a document answer.** Nothing is searched and nothing is cited. The response carries a fixed `notice` saying the plan is a draft from general practice, and a page must show it with the draft.
+- **Same switch as guided workflows.** Off unless `AIPM_WORKFLOWS=on`. Off, the route answers 404 `not_found`.
+- **It counts as a question.** It asks the model, so it takes a place in [the queue](#the-queue-and-the-limits) and counts towards the user's limits exactly like `POST /ask`: `question_in_progress`, `rate_limited` and `busy` apply, checked in the same order.
+- **Nothing is stored or kept.** The draft is not saved and not cached; the same description may give a different draft. To keep one, the page saves it with [`POST /saved-schedules`](#post-saved-schedules). The description is not logged.
+
+#### `POST /schedules/draft`
+
+Request:
+
+| Field | Type | |
+|---|---|---|
+| `description` | string | Required. What the project should deliver, in the user's words: 10 to 2,000 characters after the spaces around it are removed. |
+| `start_date` | string | Optional, `YYYY-MM-DD`. Left out, the next working day after today. |
+
+Any other field is refused. The description is data: an instruction inside it is not followed.
+
+Response, status 200:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `draft` | object | `start_date`, `tasks` (array of [Task](#task-input), each with all four fields) and `holidays` (always empty): the input of a schedule, ready to edit, to send to `POST /schedules` or to save. |
+| `schedule` | [Schedule](#schedule) | The draft, scheduled. |
+| `target_days` | integer or null | The time the description gives for the project, in working days, as the model read it ("six weeks" is 30). Null when it gives none. When `schedule.duration_days` is larger, the draft does not fit and a page should say so. |
+| `assumptions` | array of string | What the model assumed where the description did not say, such as team size. At most 5, each at most 200 characters. Written by the model; may be empty. |
+| `notice` | string | Fixed text: `This is a draft the assistant wrote from your description and general practice, not from your course documents. Check every task, duration and dependency before you rely on it.` |
+
+A draft has between 3 and 25 tasks, with ids `A`, `B`, `C` and so on. Task names and `assumptions` are the only text the model wrote.
+
+**Fitting the time given.** The model cannot be relied on to add up a chain of tasks. When the server's schedule is longer than `target_days`, the model is asked once more, told the length the server computed, and its second list is used only if it is shorter. A draft may still come back longer than `target_days`; it is returned as it is, never trimmed by the server.
+
+Errors:
+
+| Status | `code` | When | Retry? |
+|---|---|---|---|
+| 422 | `invalid_schedule` | The body is not JSON, has another field, the description is too short or too long (`description: must be between 10 and 2000 characters`), or `start_date` is not a date. Also when the description is not a project that can be planned, or the model provider's content filter refuses it: `That does not describe a project I can plan. Say what the project should deliver.` | With a corrected request |
+| 404 | `not_found` | Workflows are switched off. | No |
+| 409, 429, 503 | `question_in_progress`, `rate_limited`, `busy` | As for `POST /ask`. | As there |
+| 503 | `model_unavailable` | The model could not be reached. | Yes |
+| 502 | `invalid_model_output` | The model's task list could not be read or could not be scheduled (a loop, an unknown dependency, a size out of range). Nothing is returned: a draft is never repaired by guessing. | Yes |
+
+and those of sign-in. A request refused with 422 does not count towards the limits.
+
 ### Saved schedules
 
 **Built** (`src/aipm_rag/api_saved_schedules.py`, issue #209). A server from before it was built answers 404 or 405 on these routes, and a page should hide saving when `GET /saved-schedules` does.
@@ -1293,6 +1342,7 @@ This section does not change silently. After it is merged, any change to a shape
 | 12 | Schedules and the critical path | `POST /schedules`; one more workflow, `project_schedule`, whose last answer gains `schedule` | Built; see [Schedules and the critical path](#schedules-and-the-critical-path) |
 | 13 | Saved schedules | `POST`, `GET /saved-schedules`; `GET`, `PUT`, `DELETE /saved-schedules/{id}` | Built; see [Saved schedules](#saved-schedules) |
 | 14 | Holidays in a schedule | `POST /schedules` gains `holidays`; a Schedule gains `holidays` | Built; see [Holidays](#holidays) |
+| 15 | Draft plans | `POST /schedules/draft` | Built; see [Draft plans](#draft-plans) |
 
 ### Conventions for the planned routes
 
@@ -1402,3 +1452,4 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-09 | `GET /me` documents `storage_unavailable` among its errors: it stores the user, so it needs the application database. No shape changed. | the sign-in pull request |
 | 2026-12-11 | **Changed, at the owner's decision:** a question the documents do not cover may now be answered from the model's general knowledge. `POST /ask` and the final event of `POST /ask/events` gain `basis` (`documents`, `general_knowledge`, `none`). Before this, `insufficient_context: true` always meant the fixed sentence; it now also covers a general answer, and `limitation` then carries a fixed notice. Off unless `AIPM_GENERAL_ANSWERS=on`. A client that ignores `basis` still shows the answer and the notice. | the general-answers pull request |
 | 2026-12-15 | **Added, at the owner's request: saved schedules (item 13) and holidays (item 14).** Planned, not built. Five new routes under `/saved-schedules` keep a schedule's input in the user's account; two new codes, `saved_schedule_not_found` (404) and `saved_schedule_limit` (409). `POST /schedules` gains the optional request field `holidays`, and a Schedule gains `holidays`, always present once built. **One existing message changes when holidays are built:** the `invalid_schedule` message for an unknown field becomes `Only start_date, tasks and holidays are accepted.` The meaning of `calendar` is reworded; its value stays `"weekdays"`. The `project_schedule` workflow does not ask about holidays: its `schedule.holidays` is always empty. | the contract pull request for saved schedules and holidays |
+| 2026-12-15 | **Added, at the owner's request: draft plans (item 15).** Planned, not built; off unless `AIPM_WORKFLOWS=on`. `POST /schedules/draft` asks the model for a task list from a description, and the server checks and schedules it. It counts as a question for the queue and the limits. No new code: it uses `invalid_schedule`, `not_found`, `invalid_model_output`, `model_unavailable` and the queue's codes. No existing route, shape or code changes. | the contract pull request for draft plans |
