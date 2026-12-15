@@ -4300,3 +4300,89 @@ p.plan__problems {
 .saved__buttons .button {
   margin: 0;
 }
+
+/* --- Speaking into a field ------------------------------------------------ */
+
+.mic {
+  position: relative;
+  flex: none;
+  margin-left: auto;
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--paper-raised);
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    color 160ms var(--ease-out);
+}
+
+.mic:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mic:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+.mic:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.mic .icon {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.mic--on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--paper-raised);
+  animation: mic-live 1.6s var(--ease-out) infinite;
+}
+
+.mic--on:hover:not(:disabled) {
+  color: var(--paper-raised);
+}
+
+.mic__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes mic-live {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--accent) 45%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 0.75rem transparent;
+  }
+}
+
+.composer__heard {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--ink-soft);
+}
+
+.composer__heard--problem {
+  color: var(--error);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mic--on {
+    animation: none;
+  }
+}
