@@ -4,7 +4,10 @@ import {
   type AdminFeedback,
   type AdminMetrics,
   type AssistantAnswer,
+  type ConnectionResult,
+  type ConnectionStart,
   type Connector,
+  type ConnectorSite,
   type ConnectorAction,
   type ConnectorRead,
   type Conversation,
@@ -269,7 +272,30 @@ export function parseConnector(body: unknown): Connector {
       if (!isRecord(field)) fail('a field is not an object');
       return { name: text(field, 'name'), label: text(field, 'label'), secret: field.secret === true };
     }),
+    // A server from before sign-in with the service says nothing: the user types the fields.
+    auth: body.auth === 'oauth' ? 'oauth' : 'credentials',
+    site: isRecord(body.site) ? parseSite(body.site) : null,
   };
+}
+
+function parseSite(body: unknown): ConnectorSite {
+  if (!isRecord(body)) fail('a site is not an object');
+  return { id: text(body, 'id'), name: text(body, 'name'), url: text(body, 'url') };
+}
+
+export function parseSites(body: unknown): ConnectorSite[] {
+  if (!isRecord(body) || !Array.isArray(body.sites)) fail('sites must be a list');
+  return body.sites.map(parseSite);
+}
+
+export function parseConnectionStart(body: unknown): ConnectionStart {
+  if (!isRecord(body)) fail('a connection start is not an object');
+  return { authorize_url: text(body, 'authorize_url'), expires_at: text(body, 'expires_at') };
+}
+
+export function parseConnectionResult(body: unknown): ConnectionResult {
+  if (!isRecord(body)) fail('a connection result is not an object');
+  return { connector: parseConnector(body.connector), return_to: optionalText(body, 'return_to') };
 }
 
 export function parseConnectors(body: unknown): Connector[] {

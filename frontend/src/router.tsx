@@ -22,6 +22,22 @@ export const PATHS = {
   verify: '/sign-in/verify',
 } as const;
 
+/** Where a connected service sends the browser back after the user approves or declines: "/connectors/jira/callback". */
+export function connectorCallbackName(path: string): string | null {
+  return /^\/connectors\/([a-z0-9_-]+)\/callback$/.exec(path)?.[1] ?? null;
+}
+
+/**
+ * A path on this site, or null. Used before going anywhere a server or an
+ * address named: one leading "/", no "//", no backslash, nothing that could
+ * be read as another site.
+ */
+export function ownPath(value: string | null | undefined): string | null {
+  if (!value || value.length > 200 || !value.startsWith('/') || value.includes('//') || value.includes('\\')) return null;
+  // eslint-disable-next-line no-control-regex
+  return /[\u0000-\u001f]/.test(value) ? null : value;
+}
+
 const CHANGED = 'aipm:navigate';
 
 function subscribe(onChange: () => void): () => void {
