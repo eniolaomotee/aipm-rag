@@ -134,6 +134,30 @@ What holds whatever Google or the model does:
 
 Known limits: only the primary calendar; no all-day events, guests, reminders or repeating events can be created; an event cannot be changed or deleted. A refresh token of a Google Cloud project left in "Testing" expires after 7 days, so the user connects again. Tested against a fake Google: **not yet run against a real account.**
 
+## Microsoft Teams
+
+`AIPM_CONNECTORS=teams` switches it on (`src/aipm_rag/connectors/teams.py`). It posts to one channel through a Teams workflow, because reading Teams through Microsoft Graph needs an organization admin's consent, which a student account does not have. Each user connects with one value on `PUT /connectors/teams/credentials`:
+
+| Field | What it is |
+|---|---|
+| `webhook` | The address of a "Post to a channel when a webhook request is received" workflow, made in the channel (⋯ next to the channel, Workflows). It looks like `https://….logic.azure.com:443/workflows/…` or `https://….environment.api.powerplatform.com:443/powerautomate/…`. It carries the workflow's signature, so it is a secret: stored encrypted; never shown again. |
+
+| Operation | Kind | What it does |
+|---|---|---|
+| `post_message` | write | One message, a title (optional, up to 200 characters) and a text (up to 3,000), to the workflow's channel. |
+
+There is **no read**: the assistant cannot see what is in the channel.
+
+What holds whatever Teams or the model does:
+
+- **Only the user's own workflow address is called.** It must be `https`, with a host under `.logic.azure.com` or `.environment.api.powerplatform.com`, port 443 or none, a path, and no user, password or fragment. It is checked when the user connects, before anything is stored, and again before every post. Redirects are not followed.
+- **Connecting does not call Teams.** There is nothing to read, and a test post would be a write nobody confirmed. So `account` is always "Teams channel workflow", and an address Teams no longer accepts (401, 403 or 404, for a workflow turned off or deleted) is found at the first confirmed post, which fails with `connector_rejected_credentials`.
+- **The message is an Adaptive Card of text blocks only**: no button, action or input. Teams shows basic Markdown in the text, such as bold, lists and links; the user sees the exact text in the action's details before confirming.
+- **Nothing Teams replies is repeated in an error or a log line.** 400 is "Teams refused the message"; a timeout, 429 or 5xx is "could not be reached".
+- **`done` means the workflow took it** (Teams answers 202 before it posts). If the workflow then fails, it shows in the workflow's run history, not here.
+
+Known limits: one channel per user, the one the workflow posts to; messages are posted by the Workflows app on the user's behalf, not as the user; nothing can be read, edited or deleted. Tested against a fake workflow: **not yet run against a real channel.**
+
 ## What a connector's own code cannot do
 
 These hold for every connector, whatever its code does (`connectors/dispatch.py`):
