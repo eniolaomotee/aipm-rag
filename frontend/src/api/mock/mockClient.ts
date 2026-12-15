@@ -741,7 +741,7 @@ export function createMockClient(
       owned(id).run = null;
     },
 
-    async computeSchedule(startDate, tasks, signal) {
+    async computeSchedule(startDate, tasks, signal, holidays = []) {
       await wait(delayMs / 3, signal);
       checkAccess();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) fail('invalid_schedule', 'start_date: must be a date, YYYY-MM-DD', 422);
@@ -752,8 +752,11 @@ export function createMockClient(
           fail('invalid_schedule', `tasks.${at}.duration_days: must be between 1 and 365`, 422);
         }
       });
+      if (holidays.length > 100) fail('invalid_schedule', 'Give at most 100 holidays.', 422);
+      const badDate = holidays.findIndex((date) => !/^\d{4}-\d{2}-\d{2}$/.test(date));
+      if (badDate >= 0) fail('invalid_schedule', `holidays.${badDate}: must be a date as YYYY-MM-DD`, 422);
       try {
-        return computeSchedule(startDate, structuredClone(tasks));
+        return computeSchedule(startDate, structuredClone(tasks), holidays);
       } catch (error) {
         if (error instanceof InvalidSchedule) fail('invalid_schedule', error.message, 422);
         throw error;

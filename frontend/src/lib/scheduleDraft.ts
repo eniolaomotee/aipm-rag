@@ -1,4 +1,4 @@
-import type { ScheduleTask } from '../api/types';
+import { MAX_HOLIDAYS, type ScheduleTask } from '../api/types';
 
 /**
  * The task list being typed on the Schedule page.
@@ -19,6 +19,8 @@ export interface DraftTask {
 export interface Draft {
   start: string;
   tasks: DraftTask[];
+  /** Days nobody works besides weekends, `YYYY-MM-DD`, in date order. */
+  holidays: string[];
 }
 
 export const MAX_TASKS = 60;
@@ -27,6 +29,18 @@ export const MAX_DAYS = 365;
 export const MAX_AFTER = 20;
 
 const KEY = 'aipm.schedule.draft';
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A day off added to a list, kept unique and in date order. */
+export function withHoliday(holidays: string[], date: string): string[] {
+  return DATE.test(date) && !holidays.includes(date) ? [...holidays, date].sort() : holidays;
+}
+
+/** Whether a date falls on a Saturday or Sunday, which is never a working day anyway. */
+export function isWeekend(date: string): boolean {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return weekday === 0 || weekday === 6;
+}
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 function storage(): Storage | null {
@@ -66,7 +80,7 @@ export const EXAMPLE_TASKS: DraftTask[] = [
 ];
 
 export function blankDraft(): Draft {
-  return { start: today(), tasks: [blankTask([])] };
+  return { start: today(), tasks: [blankTask([])], holidays: [] };
 }
 
 /** The ids named in an "after" field. Commas and spaces both separate. */
@@ -137,9 +151,12 @@ export function readDraft(draft: Draft): { tasks: ScheduleTask[] } | { problems:
 
 function isDraft(value: unknown): value is Draft {
   if (typeof value !== 'object' || value === null) return false;
-  const { start, tasks } = value as Record<string, unknown>;
+  const { start, tasks, holidays } = value as Record<string, unknown>;
   return (
     typeof start === 'string' &&
+    Array.isArray(holidays) &&
+    holidays.length <= MAX_HOLIDAYS &&
+    holidays.every((date) => typeof date === 'string' && DATE.test(date)) &&
     Array.isArray(tasks) &&
     tasks.length >= 1 &&
     tasks.length <= MAX_TASKS &&
@@ -156,6 +173,8 @@ export function loadDraft(): Draft | null {
   try {
     const raw = storage()?.getItem(KEY);
     const value: unknown = raw ? JSON.parse(raw) : null;
+    // A draft from before days off could be given has none.
+    if (typeof value === 'object' && value !== null && !('holidays' in value)) (value as Draft).holidays = [];
     return isDraft(value) ? value : null;
   } catch {
     return null;
