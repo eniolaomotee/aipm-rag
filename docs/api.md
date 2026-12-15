@@ -587,7 +587,7 @@ data: {"answer": "…", "sources": [], "insufficient_context": false, "…": "�
 
 ### `GET /documents`
 
-The approved documents the assistant can answer from, by title. **Admins only** (planned, issue #230; until it is built the route answers any signed-in user): a student gets 403 `forbidden`, before anything is read. The role is checked on every call, as on the other admin routes. Read-only. Takes `limit`, `cursor` and an optional `collection` (`school` or `general`). Status 200:
+The approved documents the assistant can answer from, by title. **Admins only**: a student gets 403 `forbidden`, before anything is read. The role is checked on every call, as on the other admin routes. Read-only. Takes `limit`, `cursor` and an optional `collection` (`school` or `general`). Status 200:
 
 | Field | Type | Meaning |
 |---|---|---|
