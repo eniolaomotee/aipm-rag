@@ -8,7 +8,7 @@ scheduled like any other.
 """
 
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -269,7 +269,12 @@ def test_the_route_works_with_workflows_off(serve):
     ({"start_date": "2026-01-05", "tasks": []}, f"Give between 1 and {MAX_TASKS} tasks."),
     ({"start_date": "soon", "tasks": TASKS}, "start_date: must be a date in the form YYYY-MM-DD"),
     ({"start_date": "2026-01-05", "tasks": [{**TASKS[0], "depends_on": ["A"]}]}, 'Task "A" depends on itself.'),
-    ({"start_date": "2026-01-05", "tasks": TASKS, "extra": 1}, "Only start_date and tasks are accepted."),
+    ({"start_date": "2026-01-05", "tasks": TASKS, "extra": 1}, "Only start_date, tasks and holidays are accepted."),
+    ({"start_date": "2026-01-05", "tasks": TASKS, "holidays": "2026-01-07"},
+     "holidays: must be a list of dates in the form YYYY-MM-DD"),
+    ({"start_date": "2026-01-05", "tasks": TASKS, "holidays": ["2026-01-07", "7 January"]},
+     "holidays.1: must be a date in the form YYYY-MM-DD"),
+    ({"start_date": "2026-01-05", "tasks": TASKS, "holidays": ["2026-01-07"] * 101}, "Give at most 100 holidays."),
 ])
 def test_the_route_refuses_with_a_message_to_show(serve, body, message):
     http, _ = serve()
@@ -291,6 +296,136 @@ def test_a_body_that_is_not_json_is_refused_the_same_way(serve):
 
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "invalid_schedule"
+
+
+# --- Holidays -------------------------------------------------------------------------
+
+def with_holidays(*days, tasks=TASKS, start=MONDAY):
+    from aipm_rag.schedule import parse_holidays
+
+    return build(parse_tasks(tasks), start, parse_holidays(list(days)))
+
+
+def test_no_holidays_is_an_empty_list_and_the_same_schedule():
+    assert schedule_of()["holidays"] == []
+    assert with_holidays() == schedule_of()
+
+
+def test_a_holiday_moves_dates_and_nothing_else():
+    plain, moved = schedule_of(), with_holidays("2026-01-07")
+    numbers = ("earliest_start", "earliest_finish", "latest_start", "latest_finish", "slack_days", "critical")
+
+    # Design is 5 working days from Monday 5: Wednesday 7 is skipped, so it ends Monday 12.
+    assert by_id(moved)["A"]["finish_date"] == "2026-01-12"
+    assert by_id(moved)["B"]["start_date"] == "2026-01-13"
+    assert (moved["start_date"], moved["finish_date"]) == ("2026-01-05", "2026-01-30")
+    assert moved["holidays"] == ["2026-01-07"]
+    assert moved["duration_days"] == plain["duration_days"] == 19
+    assert moved["critical_path"] == plain["critical_path"]
+    assert [[t[n] for n in numbers] for t in moved["tasks"]] == [[t[n] for n in numbers] for t in plain["tasks"]]
+
+
+def test_no_task_starts_or_finishes_on_a_holiday_or_a_weekend():
+    given = ("2026-01-09", "2026-01-12", "2026-01-13", "2026-01-26", "2026-01-29")
+    schedule = with_holidays(*given)
+
+    for task in schedule["tasks"]:
+        for day in (task["start_date"], task["finish_date"]):
+            assert day not in given
+            assert date.fromisoformat(day).weekday() < 5
+
+
+def test_a_start_date_on_a_holiday_moves_to_the_next_working_day():
+    # Friday 2 January and Monday 5 are holidays, with a weekend between.
+    schedule = with_holidays("2026-01-02", "2026-01-05", start=date(2026, 1, 2))
+
+    assert schedule["start_date"] == "2026-01-06"
+    # Both fall before the project starts, so neither was skipped inside it.
+    assert schedule["holidays"] == []
+
+
+def test_only_the_holidays_that_were_skipped_are_returned():
+    schedule = with_holidays(
+        "2026-01-20", "2026-01-07", "2026-01-07",  # twice, and out of order
+        "2026-01-10",                              # a Saturday
+        "2025-12-25", "2026-06-01",                # before and after the project
+    )
+
+    assert schedule["holidays"] == ["2026-01-07", "2026-01-20"]
+    assert schedule["finish_date"] == "2026-02-02"
+
+
+def test_the_last_day_being_a_holiday_moves_the_finish():
+    assert with_holidays("2026-01-29")["finish_date"] == "2026-01-30"
+    assert with_holidays("2026-01-29")["holidays"] == ["2026-01-29"]
+    # The day after the finish is not inside the project.
+    assert with_holidays("2026-01-30")["holidays"] == []
+
+
+def test_dates_agree_with_counting_one_day_at_a_time():
+    import random
+
+    from aipm_rag.schedule import working_day
+
+    chooser = random.Random(7)
+
+    for _ in range(25):
+        holidays = frozenset(MONDAY + timedelta(days=chooser.randrange(0, 60)) for _ in range(chooser.randrange(0, 12)))
+        schedule = build(parse_tasks(TASKS), MONDAY, holidays)
+        start = date.fromisoformat(schedule["start_date"])
+
+        def counted(number):
+            day, seen = start, 1
+
+            while seen < number:
+                day += timedelta(days=1)
+                seen += day.weekday() < 5 and day not in holidays
+
+            return day.isoformat()
+
+        assert start.weekday() < 5 and start not in holidays
+
+        for task in schedule["tasks"]:
+            assert task["start_date"] == counted(task["earliest_start"])
+            assert task["finish_date"] == counted(task["earliest_finish"])
+            assert working_day(start, task["earliest_finish"], holidays).isoformat() == task["finish_date"]
+
+
+def test_reading_holidays():
+    from aipm_rag.schedule import MAX_HOLIDAYS, parse_holidays
+
+    assert parse_holidays(None) == frozenset()
+    assert parse_holidays([]) == frozenset()
+    assert parse_holidays(["2026-01-07", "2026-01-07"]) == {date(2026, 1, 7)}
+    assert len(parse_holidays([(MONDAY + timedelta(days=n)).isoformat() for n in range(MAX_HOLIDAYS)])) == MAX_HOLIDAYS
+
+    for bad in ("2026-01-07", {"day": "2026-01-07"}, 7):
+        with pytest.raises(InvalidSchedule, match="holidays: must be a list"):
+            parse_holidays(bad)
+
+    for bad in ([20260107], ["07/01/2026"], [None], ["2026-02-30"]):
+        with pytest.raises(InvalidSchedule, match=r"holidays\.0: must be a date"):
+            parse_holidays(bad)
+
+
+def test_the_schedule_in_words_says_how_many_holidays_were_skipped():
+    assert describe(schedule_of()).endswith("Working days are Monday to Friday; holidays are not counted.")
+    assert describe(with_holidays("2026-01-07")).endswith("Working days are Monday to Friday, without the 1 holiday given.")
+    assert describe(with_holidays("2026-01-07", "2026-01-08")).endswith("without the 2 holidays given.")
+
+
+def test_the_route_skips_the_holidays_it_is_given(serve):
+    http, _ = serve()
+    body = {"start_date": "2026-01-05", "tasks": TASKS}
+
+    plain = http.post("/schedules", json=body, headers=ALICE).json()["schedule"]
+    moved = http.post("/schedules", json={**body, "holidays": ["2026-01-07", "2026-01-10"]}, headers=ALICE)
+
+    assert plain["holidays"] == [] and plain["finish_date"] == "2026-01-29"
+    assert moved.status_code == 200
+    assert moved.json()["schedule"]["holidays"] == ["2026-01-07"]
+    assert moved.json()["schedule"]["finish_date"] == "2026-01-30"
+    assert http.post("/schedules", json={**body, "holidays": []}, headers=ALICE).json()["schedule"] == plain
 
 
 # --- The workflow ---------------------------------------------------------------------

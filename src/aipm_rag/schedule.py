@@ -25,6 +25,7 @@ MAX_TASKS = 60
 MAX_NAME_CHARACTERS = 120
 MAX_DURATION_DAYS = 365
 MAX_DEPENDENCIES = 20
+MAX_HOLIDAYS = 100
 CALENDAR = "weekdays"
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,12}")
@@ -112,40 +113,83 @@ def parse_tasks(value: object) -> list[Task]:
     return tasks
 
 
-def parse_request(payload: object) -> tuple[date, list[Task]]:
-    """`{"start_date": ..., "tasks": [...]}` and nothing else."""
+def parse_holidays(value: object) -> frozenset[date]:
+    """The dates nobody works on, besides weekends. Left out means none; a
+    date given twice or on a weekend is accepted and changes nothing."""
+
+    if value is None:
+        return frozenset()
+
+    if not isinstance(value, list):
+        raise InvalidSchedule("holidays: must be a list of dates in the form YYYY-MM-DD")
+
+    if len(value) > MAX_HOLIDAYS:
+        raise InvalidSchedule(f"Give at most {MAX_HOLIDAYS} holidays.")
+
+    return frozenset(parse_date(day, f"holidays.{position}") for position, day in enumerate(value))
+
+
+def parse_request(payload: object) -> tuple[date, list[Task], frozenset[date]]:
+    """`{"start_date": ..., "tasks": [...]}`, optionally `holidays`, and
+    nothing else."""
 
     if not isinstance(payload, dict):
         raise InvalidSchedule("The request must be an object with start_date and tasks.")
 
-    if set(payload) - {"start_date", "tasks"}:
-        raise InvalidSchedule("Only start_date and tasks are accepted.")
+    if set(payload) - {"start_date", "tasks", "holidays"}:
+        raise InvalidSchedule("Only start_date, tasks and holidays are accepted.")
 
-    return parse_date(payload.get("start_date")), parse_tasks(payload.get("tasks"))
+    return (
+        parse_date(payload.get("start_date")),
+        parse_tasks(payload.get("tasks")),
+        parse_holidays(payload.get("holidays")),
+    )
 
 
-def first_working_day(day: date) -> date:
-    """`day`, or the Monday after it when it falls on a weekend."""
+def _works(day: date, holidays: frozenset[date]) -> bool:
+    return day.weekday() < 5 and day not in holidays
 
-    while day.weekday() >= 5:
+
+def first_working_day(day: date, holidays: frozenset[date] = frozenset()) -> date:
+    """`day`, or the next working day when it falls on a weekend or a
+    holiday."""
+
+    while not _works(day, holidays):
         day += timedelta(days=1)
 
     return day
 
 
-def working_day(start: date, number: int) -> date:
+def working_day(start: date, number: int, holidays: frozenset[date] = frozenset()) -> date:
     """The date of working day `number`, `start` (a working day) being 1."""
 
-    weeks, rest = divmod(number - 1, 5)
-    day = start + timedelta(weeks=weeks)
+    if not holidays:
+        weeks, rest = divmod(number - 1, 5)
+        day = start + timedelta(weeks=weeks)
+    else:
+        rest, day = number - 1, start
 
     while rest:
         day += timedelta(days=1)
 
-        if day.weekday() < 5:
+        if _works(day, holidays):
             rest -= 1
 
     return day
+
+
+def _working_days(start: date, count: int, holidays: frozenset[date]) -> list[date]:
+    """The first `count` working days from `start`, itself a working day."""
+
+    days, day = [], start
+
+    while len(days) < count:
+        if _works(day, holidays):
+            days.append(day)
+
+        day += timedelta(days=1)
+
+    return days
 
 
 def _ordered(tasks: list[Task]) -> list[Task]:
@@ -208,14 +252,17 @@ def _loop(waiting: list[Task], by_id: dict[str, Task]) -> tuple[str, str]:
     return loop[0], loop[1] if len(loop) > 1 else loop[0]
 
 
-def build(tasks: list[Task], start: date) -> dict:
-    """The schedule of `tasks` from `start`, in the shape the API returns."""
+def build(tasks: list[Task], start: date, holidays: frozenset[date] = frozenset()) -> dict:
+    """The schedule of `tasks` from `start`, in the shape the API returns.
+
+    Holidays move dates and nothing else: day numbers, durations, slack and
+    the critical path are counted in working days."""
 
     if not 1 <= len(tasks) <= MAX_TASKS:
         raise InvalidSchedule(f"Give between 1 and {MAX_TASKS} tasks.")
 
     ordered = _ordered(tasks)
-    start = first_working_day(start)
+    start = first_working_day(start, holidays)
     earliest: dict[str, tuple[int, int]] = {}
 
     for task in ordered:
@@ -235,6 +282,8 @@ def build(tasks: list[Task], start: date) -> dict:
         ends = min((latest[other][0] for other in followers[task.id]), default=length + 1) - 1
         latest[task.id] = (ends - task.duration_days + 1, ends)
 
+    # Day number n is days[n - 1].
+    days = _working_days(start, length, holidays)
     scheduled = []
 
     for task in ordered:
@@ -246,8 +295,8 @@ def build(tasks: list[Task], start: date) -> dict:
             "name": task.name,
             "duration_days": task.duration_days,
             "depends_on": list(task.depends_on),
-            "start_date": working_day(start, earliest_start).isoformat(),
-            "finish_date": working_day(start, earliest_finish).isoformat(),
+            "start_date": days[earliest_start - 1].isoformat(),
+            "finish_date": days[earliest_finish - 1].isoformat(),
             "earliest_start": earliest_start,
             "earliest_finish": earliest_finish,
             "latest_start": latest_start,
@@ -258,11 +307,15 @@ def build(tasks: list[Task], start: date) -> dict:
 
     return {
         "start_date": start.isoformat(),
-        "finish_date": working_day(start, length).isoformat(),
+        "finish_date": days[-1].isoformat(),
         "duration_days": length,
         "tasks": scheduled,
         "critical_path": _critical_path(scheduled, length),
         "calendar": CALENDAR,
+        # Those that were skipped: on a weekday, inside the project.
+        "holidays": sorted(
+            day.isoformat() for day in holidays if day.weekday() < 5 and start <= day <= days[-1]
+        ),
     }
 
 
@@ -338,6 +391,11 @@ def describe(schedule: dict) -> str:
         )
         for position, task in enumerate(tasks, start=1)
     )
-    lines.extend(["", "Working days are Monday to Friday; holidays are not counted."])
+    skipped = len(schedule.get("holidays") or ())
+    lines.extend([
+        "",
+        "Working days are Monday to Friday; holidays are not counted." if not skipped
+        else f"Working days are Monday to Friday, without the {skipped} holiday{'' if skipped == 1 else 's'} given.",
+    ])
 
     return "\n".join(lines)

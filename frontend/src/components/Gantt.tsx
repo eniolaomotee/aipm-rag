@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { Schedule, ScheduledTask } from '../api/types';
 import { plural } from '../lib/format';
 
@@ -12,15 +12,92 @@ const full = (date: string) =>
   `${WEEKDAYS[at(date).getUTCDay()]} ${at(date).getUTCDate()} ${MONTHS[at(date).getUTCMonth()]} ${at(date).getUTCFullYear()}`;
 
 /** The calendar date of each working day of the project, day 1 first. Weekends are skipped, as the server skips them. */
-function workingDates(start: string, days: number): string[] {
+function workingDates(start: string, days: number, off: ReadonlySet<string>): string[] {
   const date = at(start);
   const dates: string[] = [];
-  while (dates.length < days) {
+  // Bounded, so a schedule whose holidays leave no working day cannot hang the page.
+  for (let looked = 0; dates.length < days && looked < days * 7 + off.size + 7; looked += 1) {
     const weekday = date.getUTCDay();
-    if (weekday !== 0 && weekday !== 6) dates.push(date.toISOString().slice(0, 10));
+    const iso = date.toISOString().slice(0, 10);
+    if (weekday !== 0 && weekday !== 6 && !off.has(iso)) dates.push(iso);
     date.setUTCDate(date.getUTCDate() + 1);
   }
   return dates;
+}
+
+const THEME_KEY = 'aipm.chart.theme';
+
+function storedDark(): boolean {
+  try {
+    return window.localStorage.getItem(THEME_KEY) === 'dark';
+  } catch {
+    return false;
+  }
+}
+
+interface Arrow {
+  from: string;
+  to: string;
+  critical: boolean;
+  /** The line, in the frame's own pixels. Empty until the bars have been measured. */
+  d: string;
+  /** Where the head points, at the top of the later task's bar. */
+  tip: { x: number; y: number } | null;
+}
+
+/** How far into the later bar the line comes down, so the head sits on the bar and not on its corner. */
+const INSET = 7;
+
+/**
+ * One arrow per dependency, from the end of the earlier bar to the top of the
+ * later one. The rows are table rows of differing heights, so the bars are
+ * measured where the browser put them, and again whenever the frame changes size.
+ */
+function useArrows(schedule: Schedule, frame: React.RefObject<HTMLDivElement | null>): Arrow[] {
+  const [boxes, setBoxes] = useState<Map<string, { left: number; right: number; top: number; middle: number }>>(new Map());
+
+  useLayoutEffect(() => {
+    const node = frame.current;
+    if (!node) return;
+    const measure = () => {
+      const origin = node.getBoundingClientRect();
+      const next = new Map<string, { left: number; right: number; top: number; middle: number }>();
+      node.querySelectorAll<HTMLElement>('[data-bar]').forEach((bar) => {
+        const box = bar.getBoundingClientRect();
+        if (box.width === 0) return;
+        next.set(bar.dataset.bar ?? '', {
+          left: box.left - origin.left + node.scrollLeft,
+          right: box.right - origin.left + node.scrollLeft,
+          top: box.top - origin.top + node.scrollTop,
+          middle: box.top - origin.top + node.scrollTop + box.height / 2,
+        });
+      });
+      setBoxes(next);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const watcher = new ResizeObserver(measure);
+    watcher.observe(node);
+    const table = node.querySelector('table');
+    if (table) watcher.observe(table);
+    return () => watcher.disconnect();
+  }, [schedule, frame]);
+
+  const critical = new Set(schedule.tasks.filter((task) => task.critical).map((task) => task.id));
+  return schedule.tasks.flatMap((task) =>
+    task.depends_on.map((needed): Arrow => {
+      const from = boxes.get(needed);
+      const to = boxes.get(task.id);
+      // Critical when the later task starts the working day after the earlier one ends, and neither can slip.
+      const earlier = schedule.tasks.find((other) => other.id === needed);
+      const tight =
+        critical.has(needed) && critical.has(task.id) && earlier !== undefined && earlier.earliest_finish + 1 === task.earliest_start;
+      if (!from || !to) return { from: needed, to: task.id, critical: tight, d: '', tip: null };
+      const x = to.left + Math.min(INSET, (to.right - to.left) / 2);
+      const y = to.top - 1;
+      return { from: needed, to: task.id, critical: tight, d: `M${from.right} ${from.middle}H${x}V${y - 4}`, tip: { x, y } };
+    }),
+  );
 }
 
 /** As a share of the chart's width. Day numbers start at 1 and a task covers both its ends. */
@@ -33,6 +110,7 @@ function Bar({ task, total }: { task: ScheduledTask; total: number }) {
     <div className="gantt__track" aria-hidden="true">
       <span
         className={task.critical ? 'gantt__bar gantt__bar--critical' : 'gantt__bar'}
+        data-bar={task.id}
         style={{ left: share(task.earliest_start - 1, total), width: share(task.duration_days, total) }}
         title={`${when}${task.critical ? '. Critical: it cannot slip.' : ''}`}
       />
@@ -56,7 +134,10 @@ function Bar({ task, total }: { task: ScheduledTask; total: number }) {
 export function Gantt({ schedule }: { schedule: Schedule }) {
   const heading = useId();
   const total = schedule.duration_days;
-  const dates = workingDates(schedule.start_date, total);
+  const off = new Set(schedule.holidays ?? []);
+  const dates = workingDates(schedule.start_date, total, off);
+  // The server lists only the days off that fell on a working day of the project.
+  const skipped = [...off].filter((date) => date >= schedule.start_date && date <= schedule.finish_date).sort();
   const names = new Map(schedule.tasks.map((task) => [task.id, task.name]));
   const name = (id: string) => names.get(id) ?? id;
 
@@ -65,14 +146,30 @@ export function Gantt({ schedule }: { schedule: Schedule }) {
   const every = Math.ceil(weeks / 8);
   const ticks = Array.from({ length: weeks }, (_unused, week) => week * 5).filter((_day, week) => week % every === 0);
 
+  const frame = useRef<HTMLDivElement>(null);
+  const arrows = useArrows(schedule, frame);
+  const [dark, setDark] = useState(storedDark);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light');
+    } catch {
+      // The choice then lasts only while the page is open.
+    }
+  }, [dark]);
+
   const anySlack = schedule.tasks.some((task) => task.slack_days > 0);
   const anyOther = schedule.tasks.some((task) => !task.critical);
 
   return (
-    <section className="gantt" aria-labelledby={heading}>
-      <h3 className="gantt__title" id={heading}>
-        Schedule
-      </h3>
+    <section className={dark ? 'gantt gantt--dark' : 'gantt'} aria-labelledby={heading}>
+      <div className="gantt__head">
+        <h3 className="gantt__title" id={heading}>
+          Schedule
+        </h3>
+        <button type="button" className="gantt__theme" aria-pressed={dark} onClick={() => setDark((now) => !now)}>
+          Dark chart
+        </button>
+      </div>
 
       <dl className="gantt__figures">
         <div>
@@ -108,7 +205,7 @@ export function Gantt({ schedule }: { schedule: Schedule }) {
       )}
 
       {/* The table is wider than a phone: it scrolls sideways inside its frame, and can be reached by keyboard. */}
-      <div className="gantt__scroll" tabIndex={0} role="group" aria-label="Schedule chart, scrolls sideways">
+      <div className="gantt__scroll" ref={frame} tabIndex={0} role="group" aria-label="Schedule chart, scrolls sideways">
         <table className="gantt__table">
           <caption className="visually-hidden">Each task with its dates, its room to slip and its bar on the chart</caption>
           <thead>
@@ -121,7 +218,7 @@ export function Gantt({ schedule }: { schedule: Schedule }) {
                 <div className="gantt__axis" aria-hidden="true">
                   {ticks.map((day) => (
                     <span key={day} style={{ left: share(day, total) }}>
-                      {short(dates[day])}
+                      {dates[day] ? short(dates[day]) : ''}
                     </span>
                   ))}
                 </div>
@@ -156,6 +253,28 @@ export function Gantt({ schedule }: { schedule: Schedule }) {
             ))}
           </tbody>
         </table>
+        {/* Each "after ..." under a task's name says the same in words. */}
+        {arrows.length > 0 && (
+          <svg className="gantt__arrows" aria-hidden="true" focusable="false">
+            {arrows.map((arrow) => (
+              <g
+                key={`${arrow.from}>${arrow.to}`}
+                className={arrow.critical ? 'gantt__arrow gantt__arrow--critical' : 'gantt__arrow'}
+                data-from={arrow.from}
+                data-to={arrow.to}
+              >
+                {arrow.tip && (
+                  <>
+                    <path d={arrow.d} />
+                    <polygon
+                      points={`${arrow.tip.x - 3.5},${arrow.tip.y - 5} ${arrow.tip.x + 3.5},${arrow.tip.y - 5} ${arrow.tip.x},${arrow.tip.y}`}
+                    />
+                  </>
+                )}
+              </g>
+            ))}
+          </svg>
+        )}
       </div>
 
       <ul className="gantt__legend" aria-label="Key">
@@ -175,8 +294,26 @@ export function Gantt({ schedule }: { schedule: Schedule }) {
             The room it has
           </li>
         )}
+        {arrows.length > 0 && (
+          <li>
+            <svg className="gantt__swatch gantt__swatch--arrow" viewBox="0 0 24 12" aria-hidden="true" focusable="false">
+              <path d="M1 3H18V6" />
+              <polygon points="14.5,6 21.5,6 18,11" />
+            </svg>
+            Must finish first
+          </li>
+        )}
       </ul>
-      <p className="gantt__note">Days are working days, Monday to Friday. Holidays are not taken into account.</p>
+      <p className="gantt__note">
+        Days are working days, Monday to Friday.{' '}
+        {skipped.length > 0 ? (
+          <>
+            {plural(skipped.length, 'day off is', 'days off are')} left out: {skipped.map(short).join(', ')}.
+          </>
+        ) : (
+          'Holidays are not taken into account.'
+        )}
+      </p>
     </section>
   );
 }

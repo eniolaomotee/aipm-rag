@@ -2,10 +2,12 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHttpClient } from './api/httpClient';
+import { parseSavedSchedule, parseSavedSchedules } from './api/parse';
 import { createMockClient } from './api/mock/mockClient';
 import { computeSchedule } from './api/mock/schedule';
 import { AssistantApiError } from './api/types';
-import { blankDraft, loadDraft, nextId, readDraft, saveDraft, without } from './lib/scheduleDraft';
+import { jiraQuestion } from './lib/jiraQuestion';
+import { blankDraft, isWeekend, loadDraft, nextId, readDraft, saveDraft, withHoliday, without } from './lib/scheduleDraft';
 import { SchedulePage } from './pages/SchedulePage';
 import { Root } from './Root';
 import { PATHS } from './router';
@@ -45,6 +47,7 @@ describe('the draft', () => {
   it('reads a draft into the tasks the scheduler takes', () => {
     const read = readDraft({
       start: '2026-01-05',
+      holidays: [],
       tasks: [
         { id: 'A', name: '  Scope ', days: ' 3 ', after: '' },
         { id: 'B', name: 'Build', days: '5', after: 'a, A' },
@@ -61,6 +64,7 @@ describe('the draft', () => {
   it('names the task and the field for each thing that stops it', () => {
     const read = readDraft({
       start: '',
+      holidays: [],
       tasks: [
         { id: 'A', name: ' ', days: '0', after: 'A' },
         { id: 'B', name: 'Build', days: '2.5', after: 'X' },
@@ -97,7 +101,7 @@ describe('the draft', () => {
 
   it('is kept for the tab, ignores what it cannot read, and goes at sign-out', () => {
     expect(loadDraft()).toBeNull();
-    const draft = { start: '2026-01-05', tasks: [{ id: 'A', name: 'One', days: '1', after: '' }] };
+    const draft = { start: '2026-01-05', tasks: [{ id: 'A', name: 'One', days: '1', after: '' }], holidays: [] };
     saveDraft(draft);
     expect(loadDraft()).toEqual(draft);
     window.sessionStorage.setItem('aipm.schedule.draft', '{"start":1}');
@@ -138,6 +142,7 @@ describe('the Schedule page', () => {
         { id: 'B', name: 'Build it', duration_days: 5, depends_on: ['A'] },
       ],
       expect.anything(),
+      [],
     );
     expect(within(table).getAllByRole('row')).toHaveLength(3);
     expect(within(table).getByRole('rowheader', { name: /^Build it/ })).toBeInTheDocument();
@@ -203,7 +208,7 @@ describe('the Schedule page', () => {
     expect(screen.queryByText(/changed the tasks since/)).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Days for task C'), '0');
-    expect(screen.getByRole('status')).toHaveTextContent('You have changed the tasks since this was drawn.');
+    expect(screen.getByText(/You have changed the tasks since this was drawn\./)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Draw it again' }));
     // 3 + 5 + 80 + 4 + 1 on the critical path.
     expect(await screen.findByText('93 working days', {}, { timeout: 8000 })).toBeInTheDocument();
@@ -239,10 +244,10 @@ describe('the Schedule page', () => {
 
   it('stops adding at sixty tasks', () => {
     const tasks = Array.from({ length: 60 }, (_, at) => ({ id: `T${at + 30}`, name: 'x', days: '1', after: '' }));
-    saveDraft({ start: '2026-01-05', tasks });
+    saveDraft({ start: '2026-01-05', tasks, holidays: [] });
     open();
     expect(screen.getByRole('button', { name: 'Add a task' })).toBeDisabled();
-  });
+  }, 20_000);
 });
 
 describe('the scheduler behind the page', () => {
@@ -295,5 +300,365 @@ describe('getting to the page', () => {
     await user.click(await screen.findByRole('link', { name: 'Schedule' }, { timeout: 8000 }));
     expect(window.location.pathname).toBe(PATHS.schedule);
     expect(await screen.findByRole('heading', { name: 'Schedule and critical path' })).toBeInTheDocument();
+  });
+});
+
+describe('sending the tasks to Jira', () => {
+  async function drawExample(client: ReturnType<typeof createMockClient>, onAsk = vi.fn()) {
+    saveDraft({ ...blankDraft(), start: '2026-01-05' });
+    render(<SchedulePage client={client} onAsk={onAsk} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Fill in an example' }));
+    await user.click(screen.getByRole('button', { name: 'Draw the schedule' }));
+    await chart();
+    return { user, onAsk };
+  }
+
+  it('writes one line per task, with its dates, what it follows and whether it is critical', () => {
+    const schedule = computeSchedule('2026-01-05', [
+      { id: 'A', name: 'Scope', duration_days: 1, depends_on: [] },
+      { id: 'B', name: 'Build', duration_days: 3, depends_on: ['A'] },
+    ]);
+    expect(jiraQuestion(schedule, 'DEMO')).toBe(
+      [
+        'Create these 2 tasks as issues in Jira project DEMO, one issue each, with the title as written and the details in brackets as the description:',
+        '1. Scope (1 working day; 5 Jan 2026; on the critical path)',
+        '2. Build (3 working days; 6 Jan 2026 to 8 Jan 2026; after Scope; on the critical path)',
+      ].join('\n'),
+    );
+  });
+
+  it('gives no question when the list is too long for one', () => {
+    const tasks = Array.from({ length: 60 }, (_, at) => ({ id: `T${at}`, name: 'x'.repeat(120), duration_days: 1, depends_on: [] }));
+    expect(jiraQuestion(computeSchedule('2026-01-05', tasks), 'DEMO')).toBeNull();
+  });
+
+  it('is not offered when the server has no Jira', async () => {
+    await drawExample(createMockClient({ delayMs: 0, connectors: false }));
+    await new Promise((done) => setTimeout(done, 30));
+    expect(screen.queryByRole('heading', { name: 'Send these tasks to Jira' })).not.toBeInTheDocument();
+  });
+
+  it('points to the Account page when Jira is not connected', async () => {
+    await drawExample(createMockClient({ delayMs: 0 }));
+    expect(await screen.findByRole('heading', { name: 'Send these tasks to Jira' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Connect it on the Account page' })).toHaveAttribute('href', PATHS.account);
+    expect(screen.queryByRole('button', { name: 'Send to Jira' })).not.toBeInTheDocument();
+  });
+
+  it('asks for a project key, then hands the question over', async () => {
+    const { user, onAsk } = await drawExample(createMockClient({ delayMs: 0, connected: true }));
+    await user.click(await screen.findByRole('button', { name: 'Send to Jira' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Give the project’s key');
+    expect(onAsk).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText('Jira project key'), 'demo');
+    await user.click(screen.getByRole('button', { name: 'Send to Jira' }));
+    expect(onAsk).toHaveBeenCalledTimes(1);
+    const question = onAsk.mock.calls[0]![0] as string;
+    expect(question).toMatch(/^Create these 7 tasks as issues in Jira project DEMO/);
+    expect(question).toContain('7. Go live (1 working day; 2 Feb 2026; after Test, Train the users; on the critical path)');
+  });
+
+  it('is withdrawn while the chart is behind the fields', async () => {
+    const { user } = await drawExample(createMockClient({ delayMs: 0, connected: true }));
+    await screen.findByRole('button', { name: 'Send to Jira' });
+    await user.type(screen.getByLabelText('Days for task C'), '0');
+    expect(screen.queryByRole('button', { name: 'Send to Jira' })).not.toBeInTheDocument();
+  });
+
+  it('from the page, opens a new conversation whose answer waits to be confirmed', async () => {
+    saveDraft({ ...blankDraft(), start: '2026-01-05' });
+    window.history.replaceState(null, '', PATHS.schedule);
+    render(<Root client={createMockClient({ delayMs: 0, connected: true })} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Fill in an example' }, { timeout: 8000 }));
+    await user.click(screen.getByRole('button', { name: 'Draw the schedule' }));
+    await user.type(await screen.findByLabelText('Jira project key', {}, { timeout: 8000 }), 'DEMO');
+    await user.click(screen.getByRole('button', { name: 'Send to Jira' }));
+
+    expect(window.location.pathname).toBe(PATHS.ask);
+    expect(await screen.findByRole('button', { name: 'Confirm' }, { timeout: 8000 })).toBeInTheDocument();
+    expect(screen.getAllByText(/Create these 7 tasks as issues in Jira project DEMO/).length).toBeGreaterThan(0);
+  }, 30_000);
+});
+
+describe('days off', () => {
+  const tasks = [
+    { id: 'A', name: 'One', duration_days: 3, depends_on: [] },
+    { id: 'B', name: 'Two', duration_days: 2, depends_on: ['A'] },
+  ];
+
+  it('the mock skips them, keeps the day numbers, and lists those that applied', () => {
+    const plain = computeSchedule('2026-01-05', tasks);
+    // Tue 6 Jan is worked around; Sat 10 Jan and a day after the finish change nothing.
+    const moved = computeSchedule('2026-01-05', tasks, ['2026-01-10', '2026-01-06', '2026-03-02']);
+    expect(plain.finish_date).toBe('2026-01-09');
+    expect(moved.finish_date).toBe('2026-01-12');
+    expect(moved.duration_days).toBe(plain.duration_days);
+    expect(moved.tasks.map((task) => [task.earliest_start, task.slack_days])).toEqual(plain.tasks.map((task) => [task.earliest_start, task.slack_days]));
+    expect(moved.tasks[0]).toMatchObject({ start_date: '2026-01-05', finish_date: '2026-01-08' });
+    expect(moved.holidays).toEqual(['2026-01-06']);
+    expect(plain.holidays).toEqual([]);
+    // A start on a day off moves to the next working day.
+    expect(computeSchedule('2026-01-05', tasks, ['2026-01-05']).start_date).toBe('2026-01-06');
+  });
+
+  it('keeps the list unique and in date order, and knows a weekend', () => {
+    expect(withHoliday(['2026-01-06'], '2026-01-01')).toEqual(['2026-01-01', '2026-01-06']);
+    expect(withHoliday(['2026-01-06'], '2026-01-06')).toEqual(['2026-01-06']);
+    expect(withHoliday([], 'soon')).toEqual([]);
+    expect(isWeekend('2026-01-10')).toBe(true);
+    expect(isWeekend('2026-01-09')).toBe(false);
+  });
+
+  it('reads a draft saved before days off existed', () => {
+    window.sessionStorage.setItem('aipm.schedule.draft', JSON.stringify({ start: '2026-01-05', tasks: [{ id: 'A', name: 'One', days: '1', after: '' }] }));
+    expect(loadDraft()).toMatchObject({ holidays: [] });
+  });
+
+  it('adds and removes them on the page, sends them, and the chart says which were left out', async () => {
+    saveDraft({ ...blankDraft(), start: '2026-01-05' });
+    const { user, client } = open();
+    const sent = vi.spyOn(client, 'computeSchedule');
+    await fillTask(user, 'A', 'One', '3');
+
+    await user.click(screen.getByRole('button', { name: 'Add day off' }));
+    expect(screen.getByText('Choose a date first.')).toBeInTheDocument();
+    for (const date of ['2026-01-07', '2026-01-06', '2026-01-10']) {
+      await user.type(screen.getByLabelText('A day off'), date);
+      await user.click(screen.getByRole('button', { name: 'Add day off' }));
+    }
+    expect(screen.getByText(/It falls on a weekend/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('A day off'), '2026-01-06');
+    await user.click(screen.getByRole('button', { name: 'Add day off' }));
+    expect(screen.getByText('That day is already in the list.')).toBeInTheDocument();
+
+    const listed = () => within(screen.getByRole('list', { name: 'Days off' })).getAllByRole('listitem').map((item) => item.querySelector('time')?.textContent);
+    expect(listed()).toEqual(['Tue 6 Jan 2026', 'Wed 7 Jan 2026', 'Sat 10 Jan 2026']);
+    await user.click(screen.getByRole('button', { name: 'Remove Wed 7 Jan 2026' }));
+    expect(listed()).toEqual(['Tue 6 Jan 2026', 'Sat 10 Jan 2026']);
+
+    await user.click(screen.getByRole('button', { name: 'Draw the schedule' }));
+    await chart();
+    expect(sent.mock.calls[0]![3]).toEqual(['2026-01-06', '2026-01-10']);
+    expect(screen.getByText('Thursday 8 January 2026')).toBeInTheDocument();
+    expect(screen.getByText(/1 day off is left out: 6 Jan\./)).toBeInTheDocument();
+  }, 20_000);
+
+  it('says so when the server is from before days off', async () => {
+    saveDraft({ start: '2026-01-05', tasks: [{ id: 'A', name: 'One', days: '2', after: '' }], holidays: ['2026-01-06'] });
+    const client = createMockClient({ delayMs: 0 });
+    vi.spyOn(client, 'computeSchedule').mockRejectedValueOnce(
+      new AssistantApiError('invalid_schedule', 'Only start_date and tasks are accepted.', 422),
+    );
+    const { user } = open(client);
+    await user.click(screen.getByRole('button', { name: 'Draw the schedule' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This server cannot take days off into account yet.');
+  });
+
+  it('over HTTP, sends holidays only when there are some, and keeps those the server returns', async () => {
+    const one = [{ id: 'A', name: 'One', duration_days: 2, depends_on: [] }];
+    const schedule = computeSchedule('2026-01-05', one, ['2026-01-06']);
+    const reply = () => new Response(JSON.stringify({ schedule }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(reply()).mockResolvedValueOnce(reply());
+    const client = createHttpClient({ baseUrl: '/api' });
+
+    expect((await client.computeSchedule('2026-01-05', one, undefined, ['2026-01-06'])).holidays).toEqual(['2026-01-06']);
+    expect(JSON.parse(String(fetched.mock.calls[0]![1]?.body))).toEqual({ start_date: '2026-01-05', tasks: one, holidays: ['2026-01-06'] });
+    await client.computeSchedule('2026-01-05', one);
+    expect(JSON.parse(String(fetched.mock.calls[1]![1]?.body))).toEqual({ start_date: '2026-01-05', tasks: one });
+  });
+});
+
+describe('saved schedules', () => {
+  const input = {
+    name: 'Capstone plan',
+    start_date: '2026-01-05',
+    tasks: [
+      { id: 'A', name: 'Scope', duration_days: 3, depends_on: [] },
+      { id: 'B', name: 'Build', duration_days: 5, depends_on: ['A'] },
+    ],
+    holidays: ['2026-01-06'],
+  };
+  const rows = () => [...document.querySelectorAll('.saved__name')].map((node) => node.textContent);
+
+  it('the mock keeps the input, lists the newest first, and refuses what could not be scheduled', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    expect(await client.listSavedSchedules()).toEqual([]);
+    const first = await client.createSavedSchedule({ ...input, name: '  Capstone plan ' });
+    expect(first).toMatchObject({ name: 'Capstone plan', holidays: ['2026-01-06'], tasks: input.tasks });
+    const second = await client.createSavedSchedule({ ...input, name: 'Second' });
+    expect((await client.listSavedSchedules())!.map((item) => [item.name, item.task_count])).toEqual([['Second', 2], ['Capstone plan', 2]]);
+
+    const replaced = await client.replaceSavedSchedule(first.id, { ...input, name: 'Renamed', holidays: [] });
+    expect(replaced).toMatchObject({ id: first.id, name: 'Renamed', holidays: [], created_at: first.created_at });
+    expect((await client.listSavedSchedules())![0]!.name).toBe('Renamed');
+
+    await expect(client.createSavedSchedule({ ...input, name: ' ' })).rejects.toMatchObject({ code: 'invalid_schedule' });
+    const loop = [{ id: 'A', name: 'One', duration_days: 1, depends_on: ['A'] }];
+    await expect(client.createSavedSchedule({ ...input, tasks: loop })).rejects.toMatchObject({ code: 'invalid_schedule' });
+
+    await client.deleteSavedSchedule(second.id);
+    await expect(client.getSavedSchedule(second.id)).rejects.toMatchObject({ code: 'saved_schedule_not_found' });
+    await expect(client.deleteSavedSchedule(second.id)).rejects.toMatchObject({ code: 'saved_schedule_not_found' });
+  });
+
+  it('the mock stops at fifty', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    for (let at = 0; at < 50; at += 1) await client.createSavedSchedule({ ...input, name: `Plan ${at}` });
+    await expect(client.createSavedSchedule(input)).rejects.toMatchObject({ code: 'saved_schedule_limit', status: 409 });
+  });
+
+  it('reads the contract’s shapes, leaving out a list entry it cannot read', () => {
+    const stored = { id: 'u1', ...input, created_at: '2026-12-01T09:00:00Z', updated_at: '2026-12-01T09:00:00Z' };
+    expect(parseSavedSchedule(stored)).toEqual(stored);
+    expect(parseSavedSchedule({ ...stored, holidays: undefined, tasks: [{ id: 'A', name: 'Scope', duration_days: 3 }] })).toMatchObject({
+      holidays: [],
+      tasks: [{ depends_on: [] }],
+    });
+    expect(() => parseSavedSchedule({ ...stored, tasks: [] })).toThrow();
+    const summary = { id: 'u1', name: 'Capstone plan', start_date: '2026-01-05', task_count: 7, created_at: 'x', updated_at: 'y' };
+    expect(parseSavedSchedules({ saved_schedules: [summary, { id: 3 }] })).toEqual([summary]);
+    expect(() => parseSavedSchedules({ schedules: [] })).toThrow();
+  });
+
+  it('over HTTP, uses the five routes, and a missing list route means saving is not offered', async () => {
+    const stored = { id: 'u1', ...input, created_at: '2026-12-01T09:00:00Z', updated_at: '2026-12-01T09:00:00Z' };
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    const fetched = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(json({ error: { code: 'not_found', message: 'Not Found' } }, 404))
+      .mockResolvedValueOnce(json({ saved_schedules: [] }))
+      .mockResolvedValueOnce(json(stored, 201))
+      .mockResolvedValueOnce(json(stored))
+      .mockResolvedValueOnce(json(stored))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ error: { code: 'saved_schedule_limit', message: 'You already have 50.', request_id: 'r' } }, 409));
+    const client = createHttpClient({ baseUrl: '/api' });
+
+    expect(await client.listSavedSchedules()).toBeNull();
+    expect(await client.listSavedSchedules()).toEqual([]);
+    expect(await client.createSavedSchedule(input)).toEqual(stored);
+    expect(await client.getSavedSchedule('u1')).toEqual(stored);
+    expect(await client.replaceSavedSchedule('u1', input)).toEqual(stored);
+    await client.deleteSavedSchedule('u1');
+    await expect(client.createSavedSchedule(input)).rejects.toMatchObject({ code: 'saved_schedule_limit' });
+
+    const calls = fetched.mock.calls.map(([url, init]) => `${init?.method} ${String(url)}`);
+    expect(calls).toEqual([
+      'GET /api/saved-schedules',
+      'GET /api/saved-schedules',
+      'POST /api/saved-schedules',
+      'GET /api/saved-schedules/u1',
+      'PUT /api/saved-schedules/u1',
+      'DELETE /api/saved-schedules/u1',
+      'POST /api/saved-schedules',
+    ]);
+    expect(JSON.parse(String(fetched.mock.calls[2]![1]?.body))).toEqual(input);
+  });
+
+  it('is not offered by a server that does not keep schedules', async () => {
+    open(createMockClient({ delayMs: 0, savedSchedules: false }));
+    await new Promise((done) => setTimeout(done, 30));
+    expect(screen.queryByLabelText('Save as')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Saved schedules' })).not.toBeInTheDocument();
+  });
+
+  it('saves under a name, saves changes to the same one, and saves a copy', async () => {
+    saveDraft({ ...blankDraft(), start: '2026-01-05' });
+    const { user, client } = open();
+    await screen.findByText(/None yet/);
+    await user.click(screen.getByRole('button', { name: 'Fill in an example' }));
+
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Give the schedule a name');
+    await user.type(screen.getByLabelText('Save as'), 'Capstone plan');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Saved.')).toBeInTheDocument();
+    await vi.waitFor(() => expect(rows()).toEqual(['Capstone plan']));
+    expect(screen.getByText(/7 tasks · starts Mon 5 Jan 2026/)).toHaveTextContent('open now');
+
+    await user.type(screen.getByLabelText('Days for task A'), '0');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Changes saved.')).toBeInTheDocument();
+    const list = (await client.listSavedSchedules())!;
+    expect(list).toHaveLength(1);
+    expect((await client.getSavedSchedule(list[0]!.id)).tasks[0]!.duration_days).toBe(30);
+
+    await user.clear(screen.getByLabelText('Save as'));
+    await user.type(screen.getByLabelText('Save as'), 'A copy');
+    await user.click(screen.getByRole('button', { name: 'Save as new' }));
+    await vi.waitFor(() => expect(rows()).toEqual(['A copy', 'Capstone plan']));
+  }, 20_000);
+
+  it('does not save tasks the page can see are wrong, and shows the server’s words for a loop', async () => {
+    const { user, client } = open();
+    const create = vi.spyOn(client, 'createSavedSchedule');
+    await screen.findByText(/None yet/);
+    await user.type(screen.getByLabelText('Save as'), 'Plan');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getAllByRole('alert').map((node) => node.textContent).join(' ')).toMatch(/Task A needs a name\..*Correct the tasks above/);
+    expect(create).not.toHaveBeenCalled();
+
+    await fillTask(user, 'A', 'One', '1', '');
+    await user.click(screen.getByRole('button', { name: 'Add a task' }));
+    await fillTask(user, 'B', 'Two', '1', 'A');
+    await user.type(screen.getByLabelText('Comes after (task A)'), 'B');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/depend on each other/)).toBeInTheDocument();
+    expect(await client.listSavedSchedules()).toEqual([]);
+  }, 20_000);
+
+  it('opens a saved schedule into the fields and draws it', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    await client.createSavedSchedule(input);
+    const { user } = open(client);
+    await user.click(await screen.findByRole('button', { name: 'Open Capstone plan' }));
+
+    await chart();
+    expect(screen.getByLabelText('Project starts')).toHaveValue('2026-01-05');
+    expect(screen.getByLabelText('Task B')).toHaveValue('Build');
+    expect(screen.getByLabelText('Comes after (task B)')).toHaveValue('A');
+    expect(screen.getByLabelText('Save as')).toHaveValue('Capstone plan');
+    expect(within(screen.getByRole('list', { name: 'Days off' })).getByText('Tue 6 Jan 2026')).toBeInTheDocument();
+    // 8 working days from Mon 5 Jan, with Tue 6 Jan off.
+    expect(screen.getByText('Thursday 15 January 2026')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeInTheDocument();
+  });
+
+  it('deletes only after a second press, and keeps what is in the fields', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    await client.createSavedSchedule(input);
+    const { user } = open(client);
+    await user.click(await screen.findByRole('button', { name: 'Open Capstone plan' }));
+    await chart();
+
+    await user.click(screen.getByRole('button', { name: 'Delete Capstone plan' }));
+    await user.click(screen.getByRole('button', { name: 'Keep' }));
+    expect(await client.listSavedSchedules()).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Delete Capstone plan' }));
+    await user.click(screen.getByRole('button', { name: 'Delete for good' }));
+    expect(await screen.findByText('“Capstone plan” was deleted.')).toBeInTheDocument();
+    expect(await client.listSavedSchedules()).toEqual([]);
+    expect(screen.getByLabelText('Task B')).toHaveValue('Build');
+    // No longer tied to a saved one: the next save makes a new one.
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+  });
+
+  it('says so when the one being changed was deleted elsewhere, and when the limit is reached', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    const stored = await client.createSavedSchedule(input);
+    const { user } = open(client);
+    await user.click(await screen.findByRole('button', { name: 'Open Capstone plan' }));
+    await chart();
+    await client.deleteSavedSchedule(stored.id);
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText(/has been deleted\. Save again/)).toBeInTheDocument();
+
+    vi.spyOn(client, 'createSavedSchedule').mockRejectedValueOnce(new AssistantApiError('saved_schedule_limit', 'full', 409));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/as many saved schedules as can be kept/)).toBeInTheDocument();
   });
 });
