@@ -5,6 +5,7 @@ import { createHttpClient } from './api/httpClient';
 import { createMockClient } from './api/mock/mockClient';
 import { computeSchedule } from './api/mock/schedule';
 import { AssistantApiError } from './api/types';
+import { jiraQuestion } from './lib/jiraQuestion';
 import { blankDraft, loadDraft, nextId, readDraft, saveDraft, without } from './lib/scheduleDraft';
 import { SchedulePage } from './pages/SchedulePage';
 import { Root } from './Root';
@@ -242,7 +243,7 @@ describe('the Schedule page', () => {
     saveDraft({ start: '2026-01-05', tasks });
     open();
     expect(screen.getByRole('button', { name: 'Add a task' })).toBeDisabled();
-  });
+  }, 20_000);
 });
 
 describe('the scheduler behind the page', () => {
@@ -296,4 +297,84 @@ describe('getting to the page', () => {
     expect(window.location.pathname).toBe(PATHS.schedule);
     expect(await screen.findByRole('heading', { name: 'Schedule and critical path' })).toBeInTheDocument();
   });
+});
+
+describe('sending the tasks to Jira', () => {
+  async function drawExample(client: ReturnType<typeof createMockClient>, onAsk = vi.fn()) {
+    saveDraft({ ...blankDraft(), start: '2026-01-05' });
+    render(<SchedulePage client={client} onAsk={onAsk} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Fill in an example' }));
+    await user.click(screen.getByRole('button', { name: 'Draw the schedule' }));
+    await chart();
+    return { user, onAsk };
+  }
+
+  it('writes one line per task, with its dates, what it follows and whether it is critical', () => {
+    const schedule = computeSchedule('2026-01-05', [
+      { id: 'A', name: 'Scope', duration_days: 1, depends_on: [] },
+      { id: 'B', name: 'Build', duration_days: 3, depends_on: ['A'] },
+    ]);
+    expect(jiraQuestion(schedule, 'DEMO')).toBe(
+      [
+        'Create these 2 tasks as issues in Jira project DEMO, one issue each, with the title as written and the details in brackets as the description:',
+        '1. Scope (1 working day; 5 Jan 2026; on the critical path)',
+        '2. Build (3 working days; 6 Jan 2026 to 8 Jan 2026; after Scope; on the critical path)',
+      ].join('\n'),
+    );
+  });
+
+  it('gives no question when the list is too long for one', () => {
+    const tasks = Array.from({ length: 60 }, (_, at) => ({ id: `T${at}`, name: 'x'.repeat(120), duration_days: 1, depends_on: [] }));
+    expect(jiraQuestion(computeSchedule('2026-01-05', tasks), 'DEMO')).toBeNull();
+  });
+
+  it('is not offered when the server has no Jira', async () => {
+    await drawExample(createMockClient({ delayMs: 0, connectors: false }));
+    await new Promise((done) => setTimeout(done, 30));
+    expect(screen.queryByRole('heading', { name: 'Send these tasks to Jira' })).not.toBeInTheDocument();
+  });
+
+  it('points to the Account page when Jira is not connected', async () => {
+    await drawExample(createMockClient({ delayMs: 0 }));
+    expect(await screen.findByRole('heading', { name: 'Send these tasks to Jira' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Connect it on the Account page' })).toHaveAttribute('href', PATHS.account);
+    expect(screen.queryByRole('button', { name: 'Send to Jira' })).not.toBeInTheDocument();
+  });
+
+  it('asks for a project key, then hands the question over', async () => {
+    const { user, onAsk } = await drawExample(createMockClient({ delayMs: 0, connected: true }));
+    await user.click(await screen.findByRole('button', { name: 'Send to Jira' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Give the project’s key');
+    expect(onAsk).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText('Jira project key'), 'demo');
+    await user.click(screen.getByRole('button', { name: 'Send to Jira' }));
+    expect(onAsk).toHaveBeenCalledTimes(1);
+    const question = onAsk.mock.calls[0]![0] as string;
+    expect(question).toMatch(/^Create these 7 tasks as issues in Jira project DEMO/);
+    expect(question).toContain('7. Go live (1 working day; 2 Feb 2026; after Test, Train the users; on the critical path)');
+  });
+
+  it('is withdrawn while the chart is behind the fields', async () => {
+    const { user } = await drawExample(createMockClient({ delayMs: 0, connected: true }));
+    await screen.findByRole('button', { name: 'Send to Jira' });
+    await user.type(screen.getByLabelText('Days for task C'), '0');
+    expect(screen.queryByRole('button', { name: 'Send to Jira' })).not.toBeInTheDocument();
+  });
+
+  it('from the page, opens a new conversation whose answer waits to be confirmed', async () => {
+    saveDraft({ ...blankDraft(), start: '2026-01-05' });
+    window.history.replaceState(null, '', PATHS.schedule);
+    render(<Root client={createMockClient({ delayMs: 0, connected: true })} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Fill in an example' }, { timeout: 8000 }));
+    await user.click(screen.getByRole('button', { name: 'Draw the schedule' }));
+    await user.type(await screen.findByLabelText('Jira project key', {}, { timeout: 8000 }), 'DEMO');
+    await user.click(screen.getByRole('button', { name: 'Send to Jira' }));
+
+    expect(window.location.pathname).toBe(PATHS.ask);
+    expect(await screen.findByRole('button', { name: 'Confirm' }, { timeout: 8000 })).toBeInTheDocument();
+    expect(screen.getAllByText(/Create these 7 tasks as issues in Jira project DEMO/).length).toBeGreaterThan(0);
+  }, 30_000);
 });

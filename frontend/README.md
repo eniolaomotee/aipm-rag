@@ -90,7 +90,11 @@ The chart is a table, so it reads the same without the bars, and it scrolls side
 - **Fill in an example** loads a seven-task project. **Start over** clears the list.
 - The list is kept in the tab's session storage, so a look at another page does not lose it. It is removed at sign-out and when the tab closes. It is not saved to the account.
 
-Not built: saving a schedule, sending its tasks to Jira from this page, and holidays.
+**Send these tasks to Jira** appears under a drawn chart when the server offers Jira (`GET /connectors`). With Jira connected, the user gives a project key and the page opens a new conversation on the Ask page with a question it has written: one numbered line per task, with its length, dates, what it follows and whether it is critical (`src/lib/jiraQuestion.ts`). The backend answers with a proposed action, and nothing is created until that is confirmed there (see "Actions that need confirming"). The page itself calls no Jira route. Without Jira connected it links to the Account page. The block is withdrawn while the chart is behind the fields, so only what is drawn is sent. A list too long for one question (4,000 characters) is refused with a message.
+
+How the model turns the question into issues is the backend's work: the page does not control the titles or descriptions it proposes, only what it asks for.
+
+Not built: saving a schedule, and holidays.
 
 The mock schedules what it can read from replies such as "Design, 4 days" and "Build after Design", and a sample project otherwise (`src/api/mock/schedule.ts`).
 

@@ -1,8 +1,10 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { AssistantApiError, type Schedule, type WorkspaceClient } from '../api/types';
+import { AssistantApiError, type Connector, type Schedule, type WorkspaceClient } from '../api/types';
 import { Gantt } from '../components/Gantt';
 import { Icon } from '../components/Icon';
 import { errorCopy } from '../lib/format';
+import { jiraQuestion, PROJECT_KEY } from '../lib/jiraQuestion';
+import { Link, PATHS } from '../router';
 import {
   blankDraft,
   blankTask,
@@ -19,7 +21,99 @@ import {
   without,
 } from '../lib/scheduleDraft';
 
-type ScheduleClient = Pick<WorkspaceClient, 'computeSchedule'>;
+type ScheduleClient = Pick<WorkspaceClient, 'computeSchedule'> & Partial<Pick<WorkspaceClient, 'listConnectors'>>;
+
+/**
+ * Sends the drawn schedule's tasks to Jira, by way of the assistant: the page
+ * writes the question, the Ask page shows what would be created, and nothing
+ * is created until that is confirmed there. Shown only when the server offers Jira.
+ */
+function ToJira({ client, schedule, onAsk }: { client: ScheduleClient; schedule: Schedule; onAsk: (question: string) => void }) {
+  const id = useId();
+  const [jira, setJira] = useState<Connector | null>(null);
+  const [project, setProject] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!client.listConnectors) return;
+    const stop = new AbortController();
+    client
+      .listConnectors(stop.signal)
+      .then((connectors) => setJira(connectors.find((connector) => connector.name === 'jira') ?? null))
+      // No list, no offer: the chart is still there.
+      .catch(() => undefined);
+    return () => stop.abort();
+  }, [client]);
+
+  if (!jira) return null;
+
+  function send(event: FormEvent) {
+    event.preventDefault();
+    const key = project.trim().toUpperCase();
+    if (!PROJECT_KEY.test(key)) {
+      setProblem('Give the project’s key: the short code before the number in an issue such as DEMO-12.');
+      return;
+    }
+    const question = jiraQuestion(schedule, key);
+    if (question === null) {
+      setProblem('There are too many tasks to send in one request. Remove some, draw the schedule again, and send the rest after.');
+      return;
+    }
+    onAsk(question);
+  }
+
+  return (
+    <section className="tojira" aria-labelledby={`${id}-heading`}>
+      <h3 id={`${id}-heading`} className="listing__sub">
+        Send these tasks to Jira
+      </h3>
+      {jira.connected ? (
+        <form className="tojira__form" onSubmit={send} noValidate>
+          <p className="listing__intro">
+            Each task becomes an issue in the project you name{jira.account ? `, as ${jira.account}` : ''}. The assistant
+            first shows what it would create; nothing is created until you confirm it there.
+          </p>
+          <div className="tojira__row">
+            <div className="plan__field">
+              <label className="composer__label" htmlFor={`${id}-project`}>
+                Jira project key
+              </label>
+              <input
+                id={`${id}-project`}
+                className="sign-in__field"
+                type="text"
+                value={project}
+                maxLength={10}
+                placeholder="DEMO"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                aria-invalid={problem !== null || undefined}
+                onChange={(event) => {
+                  setProject(event.target.value);
+                  setProblem(null);
+                }}
+              />
+            </div>
+            <button type="submit" className="button button--primary">
+              Send to Jira
+            </button>
+          </div>
+          {problem && (
+            <p role="alert" className="composer__help composer__help--error">
+              {problem}
+            </p>
+          )}
+        </form>
+      ) : (
+        <p className="listing__intro">
+          Jira is not connected to your account. <Link to={PATHS.account}>Connect it on the Account page</Link>, then
+          come back: your task list is kept.
+        </p>
+      )}
+    </section>
+  );
+}
 
 /** A small project to look at before typing one's own. */
 function example(start: string): Draft {
@@ -40,7 +134,7 @@ interface Drawn {
  * dates and the critical path (`POST /schedules`), and the chart is drawn
  * from its answer. No language model is involved and nothing is stored.
  */
-export function SchedulePage({ client }: { client: ScheduleClient }) {
+export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?: (question: string) => void }) {
   const id = useId();
   const [draft, setDraft] = useState<Draft>(() => loadDraft() ?? blankDraft());
   const [problems, setProblems] = useState<Problem[]>([]);
@@ -264,6 +358,8 @@ export function SchedulePage({ client }: { client: ScheduleClient }) {
             </p>
           )}
           <Gantt schedule={drawn.schedule} />
+          {/* Only what is on the chart is sent: an edit has to be drawn first. */}
+          {onAsk && !stale && <ToJira client={client} schedule={drawn.schedule} onAsk={onAsk} />}
         </section>
       )}
     </main>
