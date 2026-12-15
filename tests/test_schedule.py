@@ -40,7 +40,7 @@ TASKS = [
 ]
 REPLIES = ("5 January 2026", "Design, 5 days\nBuild, 10 days\nDocs, 3 days\nTest, 4 days",
            "Build and Docs wait for Design. Test waits for Build and Docs.")
-READ = {"start_date": "2026-01-05", "tasks": TASKS, "unclear": []}
+READ = {"start_date": "2026-01-05", "tasks": TASKS, "unclear_tasks": [], "unknown_dependencies": []}
 
 
 def schedule_of(tasks=TASKS, start=MONDAY):
@@ -373,7 +373,9 @@ def test_dates_and_the_path_are_never_the_models(serve):
      'Tasks "Design" and "Test" depend on each other, directly or through other tasks.'),
     ({**READ, "tasks": [{**TASKS[0], "depends_on": ["Q"]}]},
      'Task "Design" depends on "Q", which is not in the list.'),
-    ({**READ, "tasks": [{**TASKS[0], "duration_days": 0}]}, "tasks.0.duration_days: must be between 1 and 365"),
+    # A task with no duration is left out, and here that leaves none.
+    ({**READ, "tasks": [{**TASKS[0], "duration_days": 0}]}, NO_TASKS),
+    ({**READ, "tasks": [{**TASKS[0], "duration_days": 366}]}, "tasks.0.duration_days: must be between 1 and 365"),
 ])
 def test_tasks_that_cannot_be_scheduled_ask_the_last_step_again(serve, read, shown):
     http, _ = serve(note(), note(), note(), read)
@@ -439,15 +441,74 @@ def test_no_readable_start_date_means_the_next_working_day_and_says_so():
     assert "I could not read a start date" in answer.answer
 
 
-def test_what_the_model_left_out_is_said():
+def answered(**read):
     from generation_fakes import FakeClient
 
     state = type(started(SCHEDULING))(SCHEDULING, 3, REPLIES[:2])
-    model = FakeClient(note(), {**READ, "unclear": ["Deploy", "  ", 7]})
 
-    answer = reply_to(state, REPLIES[2], model, CONFIG, today=MONDAY)
+    return reply_to(state, REPLIES[2], FakeClient(note(), {**READ, **read}), CONFIG, today=MONDAY).answer
 
-    assert answer.answer.endswith("Left out because I could not read a duration or a task for them: Deploy.")
+
+def test_a_task_the_model_left_out_is_said():
+    answer = answered(unclear_tasks=["Deploy", "  ", 7, "deploy"])
+
+    assert answer.endswith("Left out because I could not read a duration for them: Deploy.")
+
+
+def test_a_dependency_on_something_that_is_not_a_task_is_said():
+    answer = answered(unknown_dependencies=[{"task": "Test", "waits_for": "Sign-off"}, "junk", {"task": "Test"}])
+
+    assert answer.endswith('Ignored because no task in your list has that name: Test waiting for "Sign-off".')
+
+
+def test_a_dependency_between_scheduled_tasks_is_never_listed_as_left_out():
+    """Seen on the live site: after a correction the model listed a withdrawn
+    dependency and one it had used. Both name only tasks in the schedule."""
+
+    answer = answered(
+        unclear_tasks=["Design", "  build "],
+        unknown_dependencies=[{"task": "Test", "waits_for": "Build"}, {"task": "design", "waits_for": "DOCS"}],
+    )
+
+    assert "Left out" not in answer
+    assert "Ignored" not in answer
+    assert answer.endswith("holidays are not counted.")
+
+
+def test_a_dependency_of_a_task_that_is_not_scheduled_is_not_listed():
+    assert "Ignored" not in answered(unknown_dependencies=[{"task": "Deploy", "waits_for": "Sign-off"}])
+
+
+def test_a_task_the_model_listed_with_no_duration_is_left_out_and_said():
+    """Seen with the real model: "Deploy" typed without a duration came back
+    as a task of 0 days, and the student was shown a field path."""
+
+    tasks = [*TASKS, {"id": "E", "name": "Deploy", "duration_days": 0, "depends_on": ["D"]},
+             {"id": "F", "name": "Handover", "duration_days": 1, "depends_on": ["E", "D"]}]
+    answer = answered(tasks=tasks)
+
+    assert "duration_days" not in answer
+    assert "Handover (F): 30 Jan to 30 Jan, 1 working day, after Test" in answer
+    assert answer.endswith("Left out because I could not read a duration for them: Deploy.")
+
+
+def test_only_tasks_without_a_duration_is_no_task_list():
+    from generation_fakes import FakeClient
+    from aipm_rag.workflows import NO_TASKS
+
+    state = type(started(SCHEDULING))(SCHEDULING, 3, REPLIES[:2])
+    read = {**READ, "tasks": [{"id": "A", "name": "Deploy", "duration_days": 0, "depends_on": []}]}
+    answer = reply_to(state, REPLIES[2], FakeClient(note(), read), CONFIG, today=MONDAY)
+
+    assert answer.answer.startswith(NO_TASKS)
+    assert not answer.state.done
+
+
+def test_the_model_is_asked_for_the_two_lists_separately():
+    from aipm_rag.workflows import TASKS_SCHEMA
+
+    assert {"unclear_tasks", "unknown_dependencies"} <= set(TASKS_SCHEMA["required"])
+    assert "unclear" not in TASKS_SCHEMA["properties"]
 
 
 @pytest.mark.parametrize("unusable", ["not json", ["a list"], {"tasks": "none"}, {"start_date": "2026-01-05"}])
