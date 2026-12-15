@@ -306,7 +306,7 @@ An `unauthenticated` reply from any later request returns the user to the sign-i
 |---|---|
 | `/` | Ask |
 | `/history` | The user's stored conversations: open one again, or delete it |
-| `/library` | The approved documents the assistant answers from |
+| `/library` | The approved documents the assistant answers from (admins only) |
 | `/admin` | Admins only: who can sign in, and what people said about answers |
 | `/account` | Set or change a password; only on a backend that has passwords |
 | `/sign-in`, `/sign-in/verify` | Sign in; where an emailed link lands |
@@ -315,13 +315,15 @@ Paths are handled in the browser (`src/router.tsx`, no library). `vite` and `vit
 
 The Ask page stays in memory while another page is shown, so a conversation and a question in flight survive a look elsewhere.
 
-History and Library are offered only when the backend names the signed-in user, since both need what it stores. On a backend without sign-in routes or `GET /me` their addresses show "no page at this address".
+History is offered only when the backend names the signed-in user, since it needs what the backend stores. On a backend without sign-in routes or `GET /me` its address shows "no page at this address". Library and Admin are offered to admins only.
 
 ### History
 
 Lists `GET /conversations`, most recently used first, 20 at a time with "Show more". "Open" fetches the conversation and shows it on the Ask page: its turns, the newest in view, each with the rating it was given; the next question is a follow-up in it. A stored answer is shown as it was given at the time, so a source it cites may since have been replaced. "Delete" asks once more before calling `DELETE /conversations/{id}`; if the deleted conversation is the one open on the Ask page, that page starts afresh. A conversation that cannot be deleted because a question in it is still being answered says so.
 
 ### Library
+
+Offered only when `GET /me` says the user is an admin: a student has no link to it and its address shows "no page at this address". Which documents the assistant answers from is the owner's business, not a student's. This hides the page; it is the backend that has to refuse a student on `GET /documents`, and until it does, a student who calls that route directly still gets the list. Sources under an answer are unchanged: a student still sees the titles of the documents an answer cites.
 
 Lists `GET /documents` with a filter by collection, and shows each document's kind, version, attribution and terms of use, or "None recorded". Documents cannot be opened or downloaded: the backend offers no route for it.
 

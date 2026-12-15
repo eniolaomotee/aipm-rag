@@ -145,7 +145,7 @@ describe('mock adapter, planned routes', () => {
   });
 
   it('lists the library by title and filters it by collection', async () => {
-    const client = createMockClient({ delayMs: 0 });
+    const client = createMockClient({ delayMs: 0, role: 'admin' });
 
     const all = (await client.listDocuments()).items;
     const school = (await client.listDocuments({ collection: 'school' })).items;

@@ -15,13 +15,14 @@ import { RESET_FLAG, SignInPage } from './pages/SignInPage';
 import { Link, navigate, PATHS, usePath } from './router';
 
 const ADMIN: NavItem = { to: PATHS.admin, label: 'Admin', icon: 'admin' };
+/** The documents the assistant answers from: for admins, not for students. */
+const LIBRARY: NavItem = { to: PATHS.library, label: 'Library', icon: 'library' };
 /** How many recent conversations the side panel lists. */
 const RECENT_SHOWN = 8;
 const ASK: NavItem = { to: PATHS.ask, label: 'Ask', icon: 'ask' };
 /** The pages that need what only a backend with stored data offers. */
 const STORED: NavItem[] = [
   { to: PATHS.history, label: 'History', icon: 'history' },
-  { to: PATHS.library, label: 'Library', icon: 'library' },
   { to: PATHS.schedule, label: 'Schedule', icon: 'schedule' },
 ];
 
@@ -157,7 +158,7 @@ export function Root({ client }: { client: AssistantClient }) {
   const admin = workspace !== null && state.user?.role === 'admin';
   // Only a backend that says whether a password is set has passwords to set.
   const passwords = workspace !== null && state.user?.has_password != null;
-  const pages = workspace ? [ASK, ...STORED, ...(admin ? [ADMIN] : []), ...(passwords ? [ACCOUNT] : [])] : [ASK];
+  const pages = workspace ? [ASK, ...STORED, ...(admin ? [LIBRARY, ADMIN] : []), ...(passwords ? [ACCOUNT] : [])] : [ASK];
 
   const account = (
     <AccountBar
@@ -178,7 +179,7 @@ export function Root({ client }: { client: AssistantClient }) {
   const page =
     workspace && path === PATHS.history
       ? 'history'
-      : workspace && path === PATHS.library
+      : admin && path === PATHS.library
         ? 'library'
         : workspace && path === PATHS.schedule
           ? 'schedule'
@@ -221,7 +222,7 @@ export function Root({ client }: { client: AssistantClient }) {
         </PageFrame>
       )}
 
-      {workspace && page === 'library' && (
+      {workspace && admin && page === 'library' && (
         <PageFrame account={account}>
           <LibraryPage client={workspace} />
         </PageFrame>
