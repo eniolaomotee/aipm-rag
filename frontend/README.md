@@ -38,6 +38,7 @@ Other commands:
 ## What the interface does
 
 - **Asking.** One question at a time, up to 4,000 characters (the backend's limit). Enter asks, Shift+Enter starts a new line.
+- **Speaking a question.** A microphone button beside "Ask" turns speech into text in the question box, using the browser's own speech recognition (the Web Speech API). Press it to start and again to stop. What was said is added after anything already typed; typing stops the listening. Nothing is ever sent by speaking: the student reads the text, edits it and presses Ask. The audio goes from the browser to its vendor's speech service, not to this app's backend, and the page says so while it listens. The button is absent where the browser has no speech recognition (Firefox), and a blocked or missing microphone is explained in words.
 - **Stop waiting.** A question in flight can be abandoned. This stops the page waiting; it does not stop the backend, which finishes the answer in the background and keeps one of its two slots until it has. The page says so next to the button.
 - **Answer.** The answer text only. How well the documents covered the question is not shown to the student; the Admin page still shows it.
 - **What an answer is based on.** The backend's `basis` decides how an answer is shown. `documents`: the answer with its sources. `general_knowledge`: the model's own answer, shown as a normal answer with the notice "This is general guidance. It does not come from your course documents, so check it against them." and no sources. `none`: the backend's fixed sentence, shown as plain text. An answer without `basis` (older backends and stored answers) is read as `none` if it declined, else `documents`.
@@ -394,5 +395,6 @@ Without a token it checks liveness, that `GET /me` is refused, and the two sign-
 - No answer text is streamed: the answer appears whole, by design.
 - Answers are shown as plain text. Markdown in an answer is not rendered.
 - History is kept in memory only.
+- **Speaking has never been heard.** The microphone button was tested with a stand-in for the browser's speech recognition and looked at in headless Chrome; nobody has spoken into it. Transcription quality, the language used (the browser's own) and behaviour in Safari are the browser's and are unchecked.
 - Interface text is English only.
 - Checked by eye in Chrome at desktop and phone widths; not tested in other browsers or with a screen reader.
