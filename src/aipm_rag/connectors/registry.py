@@ -18,6 +18,7 @@ from aipm_rag.connectors.fake import FakeConnector
 from aipm_rag.connectors.google_calendar import GoogleCalendarConnector
 from aipm_rag.connectors.jira import JiraConnector
 from aipm_rag.connectors.slack import SlackConnector
+from aipm_rag.connectors.teams import TeamsConnector
 
 SETTING = "AIPM_CONNECTORS"
 KEY_SETTING = "AIPM_CONNECTOR_KEY"
@@ -30,6 +31,7 @@ AVAILABLE: dict[str, Callable[[], Connector]] = {
     "jira": JiraConnector,
     "slack": SlackConnector,
     "google_calendar": GoogleCalendarConnector,
+    "teams": TeamsConnector,
 }
 
 

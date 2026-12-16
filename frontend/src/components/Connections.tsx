@@ -27,6 +27,12 @@ const HINTS: Record<string, Record<string, { placeholder?: string; help: string 
       help: 'A refresh token for the scope https://www.googleapis.com/auth/calendar.events, for example from the OAuth 2.0 Playground using your own client.',
     },
   },
+  teams: {
+    webhook: {
+      placeholder: 'https://….logic.azure.com:443/workflows/…',
+      help: 'In the Teams channel, open Workflows and add "Post to a channel when a webhook request is received". Paste the whole address it gives you. Connecting only checks its form: the first message you confirm shows whether Teams accepts it.',
+    },
+  },
 };
 
 const toError = (caught: unknown) =>
