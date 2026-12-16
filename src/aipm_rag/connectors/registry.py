@@ -16,8 +16,10 @@ from collections.abc import Callable, Iterator
 from aipm_rag.connectors.atlassian_oauth import CLIENT_ID_SETTING, CLIENT_SECRET_SETTING, AtlassianOAuth, OAuthClient
 from aipm_rag.connectors.base import Connector, ConnectorNotFound
 from aipm_rag.connectors.fake import FakeConnector
+from aipm_rag.connectors.google_calendar import GoogleCalendarConnector
 from aipm_rag.connectors.jira import JiraConnector
 from aipm_rag.connectors.slack import SlackConnector
+from aipm_rag.connectors.teams import TeamsConnector
 
 SETTING = "AIPM_CONNECTORS"
 KEY_SETTING = "AIPM_CONNECTOR_KEY"
@@ -31,6 +33,8 @@ AVAILABLE: dict[str, Callable[[], Connector]] = {
     "fake": FakeConnector,
     "jira": JiraConnector,
     "slack": SlackConnector,
+    "google_calendar": GoogleCalendarConnector,
+    "teams": TeamsConnector,
 }
 
 

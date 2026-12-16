@@ -117,6 +117,57 @@ What holds whatever Slack or the model does:
 
 Known limits: threads, files and reactions are not read; a message cannot be edited or deleted; a bot token reads only channels the app was added to. Tested against a fake Slack: **not yet run against a real workspace.**
 
+## Google Calendar
+
+`AIPM_CONNECTORS=google_calendar` switches it on (`src/aipm_rag/connectors/google_calendar.py`). Each user connects their own Google account on `PUT /connectors/google_calendar/credentials` with three values from an OAuth client they made themselves, so the team needs no Google app of its own:
+
+| Field | What it is |
+|---|---|
+| `client_id` | The client ID of an OAuth client ("Desktop app") in the user's own Google Cloud project, with the Calendar API turned on. Ends in `.apps.googleusercontent.com`. |
+| `client_secret` | That client's secret. Stored encrypted; never shown again. |
+| `refresh_token` | A refresh token for the scope `https://www.googleapis.com/auth/calendar.events`, for example from the OAuth 2.0 Playground with "Use your own OAuth credentials" ticked. Stored encrypted; never shown again. |
+
+| Operation | Kind | What it does |
+|---|---|---|
+| `list_events` | read | Events of the primary calendar from now to up to 31 days ahead, soonest first: title, start, end, location. At most 50. Repeating events are listed one by one. |
+| `create_events` | write | Up to 10 events in the primary calendar, each a title, a date, a start time, a length of 15 to 480 minutes and an optional description. One confirmation for the whole list. |
+
+What holds whatever Google or the model does:
+
+- **Only Google is called**, at `https://oauth2.googleapis.com/token` and `https://www.googleapis.com/calendar/v3/`. Redirects are not followed. Stored values in the wrong form are never sent. The refresh token and the client secret are sent only in the token request's body; the API gets a short-lived access token.
+- **Only the primary calendar is used**, so no calendar ID the model wrote reaches an address.
+- **Creating an event notifies nobody.** No guests, no video call, and `sendUpdates=none`. Times are in the calendar's own time zone, read from Google before creating.
+- **Dates and times are checked** when the action is proposed: a date that does not exist, such as 2026-02-30, or a time that is not `HH:MM`, is refused before the user is asked.
+- **Nothing Google replies is repeated in an error or a log line.** A refused token exchange (400 or 401) is refused credentials; 403 while connecting is refused credentials, afterwards an operation the account may not do; a timeout, 429 or 5xx is "could not be reached".
+- **Event text is data**, cut to 200 characters; summaries are written from counts and dates.
+- **A creation that stops part way** fails with the events that already exist listed in `result.partial`, so they are not created twice.
+
+Known limits: only the primary calendar; no all-day events, guests, reminders or repeating events can be created; an event cannot be changed or deleted. A refresh token of a Google Cloud project left in "Testing" expires after 7 days, so the user connects again. Tested against a fake Google: **not yet run against a real account.**
+
+## Microsoft Teams
+
+`AIPM_CONNECTORS=teams` switches it on (`src/aipm_rag/connectors/teams.py`). It posts to one channel through a Teams workflow, because reading Teams through Microsoft Graph needs an organization admin's consent, which a student account does not have. Each user connects with one value on `PUT /connectors/teams/credentials`:
+
+| Field | What it is |
+|---|---|
+| `webhook` | The address of a "Post to a channel when a webhook request is received" workflow, made in the channel (⋯ next to the channel, Workflows). It looks like `https://….logic.azure.com:443/workflows/…` or `https://….environment.api.powerplatform.com:443/powerautomate/…`. It carries the workflow's signature, so it is a secret: stored encrypted; never shown again. |
+
+| Operation | Kind | What it does |
+|---|---|---|
+| `post_message` | write | One message, a title (optional, up to 200 characters) and a text (up to 3,000), to the workflow's channel. |
+
+There is **no read**: the assistant cannot see what is in the channel.
+
+What holds whatever Teams or the model does:
+
+- **Only the user's own workflow address is called.** It must be `https`, with a host under `.logic.azure.com` or `.environment.api.powerplatform.com`, port 443 or none, a path, and no user, password or fragment. It is checked when the user connects, before anything is stored, and again before every post. Redirects are not followed.
+- **Connecting does not call Teams.** There is nothing to read, and a test post would be a write nobody confirmed. So `account` is always "Teams channel workflow", and an address Teams no longer accepts (401, 403 or 404, for a workflow turned off or deleted) is found at the first confirmed post, which fails with `connector_rejected_credentials`.
+- **The message is an Adaptive Card of text blocks only**: no button, action or input. Teams shows basic Markdown in the text, such as bold, lists and links; the user sees the exact text in the action's details before confirming.
+- **Nothing Teams replies is repeated in an error or a log line.** 400 is "Teams refused the message"; a timeout, 429 or 5xx is "could not be reached".
+- **`done` means the workflow took it** (Teams answers 202 before it posts). If the workflow then fails, it shows in the workflow's run history, not here.
+
+Known limits: one channel per user, the one the workflow posts to; messages are posted by the Workflows app on the user's behalf, not as the user; nothing can be read, edited or deleted. Tested against a fake workflow: **not yet run against a real channel.**
+
 ## What a connector's own code cannot do
 
 These hold for every connector, whatever its code does (`connectors/dispatch.py`):
