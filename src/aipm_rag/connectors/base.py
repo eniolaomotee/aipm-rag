@@ -170,6 +170,11 @@ class Connector:
     title: str = ""
     fields: tuple[Field, ...] = ()
     operations: tuple[Operation, ...] = ()
+    # "credentials": the user types `fields`. "oauth": the user approves
+    # access on the service's own page and `fields` is empty; the connector
+    # then has an `oauth` object (see `atlassian_oauth.AtlassianOAuth`).
+    auth: str = "credentials"
+    oauth = None
 
     def check(self, credentials: Credentials) -> str:
         """Try the credentials with one read. Returns how the service names

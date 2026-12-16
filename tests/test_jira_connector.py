@@ -468,7 +468,12 @@ def test_no_request_ever_carries_the_token_outside_its_header(service, registry)
 
 def test_the_setting_switches_jira_on_also_in_production():
     key = base64.urlsafe_b64encode(os.urandom(32)).decode()
-    registry = from_env({"AIPM_CONNECTORS": "jira", "AIPM_CONNECTOR_KEY": key, "AIPM_ENV": "production"})
+    registry = from_env({
+        "AIPM_CONNECTORS": "jira", "AIPM_CONNECTOR_KEY": key, "AIPM_ENV": "production",
+        "AIPM_JIRA_OAUTH_CLIENT_ID": "client-" + os.urandom(4).hex(),
+        "AIPM_JIRA_OAUTH_CLIENT_SECRET": "secret-" + os.urandom(8).hex(),
+        "AIPM_AUTH_LINK_BASE_URL": "https://assistant.example",
+    })
 
     assert registry.names == ("jira",)
     assert isinstance(registry.get("jira"), JiraConnector)

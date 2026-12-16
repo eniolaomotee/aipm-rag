@@ -12,7 +12,8 @@ import { LibraryPage } from './pages/LibraryPage';
 import { SchedulePage } from './pages/SchedulePage';
 import { AccountPage } from './pages/AccountPage';
 import { RESET_FLAG, SignInPage } from './pages/SignInPage';
-import { Link, navigate, PATHS, usePath } from './router';
+import { Link, navigate, PATHS, usePath, connectorCallbackName } from './router';
+import { ConnectorCallbackPage } from './pages/ConnectorCallbackPage';
 
 const ADMIN: NavItem = { to: PATHS.admin, label: 'Admin', icon: 'admin' };
 /** The documents the assistant answers from: for admins, not for students. */
@@ -187,7 +188,9 @@ export function Root({ client }: { client: AssistantClient }) {
           ? 'admin'
           : passwords && path === PATHS.account
             ? 'account'
-            : null;
+            : workspace && connectorCallbackName(path)
+              ? 'callback'
+              : null;
 
   return (
     <>
@@ -252,6 +255,12 @@ export function Root({ client }: { client: AssistantClient }) {
           <AccountPage client={workspace} user={state.user} viaLink={state.viaLink === true} onSet={session.passwordSet} />
         </PageFrame>
       )}
+      {workspace && page === 'callback' && (
+        <PageFrame account={account}>
+          <ConnectorCallbackPage client={workspace} name={connectorCallbackName(path) ?? ''} search={window.location.search} />
+        </PageFrame>
+      )}
+
       {!onAsk && page === null && (
         <PageFrame account={account}>
           <main className="main">

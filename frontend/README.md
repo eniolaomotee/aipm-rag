@@ -141,7 +141,19 @@ The Account page has a **Connected tools** section, listing what `GET /connector
 - A refusal says which kind it was: details the service refused, a value in the wrong form, too many tries (with the wait), or a service that could not be reached. Nothing is saved in any of them.
 - Disconnecting cancels that tool's pending actions and changes nothing in the tool itself.
 
-In the mock, Jira accepts any address of the form `https://<name>.atlassian.net`, any email and any token except `rejected`.
+**Signing in to the tool instead.** A tool whose `auth` is `"oauth"` (Jira, once the server has it) has no form:
+
+- **Connect** calls `POST /connectors/{name}/oauth/start` with the current path as `return_to`, and sends the browser to the `authorize_url` it gets, unchanged. It only goes to an `https` address, or to a path on this site.
+- The service sends the browser back to `/connectors/{name}/callback`, a page of this interface (`ConnectorCallbackPage`). With `code` and `state` it posts them once to `POST /connectors/{name}/oauth/callback`; with `error`, or with neither, it says the connection was cancelled and calls nothing.
+- When the account reaches several sites, that page lists `GET /connectors/jira/sites` and sends the choice with `PUT /connectors/jira/site`.
+- Afterwards it returns to the `return_to` the server hands back, only if that is a path on this site; otherwise to Account.
+- A reload of the return page is refused by the server (`oauth_state_invalid`); the page then reads `GET /connectors` and carries on if the first load connected.
+- Disconnecting says that this site has forgotten its access, and that the approval itself is withdrawn in the Atlassian account's connected apps.
+- A server from before this sends no `auth`: the form above is used.
+
+Whatever serves the built page must answer `/connectors/jira/callback` with `index.html`, like every other path.
+
+In the mock, Jira is connected by sign-in: Connect comes straight back approved. `createMockClient({ jiraAuth: 'credentials' })` gives the form, where Jira accepts any address of the form `https://<name>.atlassian.net`, any email and any token except `rejected`; `jiraSites: 2` gives a choice of sites.
 
 ## Structure
 

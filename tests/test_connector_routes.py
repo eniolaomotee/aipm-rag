@@ -126,7 +126,8 @@ def test_a_connector_is_listed_with_what_it_needs(http):
     assert response.json() == {
         "connectors": [
             {"name": "fake", "title": "Fake service", "connected": False, "account": None,
-             "connected_at": None, "fields": [{"name": "token", "label": "Token", "secret": True}]}
+             "connected_at": None, "fields": [{"name": "token", "label": "Token", "secret": True}],
+             "auth": "credentials", "site": None}
         ]
     }
 
