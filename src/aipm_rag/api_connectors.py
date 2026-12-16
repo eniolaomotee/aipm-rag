@@ -30,23 +30,31 @@ from aipm_rag.connector_answer import BASIS_CONNECTORS, ConnectorOutcome
 from aipm_rag.connector_store import (
     DONE,
     FAILED,
+    PENDING_SUFFIX,
     ActionNotFound,
     CredentialBox,
     StoredAction,
+    cancel_pending_actions,
     claim_action,
     cancel_action,
     connections,
+    create_oauth_state,
     credentials_lookup,
     finish_action,
     forget_credentials,
+    forget_pending,
     get_action,
     save_credentials,
+    use_oauth_state,
 )
 from aipm_rag.connectors.base import (
     Connector,
     ConnectorError,
     Credentials,
+    ConnectorUnavailable,
+    NotConnected,
     OperationFailed,
+    RejectedCredentials,
 )
 from aipm_rag.connectors.dispatch import check_credentials, run_confirmed
 from aipm_rag.connectors.registry import KEY_SETTING, Registry, from_env
@@ -72,6 +80,34 @@ FAILURE_MESSAGES = {
     "operation_not_found": "This connector no longer offers this action. Nothing was done.",
     "internal_error": "The action could not be completed.",
 }
+
+
+class ConnectorUsesOAuth(Exception):
+    """This connector is connected on the service's own page, not with typed credentials."""
+
+
+class ConnectorUsesCredentials(Exception):
+    """This connector is connected with typed credentials, not on the service's page."""
+
+
+MAX_OAUTH_VALUE = 2000
+MAX_RETURN_TO = 200
+
+
+def return_path(value: str | None) -> str | None:
+    """A path on the page's own site, or raises ValueError. The server never
+    redirects to it; the rule keeps the page from being handed another site."""
+
+    if value is None:
+        return None
+
+    if (
+        not value.startswith("/") or "//" in value or "\\" in value or len(value) > MAX_RETURN_TO
+        or any(not character.isprintable() or character.isspace() for character in value)
+    ):
+        raise ValueError("must be a path on this site, starting with one /")
+
+    return value
 
 
 @dataclass(frozen=True)
@@ -110,7 +146,7 @@ def connector_context(setup: ConnectorSetup, request: Request, user: StoredUser 
     if not connected:
         return None
 
-    return ConnectorContext(user, connected, credentials_lookup(storage, setup.box, user.id))
+    return ConnectorContext(user, connected, credentials_lookup(storage, setup.box, user.id, setup.registry))
 
 
 class ConnectorResult:
@@ -164,7 +200,35 @@ class PutCredentials(BaseModel):
     credentials: dict[str, str] = BodyField(max_length=20)
 
 
-def connector_body(connector: Connector, connection) -> dict:
+class StartOAuth(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    return_to: str | None = BodyField(default=None, max_length=MAX_RETURN_TO)
+
+
+class FinishOAuth(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    code: str = BodyField(min_length=1, max_length=MAX_OAUTH_VALUE)
+    state: str = BodyField(min_length=1, max_length=MAX_OAUTH_VALUE)
+
+
+class ChooseSite(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    id: str = BodyField(min_length=1, max_length=64)
+
+
+def site_of(credentials) -> dict | None:
+    """The site in use, from stored values. Nothing secret."""
+
+    if not credentials or not credentials.get("site_id"):
+        return None
+
+    return {"id": credentials["site_id"], "name": credentials.get("site_name", ""), "url": credentials.get("site_url", "")}
+
+
+def connector_body(connector: Connector, connection, site: dict | None = None) -> dict:
     return {
         "name": connector.name,
         "title": connector.title,
@@ -172,6 +236,8 @@ def connector_body(connector: Connector, connection) -> dict:
         "account": connection.account if connection else None,
         "connected_at": timestamp(connection.connected_at) if connection else None,
         "fields": [{"name": f.name, "label": f.label, "secret": f.secret} for f in connector.fields],
+        "auth": connector.auth,
+        "site": site if connection is not None else None,
     }
 
 
@@ -198,6 +264,25 @@ def failure(code: str, partial: object = None) -> dict:
         result["partial"] = partial
 
     return result
+
+
+def guarded_oauth(call):
+    """Run one of the OAuth client's calls. A ConnectorError passes: its text
+    is fixed. Anything else becomes "unavailable", raised outside the handler
+    so that the original, which may hold a code or a token, is in no chain."""
+
+    failed = False
+
+    try:
+        return call()
+    except ConnectorError:
+        raise
+    except Exception as error:  # noqa: BLE001
+        logger.warning("connector sign-in step failed (%s)", type(error).__name__)
+        failed = True
+
+    if failed:
+        raise ConnectorUnavailable("The service could not be reached.")
 
 
 def refuse(where: tuple, problem: str):
@@ -254,15 +339,25 @@ def register(app: FastAPI, setup: ConnectorSetup, limiter=None) -> None:
             return {"connectors": []}
 
         user = current_user(request)
-        connected = connections(request.app.state.storage, user.id)
+        storage = request.app.state.storage
+        connected = connections(storage, user.id)
+        # Opened only to read which site is in use; no service is called.
+        stored = credentials_lookup(storage, setup.box, user.id)
 
-        return {"connectors": [connector_body(c, connected.get(c.name)) for c in registry]}
+        return {"connectors": [
+            connector_body(c, connected.get(c.name), site_of(stored(c.name)) if c.auth == "oauth" and c.name in connected else None)
+            for c in registry
+        ]}
 
     @app.put("/connectors/{name}/credentials")
     def connect(name: str, body: PutCredentials, request: Request):
         """Try the credentials with the service, then store them, encrypted."""
 
         connector = registry.get(name)
+
+        if connector.auth == "oauth":
+            raise ConnectorUsesOAuth()
+
         values = credentials_given(connector, body)
         user = current_user(request)
 
@@ -276,6 +371,121 @@ def register(app: FastAPI, setup: ConnectorSetup, limiter=None) -> None:
         logger.info("connector connected request_id=%s connector=%s", request.state.request_id, connector.name)
 
         return connector_body(connector, connection)
+
+    # --- Connecting on the service's own sign-in page --------------------------
+
+    def oauth_connector(name: str) -> Connector:
+        connector = registry.get(name)
+
+        if connector.auth != "oauth":
+            raise ConnectorUsesCredentials()
+
+        return connector
+
+    def connect_site(request: Request, user, connector: Connector, tokens: dict, site: dict):
+        """Store the approval with the one site it will use, and show it."""
+
+        storage = request.app.state.storage
+        values = {**tokens, "site_id": site["id"], "site_name": site["name"], "site_url": site["url"]}
+        # One read on that site, as for typed credentials: it also names the account.
+        try:
+            account = check_credentials(connector, Credentials(values))
+        except OperationFailed:
+            # The site answered, but not as a Jira site this approval can read.
+            raise ConnectorUnavailable("The site could not be checked.") from None
+
+        earlier = site_of(credentials_lookup(storage, setup.box, user.id)(connector.name))
+        connection = save_credentials(storage, setup.box, user.id, connector.name, values, account)
+        forget_pending(storage, user.id, connector.name)
+
+        if earlier and earlier["id"] != site["id"]:
+            # Proposed for another site: never run on this one.
+            cancel_pending_actions(storage, user.id, connector.name)
+
+        logger.info("connector connected request_id=%s connector=%s", request.state.request_id, connector.name)
+
+        return connector_body(connector, connection, site)
+
+    @app.post("/connectors/{name}/oauth/start")
+    def start_oauth(name: str, request: Request, body: StartOAuth | None = None):
+        """Where to send the browser so the user can approve access."""
+
+        connector = oauth_connector(name)
+
+        try:
+            return_to = return_path(body.return_to if body else None)
+        except ValueError as problem:
+            refuse(("return_to",), str(problem))
+
+        user = current_user(request)
+        admit((connects, str(user.id)))
+        state, expires_at = create_oauth_state(request.app.state.storage, user.id, connector.name, return_to)
+
+        return {"authorize_url": connector.oauth.authorize_url(state), "expires_at": timestamp(expires_at)}
+
+    @app.post("/connectors/{name}/oauth/callback")
+    def finish_oauth(name: str, body: FinishOAuth, request: Request):
+        """Exchange the code the service gave the browser, and store the approval."""
+
+        connector = oauth_connector(name)
+        user = current_user(request)
+        storage = request.app.state.storage
+        # Raises OAuthStateInvalid; used up before the service is called, so a
+        # second post of the same code and state stops here.
+        return_to = use_oauth_state(storage, user.id, connector.name, body.state.strip())
+        tokens = guarded_oauth(lambda: connector.oauth.exchange(body.code.strip()))
+        sites = guarded_oauth(lambda: connector.oauth.sites(tokens["access_token"]))
+
+        if not sites:
+            raise RejectedCredentials(f"This account reaches no {connector.title} site.")
+
+        if len(sites) == 1:
+            return {"connector": connect_site(request, user, connector, tokens, sites[0]), "return_to": return_to}
+
+        # Several sites: kept apart, and not connected, until one is chosen.
+        save_credentials(storage, setup.box, user.id, connector.name + PENDING_SUFFIX, tokens, None)
+        connected = connections(storage, user.id).get(connector.name)
+        site = site_of(credentials_lookup(storage, setup.box, user.id)(connector.name)) if connected else None
+
+        return {"connector": connector_body(connector, connected, site), "return_to": return_to}
+
+    def approval(request: Request, user, connector: Connector):
+        """This user's tokens: those waiting for a site first, else those in use.
+        Raises NotConnected."""
+
+        lookup = credentials_lookup(request.app.state.storage, setup.box, user.id, registry)
+        tokens = lookup(connector.name + PENDING_SUFFIX) or lookup(connector.name)
+
+        if tokens is None or "access_token" not in tokens:
+            raise NotConnected(f"{connector.title} is not connected.")
+
+        return tokens
+
+    @app.get("/connectors/{name}/sites")
+    def list_sites(name: str, request: Request):
+        """The sites the user's approval reaches, asked of the service now."""
+
+        connector = oauth_connector(name)
+        tokens = approval(request, current_user(request), connector)
+
+        return {"sites": guarded_oauth(lambda: connector.oauth.sites(tokens["access_token"]))}
+
+    @app.put("/connectors/{name}/site")
+    def choose_site(name: str, body: ChooseSite, request: Request):
+        """Use one of those sites."""
+
+        connector = oauth_connector(name)
+        user = current_user(request)
+        tokens = approval(request, user, connector)
+        sites = guarded_oauth(lambda: connector.oauth.sites(tokens["access_token"]))
+        chosen = next((site for site in sites if site["id"] == body.id.strip()), None)
+
+        if chosen is None:
+            refuse(("id",), "must be one of the sites this account reaches")
+
+        kept = {key: tokens[key] for key in ("access_token", "refresh_token", "expires_at")}
+
+        return connect_site(request, user, connector, kept, chosen)
 
     @app.delete("/connectors/{name}/credentials", status_code=204)
     def disconnect(name: str, request: Request):
@@ -304,7 +514,7 @@ def register(app: FastAPI, setup: ConnectorSetup, limiter=None) -> None:
 
         # Raises ActionNotFound or ActionNotPending. From here it is ours alone.
         action = claim_action(storage, user.id, identifier)
-        lookup = credentials_lookup(storage, setup.box, user.id)
+        lookup = credentials_lookup(storage, setup.box, user.id, registry)
 
         try:
             result = run_confirmed(action.write, registry, lookup)

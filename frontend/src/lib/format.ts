@@ -119,6 +119,26 @@ const ERROR_COPY: Record<ApiErrorCode, ErrorCopy> = {
     advice: 'It did not answer in time. Nothing was saved; try again shortly.',
     retry: true,
   },
+  oauth_state_invalid: {
+    title: 'That approval can no longer be used',
+    advice: 'It expired or was already used. Start the connection again from the Account page.',
+    retry: false,
+  },
+  connector_uses_oauth: {
+    title: 'This tool is now connected by signing in to it',
+    advice: 'Reload the page, then press Connect.',
+    retry: false,
+  },
+  connector_uses_credentials: {
+    title: 'This tool is connected by typing its details',
+    advice: 'Reload the page, then press Connect.',
+    retry: false,
+  },
+  connector_not_connected: {
+    title: 'Access has not been approved yet',
+    advice: 'Start the connection again from the Account page.',
+    retry: false,
+  },
   action_not_pending: {
     title: 'That has already been dealt with',
     advice: 'It was confirmed or cancelled already, or it expired. Ask again to get a new one.',

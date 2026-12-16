@@ -39,6 +39,10 @@ Changing the key disconnects everyone. Keep it with the other server secrets, ne
 |---|---|---|
 | `AIPM_CONNECTORS` | none | Comma-separated names of the connectors switched on, for example `jira`. None: no connector. A name that does not exist is refused at startup. |
 | `AIPM_CONNECTOR_KEY` | none | Encrypts the users' credentials. Required as soon as any connector is on. Never commit it. |
+| `AIPM_JIRA_OAUTH_CLIENT_ID` | none | The client ID of this application's OAuth 2.0 (3LO) app in the Atlassian developer console. Required when `jira` is on. |
+| `AIPM_JIRA_OAUTH_CLIENT_SECRET` | none | That app's secret. Required when `jira` is on. Never commit it; it is never logged or returned. |
+
+With `jira` on, the server does not start unless both are set and `AIPM_AUTH_LINK_BASE_URL` (the page's address) is too: Atlassian sends the browser back to `/connectors/jira/callback` on the site that setting names (its scheme and host only: with `https://site.example/sign-in/verify` the callback is `https://site.example/connectors/jira/callback`), and that exact address must be entered as the app's callback URL. A client ID or secret with a space or a line break inside is refused at startup as not set.
 
 `fake` is the development connector: held in memory, any non-blank token accepted. It is refused when `AIPM_ENV=production`.
 
@@ -60,11 +64,17 @@ A first decision that cannot be read falls back to the documents. A connected us
 
 `AIPM_CONNECTORS=jira` switches it on (`src/aipm_rag/connectors/jira.py`). To check it against a real site without the server, the database or a model, put `AIPM_JIRA_SITE`, `AIPM_JIRA_EMAIL`, `AIPM_JIRA_TOKEN` and `AIPM_JIRA_PROJECT` in `.env` and run `uv run python -m scripts.jira_check` (reads only) or add `--write` to create one issue and move it; those four settings are read by that script and by the Hermes digests only, never by the API. Each user connects their own Jira Cloud site on `PUT /connectors/jira/credentials` with three values:
 
-| Field | What it is |
-|---|---|
-| `site` | The address of their Jira Cloud site, such as `https://your-team.atlassian.net`. |
-| `email` | The email address of their Atlassian account. |
-| `token` | A personal API token, created at id.atlassian.com under Security, API tokens. Stored encrypted; never shown again. |
+A user connects by approving this application on Atlassian's own page (OAuth 2.0, "3LO"); nothing is typed into ours. The routes are in `docs/api.md`, "Connecting with the service's sign-in". In short:
+
+1. The page asks `POST /connectors/jira/oauth/start` and sends the browser to the address it returns, on `auth.atlassian.com`.
+2. The user approves. Atlassian sends the browser back to the page with a one-time code, which the page posts to `POST /connectors/jira/oauth/callback`.
+3. The server exchanges the code for an access token and a refresh token, asks Atlassian which Jira sites the approval reaches, and stores the tokens encrypted with the one site in use. With several sites, the user picks one first.
+
+The access token lasts about an hour. It is renewed with the refresh token just before an operation needs it; Atlassian replaces the refresh token every time, so the new pair is stored in the same database step, under a row lock, before it is used. When Atlassian refuses to renew (the user withdrew the approval, changed their password, or 90 days passed unused), the stored tokens are deleted, pending actions are cancelled, and the user is shown as not connected.
+
+**Registering the app, once** (developer.atlassian.com, Console, Create, OAuth 2.0 integration): under Permissions add the Jira API with the scopes `read:jira-work`, `write:jira-work` and `read:jira-user`; under Authorization set the callback URL above; under Distribution enable sharing so that accounts other than the owner's can approve; copy the client ID and secret from Settings into the two settings.
+
+The pasted API token (`site`, `email`, `token`) is no longer accepted by the server. Only `scripts/jira_check.py` and the Hermes digests still use one, for the owner's own site, from their own `.env`.
 
 | Operation | Kind | What it does |
 |---|---|---|
@@ -75,7 +85,7 @@ A first decision that cannot be read falls back to the documents. A connected us
 
 What holds whatever Jira or the model does:
 
-- **Only the user's own site is called.** `site` must be `https`, with one name under `.atlassian.net` and nothing else: no user, password, port, path, query or fragment (a single trailing `/` is accepted). It is checked when the user connects, before anything is called, and again before every request. Redirects are not followed.
+- **Only Atlassian is called, and only for the site the user chose.** Three fixed addresses: `auth.atlassian.com/oauth/token`, `api.atlassian.com/oauth/token/accessible-resources`, and `api.atlassian.com/ex/jira/<site id>/…`, where the site id must have the form of an Atlassian cloud id and came from Atlassian's own list for that user. The site's `.atlassian.net` address is kept only to build links to issues, and is checked to be one. Redirects are not followed and proxy settings are ignored.
 - **Project and issue keys are checked** before they are put in an address or a search, so neither can be bent by what the model wrote. A search is always bound to one project.
 - **Nothing Jira replies is repeated in an error or a log line.** A failure is chosen from the status code: 401 is refused credentials; 403 while connecting is refused credentials, afterwards an operation the account may not do; a timeout, 429 or 5xx is "could not be reached".
 - **Issue text is data.** It is only ever inside what the model is given as untrusted data, with titles cut to 300 characters; summaries are written from counts and keys.

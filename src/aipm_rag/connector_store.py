@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import logging
 import os
+import secrets
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -28,9 +30,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 
-from aipm_rag.app_models import ACCOUNT_MAX_LENGTH, ConnectorActionDB, ConnectorCredentialDB
+from aipm_rag.app_models import (
+    ACCOUNT_MAX_LENGTH,
+    ConnectorActionDB,
+    ConnectorCredentialDB,
+    ConnectorOAuthStateDB,
+)
 from aipm_rag.app_store import StorageUnavailable
-from aipm_rag.connectors.base import Credentials
+from aipm_rag.connectors.base import Credentials, RejectedCredentials
 from aipm_rag.connectors.dispatch import ProposedWrite
 from aipm_rag.connectors.registry import KEY_SETTING, ConnectorConfigurationError
 
@@ -45,6 +52,11 @@ OUTCOME_UNKNOWN = {
     "message": "The action was interrupted, and it is not known whether it was done. "
                "Check the service before asking again.",
 }
+# How long a user has to approve on the service's page and come back.
+OAUTH_STATE_TTL = timedelta(minutes=10)
+# Approved, but the account reaches several sites and none is chosen yet:
+# kept under this name, which no connector has, so it counts as not connected.
+PENDING_SUFFIX = ".pending"
 SEALED_PREFIX = "v1."
 NONCE_BYTES = 12
 KEY_BYTES = 32
@@ -60,6 +72,11 @@ class ActionNotFound(Exception):
 
 class ActionNotPending(Exception):
     """The action has been confirmed, cancelled, or has expired."""
+
+
+class OAuthStateInvalid(Exception):
+    """The `state` is unknown, expired, already used, or another user's.
+    The four are not told apart."""
 
 
 class CredentialsUnreadable(Exception):
@@ -199,7 +216,8 @@ def forget_credentials(SessionLocal, user_id: uuid.UUID, connector: str) -> None
         with _sessions(SessionLocal).begin() as session:
             session.execute(
                 delete(ConnectorCredentialDB).where(
-                    ConnectorCredentialDB.user_id == user_id, ConnectorCredentialDB.connector == connector
+                    ConnectorCredentialDB.user_id == user_id,
+                    ConnectorCredentialDB.connector.in_((connector, connector + PENDING_SUFFIX)),
                 )
             )
             session.execute(
@@ -215,31 +233,163 @@ def forget_credentials(SessionLocal, user_id: uuid.UUID, connector: str) -> None
         raise StorageUnavailable() from error
 
 
-def credentials_lookup(SessionLocal, box: CredentialBox, user_id: uuid.UUID) -> Callable[[str], Credentials | None]:
+def _cancel_pending(session, user_id: uuid.UUID, connector: str) -> None:
+    session.execute(
+        update(ConnectorActionDB)
+        .where(
+            ConnectorActionDB.user_id == user_id,
+            ConnectorActionDB.connector == connector,
+            ConnectorActionDB.status == PENDING,
+        )
+        .values(status=CANCELLED, updated_at=func.now())
+    )
+
+
+def credentials_lookup(
+    SessionLocal, box: CredentialBox, user_id: uuid.UUID, registry=None
+) -> Callable[[str], Credentials | None]:
     """`connector name -> this user's credentials, or None`, for the
-    dispatcher. Credentials that no longer open count as not connected."""
+    dispatcher. Credentials that no longer open count as not connected.
+
+    With `registry`, the access of a connector approved on the service's own
+    page is renewed here when it is about to run out. The row is locked
+    while the service is asked, so two requests never renew at once: the
+    service replaces the refresh token each time, and the second would
+    present one that is no longer valid. When the service says the approval
+    is gone, the credentials are deleted, the user's pending actions on that
+    connector are cancelled, and the answer is None: not connected.
+    """
 
     def lookup(connector: str) -> Credentials | None:
-        statement = select(ConnectorCredentialDB.sealed).where(
+        oauth = None
+
+        for known in registry or ():
+            if known.name == connector.removesuffix(PENDING_SUFFIX):
+                oauth = known.oauth
+        statement = select(ConnectorCredentialDB).where(
             ConnectorCredentialDB.user_id == user_id, ConnectorCredentialDB.connector == connector
         )
 
         try:
-            with _sessions(SessionLocal)() as session:
-                sealed = session.execute(statement).scalar_one_or_none()
+            with _sessions(SessionLocal).begin() as session:
+                row = session.execute(statement.with_for_update() if oauth else statement).scalar_one_or_none()
+
+                if row is None:
+                    return None
+
+                try:
+                    credentials = box.open(user_id, connector, row.sealed)
+                except CredentialsUnreadable:
+                    logger.warning("connector credentials cannot be opened with the current key; treated as not connected")
+                    return None
+
+                if oauth is None or "refresh_token" not in credentials or not oauth.due(credentials):
+                    return credentials
+
+                try:
+                    renewed = oauth.renew(credentials)
+                except RejectedCredentials:
+                    # Withdrawn at the service, the password changed, or unused too long.
+                    session.delete(row)
+                    _cancel_pending(session, user_id, connector)
+                    logger.info("connector approval is gone; credentials forgotten connector=%s", connector)
+
+                    return None
+
+                # Stored in the same step: the old refresh token no longer works.
+                row.sealed = box.seal(user_id, connector, renewed)
+
+                return Credentials(renewed)
         except SQLAlchemyError as error:
             raise StorageUnavailable() from error
 
-        if sealed is None:
-            return None
-
-        try:
-            return box.open(user_id, connector, sealed)
-        except CredentialsUnreadable:
-            logger.warning("connector credentials cannot be opened with the current key; treated as not connected")
-            return None
-
     return lookup
+
+
+# --- A connection made on the service's own sign-in page ------------------------
+
+
+def _state_hash(state: str) -> str:
+    return hashlib.sha256(state.encode()).hexdigest()
+
+
+def create_oauth_state(
+    SessionLocal, user_id: uuid.UUID, connector: str, return_to: str | None
+) -> tuple[str, datetime]:
+    """A new `state` for this user and connector: 256 random bits, of which
+    only the hash is stored. -> (the state, when it stops working). States
+    that have run out are removed on the way."""
+
+    state = secrets.token_urlsafe(32)
+
+    try:
+        with _sessions(SessionLocal).begin() as session:
+            session.execute(delete(ConnectorOAuthStateDB).where(ConnectorOAuthStateDB.expires_at < func.now()))
+            expires_at = session.execute(
+                insert(ConnectorOAuthStateDB)
+                .values(
+                    id=uuid.uuid4(), user_id=user_id, connector=connector, state_hash=_state_hash(state),
+                    return_to=return_to, expires_at=func.now() + OAUTH_STATE_TTL,
+                )
+                .returning(ConnectorOAuthStateDB.expires_at)
+            ).scalar_one()
+    except SQLAlchemyError as error:
+        raise StorageUnavailable() from error
+
+    return state, expires_at
+
+
+def use_oauth_state(SessionLocal, user_id: uuid.UUID, connector: str, state: str) -> str | None:
+    """Use up a `state`, once, in one statement. -> its `return_to`.
+    Raises OAuthStateInvalid for one that is unknown, expired, already used,
+    for another connector, or another user's."""
+
+    statement = (
+        update(ConnectorOAuthStateDB)
+        .where(
+            ConnectorOAuthStateDB.state_hash == _state_hash(state),
+            ConnectorOAuthStateDB.user_id == user_id,
+            ConnectorOAuthStateDB.connector == connector,
+            ConnectorOAuthStateDB.used_at.is_(None),
+            ConnectorOAuthStateDB.expires_at > func.now(),
+        )
+        .values(used_at=func.now())
+        .returning(ConnectorOAuthStateDB.return_to)
+    )
+
+    try:
+        with _sessions(SessionLocal).begin() as session:
+            found = session.execute(statement).first()
+    except SQLAlchemyError as error:
+        raise StorageUnavailable() from error
+
+    if found is None:
+        raise OAuthStateInvalid()
+
+    return found.return_to
+
+
+def forget_pending(SessionLocal, user_id: uuid.UUID, connector: str) -> None:
+    """Drop an approval that was waiting for a site to be chosen."""
+
+    try:
+        with _sessions(SessionLocal).begin() as session:
+            session.execute(
+                delete(ConnectorCredentialDB).where(
+                    ConnectorCredentialDB.user_id == user_id,
+                    ConnectorCredentialDB.connector == connector + PENDING_SUFFIX,
+                )
+            )
+    except SQLAlchemyError as error:
+        raise StorageUnavailable() from error
+
+
+def cancel_pending_actions(SessionLocal, user_id: uuid.UUID, connector: str) -> None:
+    try:
+        with _sessions(SessionLocal).begin() as session:
+            _cancel_pending(session, user_id, connector)
+    except SQLAlchemyError as error:
+        raise StorageUnavailable() from error
 
 
 # --- Actions -----------------------------------------------------------------

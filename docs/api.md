@@ -720,7 +720,7 @@ Errors: 404 `connector_not_found`; 422 `invalid_request`; 422 `connector_rejecte
 
 #### Connecting with the service's sign-in
 
-**Planned, not built (issue #240). It replaces the pasted API token for Jira.** Until it is built, Jira is connected with `PUT /connectors/jira/credentials` as above. Once it is built, Jira's `auth` is `"oauth"`, its `fields` is empty, `PUT /connectors/jira/credentials` answers 409 `connector_uses_oauth`, and credentials stored the old way are forgotten: those users connect again. One way to connect is less to secure, and Atlassian's guidance is that an integration must not collect API tokens.
+**Built (issue #240). It replaces the pasted API token for Jira.** Jira's `auth` is `"oauth"`, its `fields` is empty, `PUT /connectors/jira/credentials` answers 409 `connector_uses_oauth`, and credentials stored the old way were deleted by the migration: those users connect again. The sites routes also answer 409 `connector_not_connected` to a user who has not approved, and 503 `connector_unavailable` when the chosen site cannot be checked, in which case nothing changes. One way to connect is less to secure, and Atlassian's guidance is that an integration must not collect API tokens.
 
 The user never types a secret into the page. The steps:
 
@@ -771,7 +771,7 @@ Errors: 404 `connector_not_found`; 409 `connector_not_connected` when the user h
 - `DELETE /connectors/{name}/credentials` forgets the tokens here. It does not withdraw the approval at Atlassian, which documents no way for an application to do that: the page should tell the user they can remove the app in their Atlassian account's connected apps.
 - Every Jira call goes to `https://api.atlassian.com/ex/jira/<site id>/…` and to no other host. Links to issues use the site's own `url`.
 
-Server settings: `AIPM_JIRA_OAUTH_CLIENT_ID` and `AIPM_JIRA_OAUTH_CLIENT_SECRET`, from an OAuth 2.0 (3LO) app in the Atlassian developer console whose callback URL is `<AIPM_AUTH_LINK_BASE_URL>/connectors/jira/callback` and whose sharing is enabled. With `AIPM_CONNECTORS=jira` and either one missing, the server refuses to start.
+Server settings: `AIPM_JIRA_OAUTH_CLIENT_ID` and `AIPM_JIRA_OAUTH_CLIENT_SECRET`, from an OAuth 2.0 (3LO) app in the Atlassian developer console whose callback URL is `<the site of AIPM_AUTH_LINK_BASE_URL>/connectors/jira/callback` (its scheme and host only, whatever path that setting has) and whose sharing is enabled. With `AIPM_CONNECTORS=jira` and either one missing, the server refuses to start.
 
 What does not change: reads, proposed actions, confirming and cancelling, and every response of `POST /ask`.
 
@@ -854,6 +854,46 @@ Errors: 404 `action_not_found`; 409 `action_not_pending`; `storage_unavailable`;
 No body. A pending action becomes `cancelled`. Status 200, the Action. Cancelling one that is already `cancelled` is accepted; any other status is `action_not_pending`.
 
 Errors: 404 `action_not_found`; 409 `action_not_pending`; `storage_unavailable`; and those of sign-in.
+
+#### Slack, Google Calendar and Microsoft Teams
+
+**Planned, not built.** Each is switched on by naming it in `AIPM_CONNECTORS` (`slack`, `google_calendar`, `teams`), like `jira`. They add no route, field, status or code: they are used through the routes above, and every write below is a [proposed action](#action) that runs only when the user confirms it. Each lists its `fields`, the rules checked before the service is called (422 `invalid_request` when broken, and no request is made), what `account` shows, and its operations. For each write, `details` is exactly the arguments shown here. All three have `auth` `"credentials"` (the user types the `fields`) and `site` null; signing in with the service's own page, as planned for Jira, is not part of this change.
+
+**Slack** (`slack`). Fields: `token` (a Slack app token, secret). It must start with `xoxb-` or `xoxp-` and hold only letters, digits and hyphens. The server calls only `https://slack.com/api/`, and does not follow a redirect. Connecting checks the token with one read (`auth.test`); `account` is `"<user> in <workspace>"`.
+
+| Operation | Kind | Arguments | Summary written by the server |
+|---|---|---|---|
+| `list_channels` | Read | `limit` (1–100) | `Listed 8 Slack channels` |
+| `read_channel` | Read | `channel` (a channel ID such as `C0123ABCD`), `limit` (1–50) | `Read 20 messages in Slack channel C0123ABCD` |
+| `post_message` | **Write** | `channel`, `text` (1–3,000 characters) | `Post a message of 412 characters to Slack channel C0123ABCD` |
+
+A message is posted as plain text: `&`, `<` and `>` are escaped, so nothing in it becomes a mention, `@channel` or a link, and links are not unfurled. A read keeps at most 500 characters of each message. `result` when done: `{"key": "C0123ABCD", "ts": "…"}`: the channel, and Slack's timestamp of the message.
+
+**Google Calendar** (`google_calendar`). Fields: `client_id`, `client_secret` (secret) and `refresh_token` (secret), from an OAuth client the user made in their own Google Cloud project with the scope `https://www.googleapis.com/auth/calendar.events`. `client_id` must end in `.apps.googleusercontent.com`; none of the three may contain a space. The server calls only `https://oauth2.googleapis.com/token` and `https://www.googleapis.com/calendar/v3/`. Connecting exchanges the refresh token and reads the primary calendar; `account` is that calendar's name (usually the account's email). Only the user's primary calendar is used.
+
+| Operation | Kind | Arguments | Summary written by the server |
+|---|---|---|---|
+| `list_events` | Read | `days` (1–31), `limit` (1–50) | `Listed 6 events in the next 7 days` |
+| `create_events` | **Write** | `events`: 1–10 of `{"title": 1–200 characters, "date": "YYYY-MM-DD", "start": "HH:MM", "minutes": 15–480, "description": 0–2,000 characters}` | `Create 2 events in Google Calendar, from 2026-12-16 to 2026-12-17` |
+
+Times are in the calendar's own time zone. An event is created with no guests and no video call, and Google is asked to send no email, so creating one notifies nobody. A read keeps each event's title, start, end and location, cut to 200 characters. `result` when done: `[{"key": "2026-12-16 10:00", "url": "https://www.google.com/calendar/event?eid=…"}, …]`, each event's date and start and its link, in the order given. If Google stops part way, the action is `failed` and `result` also lists the events already created, as for Jira.
+
+```json
+{"operation": "create_events",
+ "summary": "Create 1 event in Google Calendar, on 2026-12-16",
+ "details": {"events": [{"title": "Sprint 2 planning", "date": "2026-12-16", "start": "10:00",
+                         "minutes": 60, "description": ""}]}}
+```
+
+**Microsoft Teams** (`teams`). Fields: `webhook` (secret): the address of a "Post to a channel when a webhook request is received" workflow, which the user makes in the Teams channel. It must be an `https` address with no user or password, port 443 or none, and no fragment, whose host ends in `.logic.azure.com` or `.environment.api.powerplatform.com`. The server calls only that address, and does not follow a redirect.
+
+Teams has **no read.** A workflow address can only post, and reading Teams needs an organization admin's consent, which a student account does not have. So, unlike the other connectors, **connecting does not call Teams**: the address is checked against the rule above and stored, and `account` is `"Teams channel workflow"`. An address Teams no longer accepts is found at the first confirmed post, which then fails with `result.code` `connector_rejected_credentials`.
+
+| Operation | Kind | Arguments | Summary written by the server |
+|---|---|---|---|
+| `post_message` | **Write** | `title` (0–200 characters), `text` (1–3,000 characters) | `Post a message of 412 characters to the Teams channel of this workflow` |
+
+The message is sent as an Adaptive Card of text blocks only, with no button or action; the title is left out when empty. Teams shows basic Markdown in the text, such as bold, lists and links: the user sees the exact text in `details` before confirming. `result` when done: `{"accepted": true}`. Teams answers before the workflow has posted, so `done` means the workflow took the message, not that it is already in the channel.
 
 #### Development connector
 
@@ -1517,3 +1557,5 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-15 | **Added, at the owner's request: draft plans (item 15).** Planned, not built; off unless `AIPM_WORKFLOWS=on`. `POST /schedules/draft` asks the model for a task list from a description, and the server checks and schedules it. It counts as a question for the queue and the limits. No new code: it uses `invalid_schedule`, `not_found`, `invalid_model_output`, `model_unavailable` and the queue's codes. No existing route, shape or code changes. | the contract pull request for draft plans |
 | 2026-12-15 | **Changed, at the owner's request: `GET /documents` is for admins only.** Planned, not built. A student gets 403 `forbidden`; the response for an admin is unchanged. The page already hides the Library from students and does not call the route for them (#229). Sources under an answer are unchanged. Issue #230. |
 | 2026-12-15 | **Changed, at the owner's request: Jira is connected with Atlassian's sign-in (OAuth 2.0), not a pasted API token.** Planned, not built. New: `auth` and `site` on a Connector; `POST /connectors/{name}/oauth/start`, `POST /connectors/{name}/oauth/callback`, `GET /connectors/jira/sites`, `PUT /connectors/jira/site`; codes `oauth_state_invalid`, `connector_uses_oauth`, `connector_uses_credentials`; a page route `/connectors/{name}/callback`. When built, `PUT /connectors/jira/credentials` answers 409 and stored Jira tokens are forgotten. Reads, actions and `POST /ask` are unchanged. The shape is the one later connectors use. Issue #240. |
+| 2026-12-16 | **Built: Jira is connected with Atlassian's sign-in.** As planned on 2026-12-15, with two details made explicit: `GET /connectors/jira/sites` and `PUT /connectors/jira/site` answer 409 `connector_not_connected` before the user has approved, and `PUT /connectors/jira/site` answers 503 `connector_unavailable`, changing nothing, when the chosen site cannot be read. The server also needs `AIPM_AUTH_LINK_BASE_URL` to start with Jira on, since the callback address is built from it. | the pull request for issue #240 |
+| 2026-12-16 | **Corrected: the Jira callback address.** It is built from the scheme and host of `AIPM_AUTH_LINK_BASE_URL`, not from all of it: that setting names the sign-in page (`…/sign-in/verify`), and the callback page is at the top of the site. No route or shape changes. | the pull request for the callback fix |
