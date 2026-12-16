@@ -5,7 +5,7 @@ import { Link, navigate, ownPath, PATHS } from '../router';
 
 type CallbackClient = Pick<WorkspaceClient, 'finishConnection' | 'listConnectors' | 'listConnectorSites' | 'chooseConnectorSite'>;
 
-const TITLES: Record<string, string> = { jira: 'Jira' };
+const TITLES: Record<string, string> = { jira: 'Jira', slack: 'Slack' };
 
 /**
  * One hand-over per approval, however often this page is drawn: the code works
@@ -90,7 +90,9 @@ export function ConnectorCallbackPage({ client, name, search }: { client: Callba
                 : errorCopy(error.code).title,
           advice:
             error.code === 'connector_rejected_credentials'
-              ? `The account may have no ${title} site. Nothing was connected.`
+              ? name === 'jira'
+                ? `The account may have no ${title} site. Nothing was connected.`
+                : 'A permission may have been left out, or the approval was not finished. Nothing was connected: start again and approve everything asked.'
               : 'Nothing was connected. Start again from the Account page.',
         });
       });

@@ -50,6 +50,7 @@ from aipm_rag.connector_store import (
 from aipm_rag.connectors.base import (
     Connector,
     ConnectorError,
+    ConnectorNotFound,
     Credentials,
     ConnectorUnavailable,
     NotConnected,
@@ -374,13 +375,38 @@ def register(app: FastAPI, setup: ConnectorSetup, limiter=None) -> None:
 
     # --- Connecting on the service's own sign-in page --------------------------
 
-    def oauth_connector(name: str) -> Connector:
+    def oauth_connector(name: str, sites: bool = False) -> Connector:
         connector = registry.get(name)
 
         if connector.auth != "oauth":
             raise ConnectorUsesCredentials()
 
+        # The sites routes exist only for a service whose approval reaches several (Jira).
+        if sites and not getattr(connector.oauth, "has_sites", True):
+            raise ConnectorNotFound("No connector by this name is switched on.")
+
         return connector
+
+    def connect_account(request: Request, user, connector: Connector, tokens: dict):
+        """Store an approval that reaches one account, and show it."""
+
+        storage = request.app.state.storage
+        # One read, as for typed credentials: it also names the account.
+        try:
+            account = check_credentials(connector, Credentials(tokens))
+        except OperationFailed:
+            raise ConnectorUnavailable("The account could not be checked.") from None
+
+        earlier = connections(storage, user.id).get(connector.name)
+        connection = save_credentials(storage, setup.box, user.id, connector.name, tokens, account)
+
+        if earlier is not None and earlier.account != account:
+            # Proposed for another account or workspace: never run on this one.
+            cancel_pending_actions(storage, user.id, connector.name)
+
+        logger.info("connector connected request_id=%s connector=%s", request.state.request_id, connector.name)
+
+        return connector_body(connector, connection)
 
     def connect_site(request: Request, user, connector: Connector, tokens: dict, site: dict):
         """Store the approval with the one site it will use, and show it."""
@@ -434,6 +460,10 @@ def register(app: FastAPI, setup: ConnectorSetup, limiter=None) -> None:
         # second post of the same code and state stops here.
         return_to = use_oauth_state(storage, user.id, connector.name, body.state.strip())
         tokens = guarded_oauth(lambda: connector.oauth.exchange(body.code.strip()))
+
+        if not getattr(connector.oauth, "has_sites", True):
+            return {"connector": connect_account(request, user, connector, tokens), "return_to": return_to}
+
         sites = guarded_oauth(lambda: connector.oauth.sites(tokens["access_token"]))
 
         if not sites:
@@ -465,7 +495,7 @@ def register(app: FastAPI, setup: ConnectorSetup, limiter=None) -> None:
     def list_sites(name: str, request: Request):
         """The sites the user's approval reaches, asked of the service now."""
 
-        connector = oauth_connector(name)
+        connector = oauth_connector(name, sites=True)
         tokens = approval(request, current_user(request), connector)
 
         return {"sites": guarded_oauth(lambda: connector.oauth.sites(tokens["access_token"]))}
@@ -474,7 +504,7 @@ def register(app: FastAPI, setup: ConnectorSetup, limiter=None) -> None:
     def choose_site(name: str, body: ChooseSite, request: Request):
         """Use one of those sites."""
 
-        connector = oauth_connector(name)
+        connector = oauth_connector(name, sites=True)
         user = current_user(request)
         tokens = approval(request, user, connector)
         sites = guarded_oauth(lambda: connector.oauth.sites(tokens["access_token"]))

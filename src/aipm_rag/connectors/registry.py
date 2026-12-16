@@ -18,7 +18,8 @@ from aipm_rag.connectors.base import Connector, ConnectorNotFound
 from aipm_rag.connectors.fake import FakeConnector
 from aipm_rag.connectors.google_calendar import GoogleCalendarConnector
 from aipm_rag.connectors.jira import JiraConnector
-from aipm_rag.connectors.slack import SlackConnector
+from aipm_rag.connectors.oauth import ServiceSignIn, SignInApp
+from aipm_rag.connectors.slack import SlackConnector, SlackSignIn
 from aipm_rag.connectors.teams import TeamsConnector
 
 SETTING = "AIPM_CONNECTORS"
@@ -35,6 +36,12 @@ AVAILABLE: dict[str, Callable[[], Connector]] = {
     "slack": SlackConnector,
     "google_calendar": GoogleCalendarConnector,
     "teams": TeamsConnector,
+}
+
+# Connected on the service's own sign-in page, with no site to choose: the
+# connector is built with its sign-in, from this application's registration.
+SIGN_IN: dict[str, type[ServiceSignIn]] = {
+    "slack": SlackSignIn,
 }
 
 
@@ -117,6 +124,19 @@ def from_env(environ=os.environ) -> Registry:
                 )
 
             connectors.append(JiraConnector(oauth=AtlassianOAuth(client)))
+        elif name in SIGN_IN:
+            sign_in = SIGN_IN[name]
+            app = SignInApp.from_env(
+                environ, environ.get(PAGE_SETTING, ""), sign_in.CLIENT_ID_SETTING, sign_in.CLIENT_SECRET_SETTING, name
+            )
+
+            if app is None:
+                raise ConnectorConfigurationError(
+                    f"{SETTING} switches {name} on but {sign_in.CLIENT_ID_SETTING}, {sign_in.CLIENT_SECRET_SETTING} or "
+                    f"{PAGE_SETTING} is not set. See docs/connectors.md."
+                )
+
+            connectors.append(AVAILABLE[name](oauth=sign_in(app)))
         else:
             connectors.append(AVAILABLE[name]())
 

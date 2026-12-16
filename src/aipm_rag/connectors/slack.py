@@ -1,7 +1,11 @@
-"""Slack, with each user's own Slack app token.
+"""Slack, as the user who approved this application on Slack's own page.
 
 Reads: `list_channels`, `read_channel`. Write, which runs only after the user
 has confirmed it: `post_message`.
+
+In the application the user connects on Slack's sign-in page (`SlackSignIn`):
+the approval gives a user token, and nothing is typed. Without it the
+connector takes a pasted app token: only the tests build it that way.
 
 What this module guarantees, whatever Slack or the model does:
 
@@ -39,6 +43,7 @@ from aipm_rag.connectors.base import (
     RejectedCredentials,
     Result,
 )
+from aipm_rag.connectors.oauth import ServiceSignIn
 
 BASE_URL = "https://slack.com/api/"
 TIMEOUT_S = 10.0
@@ -50,7 +55,8 @@ MAX_TEXT = 3000
 SHOWN_TEXT = 500
 
 _CHANNEL = re.compile(r"[CG][A-Z0-9]{6,20}")
-_TOKEN = re.compile(r"xox[bp]-[A-Za-z0-9-]{10,250}")
+# A user token is `xoxe.xoxp-…` when the Slack app has token rotation on.
+_TOKEN = re.compile(r"(xoxe\.)?xox[bp]-[A-Za-z0-9-]{10,250}")
 
 TOKEN_PROBLEM = "must be a Slack app token that starts with xoxb- or xoxp-, with no spaces"
 
@@ -58,6 +64,59 @@ TOKEN_PROBLEM = "must be a Slack app token that starts with xoxb- or xoxp-, with
 _REFUSED = frozenset(
     {"invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired", "no_permission"}
 )
+
+
+class SlackSignIn(ServiceSignIn):
+    """Slack's OAuth v2, asking for user scopes only: the connector reads and
+    posts as the user who approved, in the workspace they chose on Slack's
+    page. Checked against api.slack.com, "Installing with OAuth" and
+    "Token rotation", on 16 December 2026."""
+
+    SERVICE = "Slack"
+    AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize"
+    TOKEN_URL = "https://slack.com/api/oauth.v2.access"
+    SCOPES = ("channels:read", "groups:read", "channels:history", "groups:history", "chat:write")
+    REQUIRED = frozenset(SCOPES)
+    # A user token lasts until it is revoked, unless the app has token rotation on.
+    NEEDS_REFRESH = False
+    CLIENT_ID_SETTING = "AIPM_SLACK_OAUTH_CLIENT_ID"
+    CLIENT_SECRET_SETTING = "AIPM_SLACK_OAUTH_CLIENT_SECRET"
+
+    def authorize_params(self, state: str) -> dict[str, str]:
+        # `user_scope`, not `scope`: no bot is installed.
+        return {
+            "client_id": self.client.client_id,
+            "user_scope": ",".join(self.SCOPES),
+            "redirect_uri": self.client.redirect_uri,
+            "state": state,
+        }
+
+    def accepted(self, reply: dict) -> dict:
+        # Slack answers a refusal with status 200 and `ok: false`.
+        if reply.get("ok") is not True:
+            if reply.get("error") == "ratelimited":
+                raise ConnectorUnavailable("Slack could not be reached.")
+
+            raise RejectedCredentials("Slack refused the approval.")
+
+        # The user's own token is under `authed_user` after an approval;
+        # a renewal answers with it at the top level.
+        user = reply.get("authed_user")
+
+        return user if isinstance(user, dict) and "access_token" in user else reply
+
+    def granted(self, reply: dict) -> set[str] | None:
+        scope = reply.get("scope")
+
+        return {part.strip() for part in scope.split(",")} if isinstance(scope, str) else None
+
+    def _tokens(self, reply: dict, previous_refresh: str | None = None) -> dict[str, str]:
+        tokens = super()._tokens(reply, previous_refresh)
+
+        if not _TOKEN.fullmatch(tokens["access_token"]):
+            raise RejectedCredentials("Slack did not give a user token.")
+
+        return tokens
 
 
 def _plural(count: int, word: str) -> str:
@@ -98,9 +157,16 @@ class SlackConnector(Connector):
     title = "Slack"
     fields = (Field("token", "Slack app token", secret=True),)
 
-    def __init__(self, transport: httpx.BaseTransport | None = None):
+    def __init__(self, transport: httpx.BaseTransport | None = None, oauth: SlackSignIn | None = None):
         # Tests pass a fake Slack here; nothing else is ever given.
         self._transport = transport
+
+        # In the application the user approves access on Slack's page
+        # (`oauth`), and nothing is typed (`registry.from_env`).
+        if oauth is not None:
+            self.oauth = oauth
+            self.auth = "oauth"
+            self.fields = ()
         self.operations = (
             Operation(
                 name="list_channels",
@@ -234,7 +300,8 @@ class SlackConnector(Connector):
         connecting, an operation the app may not do afterwards.
         """
 
-        token = credentials.get("token", "")
+        # Approved on Slack's page: `access_token`. Pasted (tests only): `token`.
+        token = credentials.get("access_token") or credentials.get("token", "")
 
         if not _TOKEN.fullmatch(token):
             raise RejectedCredentials("The stored Slack token is not a Slack app token.")

@@ -358,7 +358,12 @@ def test_no_request_ever_carries_the_token_outside_its_header(service, registry)
 
 def test_the_setting_switches_slack_on_also_in_production():
     key = base64.urlsafe_b64encode(os.urandom(32)).decode()
-    registry = from_env({"AIPM_CONNECTORS": "slack", "AIPM_CONNECTOR_KEY": key, "AIPM_ENV": "production"})
+    registry = from_env({
+        "AIPM_CONNECTORS": "slack", "AIPM_CONNECTOR_KEY": key, "AIPM_ENV": "production",
+        # Connected on Slack's own page: this application's registration there.
+        "AIPM_SLACK_OAUTH_CLIENT_ID": "1.2", "AIPM_SLACK_OAUTH_CLIENT_SECRET": "s" + os.urandom(4).hex(),
+        "AIPM_AUTH_LINK_BASE_URL": "https://assistant.example",
+    })
 
     assert registry.names == ("slack",)
     assert isinstance(registry.get("slack"), SlackConnector)

@@ -31,7 +31,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # The migration a running server expects. A test fails if this is not the
 # head of alembic_app/versions.
-APP_SCHEMA_REVISION = "b3e5f7a9c1d2"
+APP_SCHEMA_REVISION = "c4d6e8f0a1b3"
 
 APP_TABLES = (
     "users", "conversations", "messages", "feedback",

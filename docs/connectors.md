@@ -41,6 +41,8 @@ Changing the key disconnects everyone. Keep it with the other server secrets, ne
 | `AIPM_CONNECTOR_KEY` | none | Encrypts the users' credentials. Required as soon as any connector is on. Never commit it. |
 | `AIPM_JIRA_OAUTH_CLIENT_ID` | none | The client ID of this application's OAuth 2.0 (3LO) app in the Atlassian developer console. Required when `jira` is on. |
 | `AIPM_JIRA_OAUTH_CLIENT_SECRET` | none | That app's secret. Required when `jira` is on. Never commit it; it is never logged or returned. |
+| `AIPM_SLACK_OAUTH_CLIENT_ID` | none | The client ID of this application's Slack app (api.slack.com/apps, "Basic Information"). Required when `slack` is on. |
+| `AIPM_SLACK_OAUTH_CLIENT_SECRET` | none | That Slack app's client secret. Required when `slack` is on. Never commit it; it is never logged or returned. |
 
 With `jira` on, the server does not start unless both are set and `AIPM_AUTH_LINK_BASE_URL` (the page's address) is too: Atlassian sends the browser back to `/connectors/jira/callback` on the site that setting names (its scheme and host only: with `https://site.example/sign-in/verify` the callback is `https://site.example/connectors/jira/callback`), and that exact address must be entered as the app's callback URL. A client ID or secret with a space or a line break inside is refused at startup as not set.
 
@@ -95,11 +97,11 @@ Known limits: sprints and boards are not read yet; an issue cannot be edited, as
 
 ## Slack
 
-`AIPM_CONNECTORS=slack` switches it on (`src/aipm_rag/connectors/slack.py`). Each user connects with one value on `PUT /connectors/slack/credentials`:
+`AIPM_CONNECTORS=slack` switches it on (`src/aipm_rag/connectors/slack.py`), with `AIPM_SLACK_OAUTH_CLIENT_ID` and `AIPM_SLACK_OAUTH_CLIENT_SECRET`. Each user connects on Slack's own page, as for Jira: the page calls `POST /connectors/slack/oauth/start`, the user picks a workspace on Slack and approves, and Slack sends them back to `/connectors/slack/callback`. Nothing is typed. There is no site to choose, so the callback connects at once.
 
-| Field | What it is |
-|---|---|
-| `token` | A Slack app token, `xoxb-…` (bot) or `xoxp-…` (user), from a Slack app the user installed in their workspace at api.slack.com/apps. Scopes needed: `channels:read`, `groups:read`, `channels:history`, `groups:history` and `chat:write`. Stored encrypted; never shown again. |
+The approval gives a **user token** (user scopes `channels:read`, `groups:read`, `channels:history`, `groups:history`, `chat:write`; no bot): the connector reads and posts as the user who approved. An approval with any of those scopes left out is refused. The token is stored encrypted like other credentials. It does not expire, unless the Slack app has token rotation turned on; then it lasts 12 hours and is renewed with its refresh token, which Slack replaces each time. Disconnecting forgets the token here; the user removes the app in Slack (workspace settings, Manage apps) to withdraw it there. Shared sign-in code: `connectors/oauth.py`, also used by the next connectors.
+
+**Setting it up (once, by whoever runs the server):** create a Slack app at api.slack.com/apps; under "OAuth & Permissions" add the redirect URL `<the site of AIPM_AUTH_LINK_BASE_URL>/connectors/slack/callback` (Slack accepts only `https`) and the five user token scopes above; under "Manage Distribution" turn on public distribution so other workspaces can approve it. Then set the two settings from "Basic Information".
 
 | Operation | Kind | What it does |
 |---|---|---|
@@ -109,13 +111,13 @@ Known limits: sprints and boards are not read yet; an issue cannot be edited, as
 
 What holds whatever Slack or the model does:
 
-- **Only Slack's Web API is called**, at `https://slack.com/api/`. Redirects are not followed. A stored value that is not an `xoxb-` or `xoxp-` token is never sent.
+- **Only Slack is called**: its Web API at `https://slack.com/api/`, which includes the token endpoint `oauth.v2.access`. Redirects are not followed. A stored value that is not a Slack user or app token is never sent.
 - **Channel IDs are checked** (`C…` or `G…`, uppercase) before they are sent, so a channel name or anything else the model wrote cannot become another parameter.
 - **A posted message is plain text.** `&`, `<` and `>` are escaped, so `<!channel>`, `<@U…>` and links in it arrive as text: a message can ping nobody the user did not see in the details. Links and media are not unfurled.
 - **Nothing Slack replies is repeated in an error or a log line.** Slack answers most failures with status 200 and `ok: false`; its error code picks the fixed error: a revoked or invalid token is refused credentials; a missing scope or a channel the app is not in is refused credentials while connecting, afterwards "Slack does not allow this app to do that"; `ratelimited`, 429, 5xx or a timeout is "could not be reached".
 - **Message text is data**, cut to 500 characters a message; summaries are written from counts and IDs.
 
-Known limits: threads, files and reactions are not read; a message cannot be edited or deleted; a bot token reads only channels the app was added to. Tested against a fake Slack: **not yet run against a real workspace.**
+Known limits: threads, files and reactions are not read; a message cannot be edited or deleted; one workspace per user at a time (approving another replaces it, and cancels actions proposed for the first). Tested against a fake Slack: **not yet run against a real workspace.**
 
 ## Google Calendar
 
