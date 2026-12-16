@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator
 
 from aipm_rag.connectors.base import Connector, ConnectorNotFound
 from aipm_rag.connectors.fake import FakeConnector
+from aipm_rag.connectors.google_calendar import GoogleCalendarConnector
 from aipm_rag.connectors.jira import JiraConnector
 from aipm_rag.connectors.slack import SlackConnector
 
@@ -28,6 +29,7 @@ AVAILABLE: dict[str, Callable[[], Connector]] = {
     "fake": FakeConnector,
     "jira": JiraConnector,
     "slack": SlackConnector,
+    "google_calendar": GoogleCalendarConnector,
 }
 
 

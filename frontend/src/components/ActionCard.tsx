@@ -6,7 +6,7 @@ import { Icon } from './Icon';
 /** What the card needs from a backend. Left out when the backend has no such routes. */
 export type ActionClient = Pick<WorkspaceClient, 'getAction' | 'confirmAction' | 'cancelAction'>;
 
-const SERVICE_NAMES: Record<string, string> = { jira: 'Jira', slack: 'Slack', fake: 'the test service' };
+const SERVICE_NAMES: Record<string, string> = { jira: 'Jira', slack: 'Slack', google_calendar: 'Google Calendar', fake: 'the test service' };
 
 /** How a connector is named in a sentence. */
 export function serviceName(connector: string): string {
