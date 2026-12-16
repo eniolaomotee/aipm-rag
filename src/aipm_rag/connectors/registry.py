@@ -20,7 +20,7 @@ from aipm_rag.connectors.google_calendar import GoogleCalendarConnector, GoogleS
 from aipm_rag.connectors.jira import JiraConnector
 from aipm_rag.connectors.oauth import ServiceSignIn, SignInApp
 from aipm_rag.connectors.slack import SlackConnector, SlackSignIn
-from aipm_rag.connectors.teams import TeamsConnector
+from aipm_rag.connectors.teams import MicrosoftSignIn, TeamsConnector
 
 SETTING = "AIPM_CONNECTORS"
 KEY_SETTING = "AIPM_CONNECTOR_KEY"
@@ -43,6 +43,7 @@ AVAILABLE: dict[str, Callable[[], Connector]] = {
 SIGN_IN: dict[str, type[ServiceSignIn]] = {
     "slack": SlackSignIn,
     "google_calendar": GoogleSignIn,
+    "teams": MicrosoftSignIn,
 }
 
 

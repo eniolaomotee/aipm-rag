@@ -45,6 +45,8 @@ Changing the key disconnects everyone. Keep it with the other server secrets, ne
 | `AIPM_SLACK_OAUTH_CLIENT_SECRET` | none | That Slack app's client secret. Required when `slack` is on. Never commit it; it is never logged or returned. |
 | `AIPM_GOOGLE_OAUTH_CLIENT_ID` | none | The client ID of this application's OAuth client ("Web application") in Google Cloud. Required when `google_calendar` is on. |
 | `AIPM_GOOGLE_OAUTH_CLIENT_SECRET` | none | That client's secret. Required when `google_calendar` is on. Never commit it; it is never logged or returned. |
+| `AIPM_MICROSOFT_OAUTH_CLIENT_ID` | none | The Application (client) ID of this application's multi-tenant app in Microsoft Entra. Required when `teams` is on. |
+| `AIPM_MICROSOFT_OAUTH_CLIENT_SECRET` | none | A client secret of that app. Required when `teams` is on. Never commit it; it is never logged or returned. |
 
 With `jira` on, the server does not start unless both are set and `AIPM_AUTH_LINK_BASE_URL` (the page's address) is too: Atlassian sends the browser back to `/connectors/jira/callback` on the site that setting names (its scheme and host only: with `https://site.example/sign-in/verify` the callback is `https://site.example/connectors/jira/callback`), and that exact address must be entered as the app's callback URL. A client ID or secret with a space or a line break inside is refused at startup as not set.
 
@@ -149,27 +151,27 @@ Known limits: only the primary calendar; no all-day events, guests, reminders or
 
 ## Microsoft Teams
 
-`AIPM_CONNECTORS=teams` switches it on (`src/aipm_rag/connectors/teams.py`). It posts to one channel through a Teams workflow, because reading Teams through Microsoft Graph needs an organization admin's consent, which a student account does not have. Each user connects with one value on `PUT /connectors/teams/credentials`:
+`AIPM_CONNECTORS=teams` switches it on (`src/aipm_rag/connectors/teams.py`), with `AIPM_MICROSOFT_OAUTH_CLIENT_ID` and `AIPM_MICROSOFT_OAUTH_CLIENT_SECRET`. Each user connects on Microsoft's own sign-in page, with a work or school account, as for Jira: nothing is typed, and there is no site to choose. The connector then uses Microsoft Graph. (It used to post through a channel workflow's address; that is gone, and addresses stored that way were deleted by the migration.)
 
-| Field | What it is |
-|---|---|
-| `webhook` | The address of a "Post to a channel when a webhook request is received" workflow, made in the channel (⋯ next to the channel, Workflows). It looks like `https://….logic.azure.com:443/workflows/…` or `https://….environment.api.powerplatform.com:443/powerautomate/…`. It carries the workflow's signature, so it is a secret: stored encrypted; never shown again. |
+Scopes asked for: `offline_access`, `User.Read`, `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Send`. None of them needs an admin's consent in Microsoft's own list, **but a school can turn off users' consent to apps altogether**: Microsoft's page then asks for an admin, and nothing is connected. Reading messages (`ChannelMessage.Read.All`) always needs an admin, so it is not asked for. An approval without one of the four listed back is refused. The access token lasts about an hour; Microsoft replaces the refresh token each time it is renewed. Disconnecting forgets the tokens here; the user removes the app under App permissions at myapps.microsoft.com to withdraw it there.
 
 | Operation | Kind | What it does |
 |---|---|---|
-| `post_message` | write | One message, a title (optional, up to 200 characters) and a text (up to 3,000), to the workflow's channel. |
+| `list_channels` | read | The channels of the teams the user is a member of (at most 20 teams): team ID and name, channel ID and name. At most 100. |
+| `post_message` | write | One message, up to 3,000 characters, to one channel, named by team ID, channel ID and the channel's name. |
 
-There is **no read**: the assistant cannot see what is in the channel.
+What holds whatever Microsoft or the model does:
 
-What holds whatever Teams or the model does:
+- **Only Microsoft is called**: the token endpoint `https://login.microsoftonline.com/organizations/oauth2/v2.0/token` and Graph under `https://graph.microsoft.com/v1.0/`. Redirects are not followed.
+- **IDs are checked** (a team ID is a GUID, a channel ID is `19:…@thread.tacv2` or `@thread.skype`) before they are put in an address.
+- **The channel named in the summary is the one posted to.** Before posting, Graph is asked the channel's own name; if it is not the `channel_name` the user confirmed, nothing is posted and the action fails.
+- **A message is plain text** (`contentType` `text`): nothing in it becomes a mention or markup.
+- **Nothing Microsoft replies is repeated in an error or a log line.** 401 is refused credentials; 403 while connecting is refused credentials, afterwards an operation the account may not do; 404 is "refused the request"; a timeout, 429 or 5xx is "could not be reached".
+- **Names from Teams are data**, cut to 100 characters; summaries are written from counts and the checked channel name.
 
-- **Only the user's own workflow address is called.** It must be `https`, with a host under `.logic.azure.com` or `.environment.api.powerplatform.com`, port 443 or none, a path, and no user, password or fragment. It is checked when the user connects, before anything is stored, and again before every post. Redirects are not followed.
-- **Connecting does not call Teams.** There is nothing to read, and a test post would be a write nobody confirmed. So `account` is always "Teams channel workflow", and an address Teams no longer accepts (401, 403 or 404, for a workflow turned off or deleted) is found at the first confirmed post, which fails with `connector_rejected_credentials`.
-- **The message is an Adaptive Card of text blocks only**: no button, action or input. Teams shows basic Markdown in the text, such as bold, lists and links; the user sees the exact text in the action's details before confirming.
-- **Nothing Teams replies is repeated in an error or a log line.** 400 is "Teams refused the message"; a timeout, 429 or 5xx is "could not be reached".
-- **`done` means the workflow took it** (Teams answers 202 before it posts). If the workflow then fails, it shows in the workflow's run history, not here.
+**Setting it up (once, by whoever runs the server):** in the Microsoft Entra admin center (any Microsoft account can make one), register an application for "Accounts in any organizational directory" (multi-tenant), add a Web redirect URI `<the site of AIPM_AUTH_LINK_BASE_URL>/connectors/teams/callback`, add the delegated Microsoft Graph permissions above, and create a client secret. Set the two settings from its Application (client) ID and that secret.
 
-Known limits: one channel per user, the one the workflow posts to; messages are posted by the Workflows app on the user's behalf, not as the user; nothing can be read, edited or deleted. Tested against a fake workflow: **not yet run against a real channel.**
+Known limits: messages are not read; no replies, mentions, files or edits; private and shared channels are listed only where Graph lists them for the user. Tested against a fake Microsoft: **not yet run against a real tenant.**
 
 ## What a connector's own code cannot do
 
