@@ -25,12 +25,18 @@ export function leaveToApprove(address: string): boolean {
   return true;
 }
 
-/** What to type in each of Jira's fields, in the server's own terms (docs/api.md). */
+/** What to type in each connector's fields, in the server's own terms (docs/api.md). */
 const HINTS: Record<string, Record<string, { placeholder?: string; help: string }>> = {
   jira: {
     site: { placeholder: 'https://your-team.atlassian.net', help: 'Your Jira Cloud address, with nothing after .atlassian.net.' },
     email: { help: 'The email address of your Atlassian account.' },
     token: { help: 'An API token, not your password. Make one in your Atlassian account under Security, API tokens.' },
+  },
+  slack: {
+    token: {
+      placeholder: 'xoxb-…',
+      help: 'The token of a Slack app installed in your workspace (api.slack.com/apps), starting with xoxb- or xoxp-. It needs the scopes channels:read, groups:read, channels:history, groups:history and chat:write.',
+    },
   },
 };
 

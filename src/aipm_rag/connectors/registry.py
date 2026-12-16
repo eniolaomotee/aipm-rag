@@ -17,6 +17,7 @@ from aipm_rag.connectors.atlassian_oauth import CLIENT_ID_SETTING, CLIENT_SECRET
 from aipm_rag.connectors.base import Connector, ConnectorNotFound
 from aipm_rag.connectors.fake import FakeConnector
 from aipm_rag.connectors.jira import JiraConnector
+from aipm_rag.connectors.slack import SlackConnector
 
 SETTING = "AIPM_CONNECTORS"
 KEY_SETTING = "AIPM_CONNECTOR_KEY"
@@ -29,6 +30,7 @@ DEVELOPMENT_ONLY = frozenset({"fake"})
 AVAILABLE: dict[str, Callable[[], Connector]] = {
     "fake": FakeConnector,
     "jira": JiraConnector,
+    "slack": SlackConnector,
 }
 
 
