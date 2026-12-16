@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator
 from aipm_rag.connectors.atlassian_oauth import CLIENT_ID_SETTING, CLIENT_SECRET_SETTING, AtlassianOAuth, OAuthClient
 from aipm_rag.connectors.base import Connector, ConnectorNotFound
 from aipm_rag.connectors.fake import FakeConnector
-from aipm_rag.connectors.google_calendar import GoogleCalendarConnector
+from aipm_rag.connectors.google_calendar import GoogleCalendarConnector, GoogleSignIn
 from aipm_rag.connectors.jira import JiraConnector
 from aipm_rag.connectors.oauth import ServiceSignIn, SignInApp
 from aipm_rag.connectors.slack import SlackConnector, SlackSignIn
@@ -42,6 +42,7 @@ AVAILABLE: dict[str, Callable[[], Connector]] = {
 # connector is built with its sign-in, from this application's registration.
 SIGN_IN: dict[str, type[ServiceSignIn]] = {
     "slack": SlackSignIn,
+    "google_calendar": GoogleSignIn,
 }
 
 

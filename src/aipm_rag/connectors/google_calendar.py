@@ -1,7 +1,13 @@
-"""Google Calendar, with each user's own OAuth client and refresh token.
+"""Google Calendar, as the user who approved this application on Google's
+own page.
 
 Read: `list_events`. Write, which runs only after the user has confirmed it:
 `create_events`.
+
+In the application the user connects on Google's sign-in page
+(`GoogleSignIn`), with the one scope `calendar.events`, and nothing is
+typed. Without it the connector takes the user's own OAuth client and
+refresh token: only the tests build it that way.
 
 What this module guarantees, whatever Google or the model does:
 
@@ -44,8 +50,12 @@ from aipm_rag.connectors.base import (
     RejectedCredentials,
     Result,
 )
+from aipm_rag.connectors.oauth import ServiceSignIn
 
 TOKEN_URL = "https://oauth2.googleapis.com/token"
+# Read and write events; it does not cover the calendar's own settings, so
+# its name and time zone are read from an events list, which carries them.
+EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events"
 API_URL = "https://www.googleapis.com/calendar/v3/"
 TIMEOUT_S = 10.0
 
@@ -66,6 +76,25 @@ _ZONE = re.compile(r"[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}|UTC")
 
 CLIENT_ID_PROBLEM = "must be the client ID of your OAuth client, ending in .apps.googleusercontent.com"
 SECRET_PROBLEM = "must be copied as Google shows it, with no spaces"
+
+
+class GoogleSignIn(ServiceSignIn):
+    """Google's OAuth 2.0 for web server applications, asking for offline
+    access so a refresh token comes back. Google keeps the same refresh
+    token when it renews. Checked against developers.google.com, "Using
+    OAuth 2.0 for Web Server Applications", on 16 December 2026."""
+
+    SERVICE = "Google"
+    AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+    TOKEN_URL = TOKEN_URL
+    SCOPES = (EVENTS_SCOPE,)
+    REQUIRED = frozenset(SCOPES)
+    CLIENT_ID_SETTING = "AIPM_GOOGLE_OAUTH_CLIENT_ID"
+    CLIENT_SECRET_SETTING = "AIPM_GOOGLE_OAUTH_CLIENT_SECRET"
+
+    def authorize_params(self, state: str) -> dict[str, str]:
+        # `prompt=consent`: Google sends a refresh token only when it asks.
+        return {**super().authorize_params(state), "access_type": "offline", "prompt": "consent"}
 
 
 def _plural(count: int, word: str) -> str:
@@ -121,10 +150,18 @@ class GoogleCalendarConnector(Connector):
         Field("refresh_token", "Refresh token", secret=True),
     )
 
-    def __init__(self, transport: httpx.BaseTransport | None = None, now: Callable[[], datetime] | None = None):
+    def __init__(self, transport: httpx.BaseTransport | None = None, now: Callable[[], datetime] | None = None,
+                 oauth: GoogleSignIn | None = None):
         # Tests pass a fake Google and a fixed clock here; nothing else is ever given.
         self._transport = transport
         self._now = now or (lambda: datetime.now(timezone.utc))
+
+        # In the application the user approves access on Google's page
+        # (`oauth`), and nothing is typed (`registry.from_env`).
+        if oauth is not None:
+            self.oauth = oauth
+            self.auth = "oauth"
+            self.fields = ()
         self.operations = (
             Operation(
                 name="list_events",
@@ -197,10 +234,15 @@ class GoogleCalendarConnector(Connector):
         return found
 
     def check(self, credentials: Credentials) -> str:
-        token = self._access_token(credentials)
-        calendar = self._call(token, "GET", "calendars/primary", refused=RejectedCredentials)
+        calendar = self._calendar(self._access_token(credentials), refused=RejectedCredentials)
 
         return _text(calendar.get("summary"), 100) or "Google Calendar"
+
+    def _calendar(self, token: str, refused: type[Exception] = OperationFailed) -> dict:
+        """The primary calendar's name (`summary`) and `timeZone`, as an
+        events list gives them: the one scope asked for covers that."""
+
+        return self._call(token, "GET", "calendars/primary/events", params={"maxResults": 1}, refused=refused)
 
     # --- Read -------------------------------------------------------------------
 
@@ -243,7 +285,7 @@ class GoogleCalendarConnector(Connector):
     def _create_events(self, arguments: dict, credentials: Credentials) -> Result:
         checked = [_event(item, n) for n, item in enumerate(arguments["events"])]
         token = self._access_token(credentials)
-        zone = self._call(token, "GET", "calendars/primary").get("timeZone")
+        zone = self._calendar(token).get("timeZone")
 
         if not isinstance(zone, str) or not _ZONE.fullmatch(zone):
             raise OperationFailed("Google did not say which time zone the calendar uses.")
@@ -296,9 +338,18 @@ class GoogleCalendarConnector(Connector):
         )
 
     def _access_token(self, credentials: Credentials) -> str:
-        """A short-lived access token for the stored refresh token. A refused
-        exchange is always refused credentials: the refresh token was revoked
-        or expired, or the client was deleted."""
+        """A short-lived access token. Approved on Google's page: the one
+        stored, which `connector_store` renews before it runs out. Typed
+        (tests only): one exchanged now for the stored refresh token; a
+        refused exchange is always refused credentials."""
+
+        if self.oauth is not None:
+            token = credentials.get("access_token", "")
+
+            if not _plain(token):
+                raise RejectedCredentials("The stored Google approval is not in the right form.")
+
+            return token
 
         values = {field: credentials.get(field, "") for field in ("client_id", "client_secret", "refresh_token")}
 

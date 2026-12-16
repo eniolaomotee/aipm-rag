@@ -108,10 +108,15 @@ class FakeGoogle:
         path, method = request.url.path.removeprefix("/calendar/v3/"), request.method
 
         if (method, path) == ("GET", "calendars/primary"):
-            return httpx.Response(200, json={"id": account["email"], "summary": account["email"], "timeZone": account["zone"]})
+            # Not covered by the calendar.events scope, as with the real Google.
+            return httpx.Response(403, json={"error": {"message": "insufficient scope " + SECRET_REPLY}})
 
         if (method, path) == ("GET", "calendars/primary/events"):
-            return httpx.Response(200, json={"items": account["events"][: int(request.url.params["maxResults"])]})
+            # An events list also carries the calendar's own name and time zone.
+            return httpx.Response(200, json={
+                "summary": account["email"], "timeZone": account["zone"],
+                "items": account["events"][: int(request.url.params["maxResults"])],
+            })
 
         if (method, path) == ("POST", "calendars/primary/events"):
             if self.read_only:
@@ -216,8 +221,9 @@ def test_checking_returns_the_calendars_name(calendar, service):
     assert check_credentials(calendar, Credentials(ALICE_GOOGLE)) == "alice@school.example"
     assert service.calls() == [
         ("POST", "oauth2.googleapis.com/token"),
-        ("GET", "www.googleapis.com/calendar/v3/calendars/primary"),
+        ("GET", "www.googleapis.com/calendar/v3/calendars/primary/events"),
     ]
+    assert service.requests[-1].url.params["maxResults"] == "1"
 
 
 def test_the_refresh_token_is_sent_only_in_the_token_request_body(calendar, service):
@@ -406,7 +412,12 @@ def test_a_calendar_without_a_usable_time_zone_creates_nothing(service, registry
 
 def test_the_setting_switches_google_calendar_on_also_in_production():
     key = base64.urlsafe_b64encode(os.urandom(32)).decode()
-    registry = from_env({"AIPM_CONNECTORS": "google_calendar", "AIPM_CONNECTOR_KEY": key, "AIPM_ENV": "production"})
+    registry = from_env({
+        "AIPM_CONNECTORS": "google_calendar", "AIPM_CONNECTOR_KEY": key, "AIPM_ENV": "production",
+        # Connected on Google's own page: this application's registration there.
+        "AIPM_GOOGLE_OAUTH_CLIENT_ID": CLIENT_ID, "AIPM_GOOGLE_OAUTH_CLIENT_SECRET": CLIENT_SECRET,
+        "AIPM_AUTH_LINK_BASE_URL": "https://assistant.example",
+    })
 
     assert registry.names == ("google_calendar",)
     assert isinstance(registry.get("google_calendar"), GoogleCalendarConnector)

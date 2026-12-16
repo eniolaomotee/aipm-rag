@@ -5,7 +5,7 @@ import { Link, navigate, ownPath, PATHS } from '../router';
 
 type CallbackClient = Pick<WorkspaceClient, 'finishConnection' | 'listConnectors' | 'listConnectorSites' | 'chooseConnectorSite'>;
 
-const TITLES: Record<string, string> = { jira: 'Jira', slack: 'Slack' };
+const TITLES: Record<string, string> = { jira: 'Jira', slack: 'Slack', google_calendar: 'Google Calendar' };
 
 /**
  * One hand-over per approval, however often this page is drawn: the code works

@@ -32,16 +32,6 @@ const HINTS: Record<string, Record<string, { placeholder?: string; help: string 
     email: { help: 'The email address of your Atlassian account.' },
     token: { help: 'An API token, not your password. Make one in your Atlassian account under Security, API tokens.' },
   },
-  google_calendar: {
-    client_id: {
-      placeholder: '….apps.googleusercontent.com',
-      help: 'The client ID of an OAuth client you made in your own Google Cloud project, with the Calendar API turned on.',
-    },
-    client_secret: { help: 'The secret of that same OAuth client.' },
-    refresh_token: {
-      help: 'A refresh token for the scope https://www.googleapis.com/auth/calendar.events, for example from the OAuth 2.0 Playground using your own client.',
-    },
-  },
   teams: {
     webhook: {
       placeholder: 'https://….logic.azure.com:443/workflows/…',
@@ -54,6 +44,7 @@ const HINTS: Record<string, Record<string, { placeholder?: string; help: string 
 const WITHDRAW: Record<string, string> = {
   jira: 'remove the app under connected apps in your Atlassian account',
   slack: "remove the app under Manage apps in your Slack workspace's settings",
+  google_calendar: 'remove its access under Third-party apps & services in your Google Account',
 };
 
 const toError = (caught: unknown) =>

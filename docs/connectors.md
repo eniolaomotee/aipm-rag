@@ -43,6 +43,8 @@ Changing the key disconnects everyone. Keep it with the other server secrets, ne
 | `AIPM_JIRA_OAUTH_CLIENT_SECRET` | none | That app's secret. Required when `jira` is on. Never commit it; it is never logged or returned. |
 | `AIPM_SLACK_OAUTH_CLIENT_ID` | none | The client ID of this application's Slack app (api.slack.com/apps, "Basic Information"). Required when `slack` is on. |
 | `AIPM_SLACK_OAUTH_CLIENT_SECRET` | none | That Slack app's client secret. Required when `slack` is on. Never commit it; it is never logged or returned. |
+| `AIPM_GOOGLE_OAUTH_CLIENT_ID` | none | The client ID of this application's OAuth client ("Web application") in Google Cloud. Required when `google_calendar` is on. |
+| `AIPM_GOOGLE_OAUTH_CLIENT_SECRET` | none | That client's secret. Required when `google_calendar` is on. Never commit it; it is never logged or returned. |
 
 With `jira` on, the server does not start unless both are set and `AIPM_AUTH_LINK_BASE_URL` (the page's address) is too: Atlassian sends the browser back to `/connectors/jira/callback` on the site that setting names (its scheme and host only: with `https://site.example/sign-in/verify` the callback is `https://site.example/connectors/jira/callback`), and that exact address must be entered as the app's callback URL. A client ID or secret with a space or a line break inside is refused at startup as not set.
 
@@ -121,13 +123,11 @@ Known limits: threads, files and reactions are not read; a message cannot be edi
 
 ## Google Calendar
 
-`AIPM_CONNECTORS=google_calendar` switches it on (`src/aipm_rag/connectors/google_calendar.py`). Each user connects their own Google account on `PUT /connectors/google_calendar/credentials` with three values from an OAuth client they made themselves, so the team needs no Google app of its own:
+`AIPM_CONNECTORS=google_calendar` switches it on (`src/aipm_rag/connectors/google_calendar.py`), with `AIPM_GOOGLE_OAUTH_CLIENT_ID` and `AIPM_GOOGLE_OAUTH_CLIENT_SECRET`. Each user connects on Google's own page, as for Jira and Slack: nothing is typed, and there is no site to choose. The server asks for one scope, `https://www.googleapis.com/auth/calendar.events`, with offline access so Google gives a refresh token. Google lets the user untick it on its page; an approval without it, or without a refresh token, is refused.
 
-| Field | What it is |
-|---|---|
-| `client_id` | The client ID of an OAuth client ("Desktop app") in the user's own Google Cloud project, with the Calendar API turned on. Ends in `.apps.googleusercontent.com`. |
-| `client_secret` | That client's secret. Stored encrypted; never shown again. |
-| `refresh_token` | A refresh token for the scope `https://www.googleapis.com/auth/calendar.events`, for example from the OAuth 2.0 Playground with "Use your own OAuth credentials" ticked. Stored encrypted; never shown again. |
+The access token lasts about an hour and is renewed before it runs out; Google keeps the same refresh token. When Google refuses to renew (the user removed the access, or changed their password), the user is no longer connected and their pending actions are cancelled. Disconnecting forgets the tokens here; the user removes the access under "Third-party apps & services" in their Google Account to withdraw it there.
+
+**Setting it up (once, by whoever runs the server):** in a Google Cloud project, turn on the Google Calendar API; set up the OAuth consent screen with the scope above; create an OAuth client of type "Web application" with the authorized redirect URI `<the site of AIPM_AUTH_LINK_BASE_URL>/connectors/google_calendar/callback`. While the consent screen is in "Testing", only the test users listed there can approve, and their refresh tokens expire after 7 days; `calendar.events` is a sensitive scope, so publishing the app for everyone needs Google's verification.
 
 | Operation | Kind | What it does |
 |---|---|---|
@@ -137,6 +137,7 @@ Known limits: threads, files and reactions are not read; a message cannot be edi
 What holds whatever Google or the model does:
 
 - **Only Google is called**, at `https://oauth2.googleapis.com/token` and `https://www.googleapis.com/calendar/v3/`. Redirects are not followed. Stored values in the wrong form are never sent. The refresh token and the client secret are sent only in the token request's body; the API gets a short-lived access token.
+- **Nothing beyond the one scope is asked of the API.** The calendar's name and time zone are read from an events list, which carries them, not from the calendar's settings, which `calendar.events` does not cover.
 - **Only the primary calendar is used**, so no calendar ID the model wrote reaches an address.
 - **Creating an event notifies nobody.** No guests, no video call, and `sendUpdates=none`. Times are in the calendar's own time zone, read from Google before creating.
 - **Dates and times are checked** when the action is proposed: a date that does not exist, such as 2026-02-30, or a time that is not `HH:MM`, is refused before the user is asked.
@@ -144,7 +145,7 @@ What holds whatever Google or the model does:
 - **Event text is data**, cut to 200 characters; summaries are written from counts and dates.
 - **A creation that stops part way** fails with the events that already exist listed in `result.partial`, so they are not created twice.
 
-Known limits: only the primary calendar; no all-day events, guests, reminders or repeating events can be created; an event cannot be changed or deleted. A refresh token of a Google Cloud project left in "Testing" expires after 7 days, so the user connects again. Tested against a fake Google: **not yet run against a real account.**
+Known limits: only the primary calendar; no all-day events, guests, reminders or repeating events can be created; an event cannot be changed or deleted. While the Google Cloud project is in "Testing", refresh tokens expire after 7 days, so users connect again. Tested against a fake Google: **not yet run against a real account.**
 
 ## Microsoft Teams
 
