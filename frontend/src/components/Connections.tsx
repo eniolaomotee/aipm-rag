@@ -32,12 +32,6 @@ const HINTS: Record<string, Record<string, { placeholder?: string; help: string 
     email: { help: 'The email address of your Atlassian account.' },
     token: { help: 'An API token, not your password. Make one in your Atlassian account under Security, API tokens.' },
   },
-  teams: {
-    webhook: {
-      placeholder: 'https://….logic.azure.com:443/workflows/…',
-      help: 'In the Teams channel, open Workflows and add "Post to a channel when a webhook request is received". Paste the whole address it gives you. Connecting only checks its form: the first message you confirm shows whether Teams accepts it.',
-    },
-  },
 };
 
 /** Where a user withdraws an approval given on the service's own page: this site cannot do it for them. */
@@ -45,6 +39,7 @@ const WITHDRAW: Record<string, string> = {
   jira: 'remove the app under connected apps in your Atlassian account',
   slack: "remove the app under Manage apps in your Slack workspace's settings",
   google_calendar: 'remove its access under Third-party apps & services in your Google Account',
+  teams: 'remove the app under App permissions in your Microsoft account (myapps.microsoft.com)',
 };
 
 const toError = (caught: unknown) =>
