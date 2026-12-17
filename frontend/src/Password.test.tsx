@@ -345,7 +345,7 @@ describe('password routes of the HTTP adapter', () => {
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const SESSION = {
     token: 'session-1',
-    expires_at: '2026-12-17T10:00:00Z',
+    expires_at: '2099-01-01T10:00:00Z',
     user: { id: 'u1', email: 'student@example.edu', name: null, role: 'student', has_password: true },
   };
 
