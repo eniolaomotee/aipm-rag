@@ -658,6 +658,12 @@ export interface WorkspaceClient extends AssistantClient {
   listAdminFeedback(options?: PageOptions & { rating?: Rating }): Promise<Page<AdminFeedback>>;
   /** How the server is doing since it started. Admins only. */
   getAdminMetrics(signal?: AbortSignal): Promise<AdminMetrics>;
+  /**
+   * The newest drafts written by the scheduled jobs, most recent first, at
+   * most 20; of one kind when one is named. Admins only. Null when the server
+   * has digests switched off, or is from before them.
+   */
+  listDigests(kind?: DigestKind, signal?: AbortSignal): Promise<Digest[] | null>;
 
   listDocuments(options?: PageOptions & { collection?: 'school' | 'general' }): Promise<Page<LibraryDocument>>;
 }
@@ -736,4 +742,19 @@ export interface PlanDraft {
   notice: string;
   /** The time the description gave, in working days as the model read it; null when it gave none. */
   target_days: number | null;
+}
+
+export const DIGEST_KINDS = ['standup', 'overdue', 'weekly', 'critical'] as const;
+export type DigestKind = (typeof DIGEST_KINDS)[number];
+
+/**
+ * A draft written by a scheduled job, for a person to review. `text` is plain
+ * text holding words copied from Jira issues: it is shown as stored, never as
+ * HTML or Markdown, and a link inside it is not made clickable.
+ */
+export interface Digest {
+  id: string;
+  kind: DigestKind;
+  text: string;
+  created_at: string;
 }

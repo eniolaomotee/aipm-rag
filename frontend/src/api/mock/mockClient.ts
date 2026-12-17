@@ -1,5 +1,6 @@
 import {
   AssistantApiError,
+  DIGEST_KINDS,
   LEAVE_WORKFLOW,
   MAX_FEEDBACK_REASON_CHARS,
   MAX_PASSWORD_CHARS,
@@ -34,6 +35,7 @@ import {
 
 import { declinedAnswer, followUpAnswer, generalAnswer, libraryDocuments, partialAnswer, sufficientAnswer } from './fixtures';
 import { computeSchedule, InvalidSchedule } from './schedule';
+import { MOCK_DIGESTS } from './digests';
 import { proposalAnswer, proposeAction, runAction, toolAskedFor, type MockActionOutcome, type MockTool } from './actions';
 import {
   hasWorkflow,
@@ -207,6 +209,8 @@ export function createMockClient(
     connected?: boolean;
     /** How Jira is connected. By Atlassian's sign-in unless told otherwise, as on the server. */
     jiraAuth?: 'oauth' | 'credentials';
+    /** False for a server with digests switched off; "empty" for one where no job has run yet. On unless told. */
+    digests?: boolean | 'empty';
     /** How many Jira sites the approved account reaches. One unless told otherwise. */
     jiraSites?: number;
     /** The other tools the server has switched on, connected by sign-in with no site step. None unless told. */
@@ -1134,6 +1138,22 @@ export function createMockClient(
 
       all.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
       return page(all, pageOptions);
+    },
+
+    async listDigests(kind, signal) {
+      await wait(delayMs / 3, signal);
+      checkAccess();
+      // Off for everyone, admin or not, before who is asking is looked at.
+      if (options.digests === false) return null;
+      requireAdmin();
+      if (kind !== undefined && !(DIGEST_KINDS as readonly string[]).includes(kind)) fail('invalid_request', 'The request was not valid.', 422);
+      const all = options.digests === 'empty' ? [] : MOCK_DIGESTS;
+      return structuredClone(
+        all
+          .filter((digest) => kind === undefined || digest.kind === kind)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))
+          .slice(0, 20),
+      );
     },
 
     async getAdminMetrics(signal): Promise<AdminMetrics> {

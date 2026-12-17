@@ -15,6 +15,8 @@ export const PATHS = {
   /** A task list scheduled into a Gantt chart. */
   schedule: '/schedule',
   admin: '/admin',
+  /** Drafts written by the scheduled jobs, for an admin to review. */
+  digests: '/digests',
   /** Setting or changing a password. */
   account: '/account',
   signIn: '/sign-in',
