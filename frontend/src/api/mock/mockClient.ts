@@ -289,8 +289,10 @@ export function createMockClient(
 
     return {
       token: newId('session'),
-      // A week from the mock's clock.
-      expires_at: new Date(clock + 7 * 24 * 3600 * 1000).toISOString().replace('.000Z', 'Z'),
+      // A week from the real time, not from the mock's fixed clock: the page
+      // drops a session whose time has passed, so a fixed date would one day
+      // sign every mock user straight out again.
+      expires_at: new Date(Math.floor(Date.now() / 1000) * 1000 + 7 * 24 * 3600 * 1000).toISOString().replace('.000Z', 'Z'),
       user: {
         id: `mock-user-${holder.id}`,
         email: holder.email,
