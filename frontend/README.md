@@ -153,6 +153,16 @@ The Account page has a **Connected tools** section, listing what `GET /connector
 
 Whatever serves the built page must answer `/connectors/jira/callback` with `index.html`, like every other path.
 
+**Slack, Google Calendar and Microsoft Teams** connect the same way, with no site step: the return page connects them at once. A refused approval (a permission left unticked on Google's or Microsoft's page) says so and connects nothing.
+
+On an action card (`ActionCard`), whatever the tool:
+
+- a `text` argument is shown as the message, word for word, with its line breaks, and never as markup;
+- `channel_name` is shown as **Channel**, before `team` and `channel`, which are labelled as IDs;
+- an entry with `date`, `start` and `minutes` in the documented form reads as one line with the end worked out, such as "Mon, 21 Dec 2026, 10:00 to 11:00 (1 hour)". No time zone is applied. In any other form the three are listed as given.
+
+In the mock only Jira is offered, as on the live server. `VITE_MOCK_TOOLS=slack,google_calendar,teams` (or `createMockClient({ tools: [...] })`) adds the others; then "Post the sprint plan to Slack", "Send the sprint plan to Teams" and "Add the sprint ceremonies to my calendar" each get a proposed action once that tool is connected.
+
 In the mock, Jira is connected by sign-in: Connect comes straight back approved. `createMockClient({ jiraAuth: 'credentials' })` gives the form, where Jira accepts any address of the form `https://<name>.atlassian.net`, any email and any token except `rejected`; `jiraSites: 2` gives a choice of sites.
 
 ## Structure
