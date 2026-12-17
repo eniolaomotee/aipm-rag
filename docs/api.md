@@ -45,6 +45,7 @@ Settings, in addition to those of [the assistant](assistant.md#ollama) and [the 
 | `AIPM_CONNECTORS` | none | **Planned.** Comma-separated connectors switched on, for example `jira`. None: no connector, and nothing below about connectors applies. See [Connectors and actions](#connectors-and-actions). |
 | `AIPM_CONNECTOR_KEY` | none | **Planned.** The key that encrypts the users' connector credentials. Required when `AIPM_CONNECTORS` names any connector; the server does not start without it. |
 | `AIPM_WORKFLOWS` | `off` | `on` switches on the [guided workflows](#guided-workflows). Off: none is offered and none can be started. Anything but `on` or `off` stops the server from starting. |
+| `AIPM_DIGEST_ACCOUNT` | none | The email address of the one account that may hand in [digest](#digests) drafts. Unset: the digest routes do not exist. Not one email address: the server does not start. |
 
 ## Contract
 
@@ -1259,7 +1260,7 @@ Deletes it permanently. Status 204. Errors: 404 `saved_schedule_not_found`, also
 
 ### Digests
 
-**Planned, not built** (issue #263). A server from before it is built answers 404 on these routes, and a page should hide the Digests entry when `GET /admin/digests` answers 404.
+**Built** (`src/aipm_rag/api_digests.py`, issue #263). A server from before it was built, or one with digests off, answers 404 on these routes, and a page should hide the Digests entry when `GET /admin/digests` answers 404.
 
 A digest is a **draft** written by a scheduled job: the Jira stand-up, the overdue list, the weekly summary, or this week's critical tasks from a saved schedule ([hermes.md](hermes.md)). The job runs outside this API, in Hermes Agent, and hands each draft to the API so that a person can read it on the site. The API stores and shows drafts; it does not write them, send them, or act on them.
 
@@ -1622,3 +1623,4 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-16 | **Corrected: the Jira callback address.** It is built from the scheme and host of `AIPM_AUTH_LINK_BASE_URL`, not from all of it: that setting names the sign-in page (`…/sign-in/verify`), and the callback page is at the top of the site. No route or shape changes. | the pull request for the callback fix |
 | 2026-12-16 | **Changed, at the owner's request: Slack, Google Calendar and Microsoft Teams are connected with the service's sign-in (OAuth 2.0), like Jira.** Planned, not built. Their `auth` becomes `"oauth"` and `fields` empty; `PUT /connectors/{name}/credentials` answers 409 `connector_uses_oauth`; credentials stored the earlier way are deleted and those users connect again. No site step: the callback connects at once, and the sites routes answer 404 `connector_not_found` for them. New server settings: `AIPM_SLACK_OAUTH_CLIENT_ID` and `_SECRET`, `AIPM_GOOGLE_OAUTH_CLIENT_ID` and `_SECRET`, `AIPM_MICROSOFT_OAUTH_CLIENT_ID` and `_SECRET`. **Teams changes operations:** it moves from a workflow address to Microsoft Graph; `post_message` now takes `team`, `channel`, `channel_name` and `text` (no `title`), its `result` is `{"key", "url"}` instead of `{"accepted": true}`, and a read `list_channels` is added. Slack's and Google Calendar's operations are unchanged. No new route or code. | the contract pull request for connector sign-in |
 | 2026-12-17 | **New, at the owner's request: digests.** Planned, not built (issue #263). The Hermes jobs move from a laptop to a server, so their drafts need a place to be read: `POST /digests` takes a draft from the one account named in `AIPM_DIGEST_ACCOUNT`, and `GET /admin/digests` shows the newest to an admin. No existing route, field or code changes. |
+| 2026-12-17 | **Built: digests.** As planned the same day. Two details made explicit: with `AIPM_DIGEST_ACCOUNT` unset the two routes are not registered at all, so they answer the ordinary 404 `not_found` of an unknown path; and a setting that is not one email address stops the server from starting. |

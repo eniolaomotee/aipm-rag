@@ -1,7 +1,11 @@
 """The deployment files agree with each other and with what the docs promise.
 They are not run here: this only keeps them from drifting."""
 
+import os
 import re
+import secrets
+import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -141,3 +145,106 @@ def test_the_page_image_uses_the_single_server_proxy_unless_told_otherwise():
 
     assert "ARG CADDYFILE=deploy/Caddyfile\n" in recipe
     assert "COPY ${CADDYFILE} /etc/caddy/Caddyfile" in recipe
+
+
+# --- Hermes Agent on a server ------------------------------------------------------
+
+HERMES_IMAGE = (DEPLOY / "Dockerfile.hermes").read_text()
+HERMES_START = DEPLOY / "hermes-start.sh"
+
+# Stands in for the `hermes` command: keeps what it was asked, one line each.
+FAKE_HERMES = """#!/usr/bin/env bash
+echo "$*" >> "$HERMES_CALLS"
+if [ "$1 $2" = "cron list" ]; then cat "$HERMES_LISTED"; fi
+if [ "$1 $2" = "cron run" ]; then
+  if [ "$3" = "weekly-critical" ]; then echo "Ran now: failed."; exit 1; fi
+  echo "Ran now: succeeded."
+fi
+exit 0
+"""
+
+
+def test_the_hermes_image_is_the_official_one_at_a_named_release_with_no_secret():
+    assert re.search(r"^FROM nousresearch/hermes-agent:v\d+\.\d+\.\d+$", HERMES_IMAGE, re.M)
+    assert 'CMD ["/opt/aipm/start.sh"]' in HERMES_IMAGE
+    assert "scripts/jira_digest.py scripts/weekly_critical_digest.py" in HERMES_IMAGE
+    assert not re.search(r"COPY .*\.env|TOKEN|PASSWORD|API_KEY", HERMES_IMAGE)
+
+
+def start_hermes(tmp_path, listed="", **settings):
+    """Run the start script with a stand-in `hermes`. -> (what it printed, the calls, the home)."""
+
+    home, tools = tmp_path / "home", tmp_path / "bin"
+    home.mkdir(), tools.mkdir()
+    fake = tools / "hermes"
+    fake.write_text(FAKE_HERMES)
+    fake.chmod(0o755)
+    (tmp_path / "listed").write_text(listed)
+    calls = tmp_path / "calls"
+    calls.write_text("")
+
+    run = subprocess.run(
+        ["bash", str(HERMES_START)], capture_output=True, text=True, timeout=30,
+        env={
+            "PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(home), "HERMES_HOME": str(home / "data"),
+            "AIPM_JOB_SCRIPTS": str(ROOT / "scripts"), "HERMES_CALLS": str(calls),
+            "HERMES_LISTED": str(tmp_path / "listed"), **settings,
+        },
+    )
+    assert run.returncode == 0, run.stderr
+
+    return run.stdout + run.stderr, calls.read_text().splitlines(), home
+
+
+def test_the_start_script_creates_four_script_jobs_that_deliver_locally_and_runs_the_gateway(tmp_path):
+    token, password = secrets.token_urlsafe(24), secrets.token_urlsafe(12)
+    said, calls, home = start_hermes(
+        tmp_path, AIPM_JIRA_TOKEN=token, AIPM_API_PASSWORD=password, AIPM_JIRA_PROJECT="DEMO",
+        HERMES_JOBS_TIMEZONE="Europe/Paris", OTHER_SECRET="not-ours",
+    )
+
+    created = [call for call in calls if call.startswith("cron create")]
+    assert len(created) == 4
+    for call in created:
+        assert "--no-agent" in call and "--deliver local" in call and "--timezone Europe/Paris" in call
+    assert {call.split("--name ")[1].split()[0] for call in created} == {
+        "jira-standup", "jira-overdue", "jira-weekly", "weekly-critical",
+    }
+    # Nothing is run unless asked, and the last thing started is the scheduler.
+    assert not any(call.startswith("cron run") for call in calls)
+    assert calls[-1] == "gateway run --no-supervise"
+
+    # The scripts are copies inside Hermes's folder: it refuses a link that leaves it.
+    scripts = home / "data" / "scripts"
+    assert sorted(path.name for path in scripts.iterdir()) == [
+        "jira_overdue.py", "jira_standup.py", "jira_weekly.py", "weekly_critical_digest.py",
+    ]
+    assert not any(path.is_symlink() for path in scripts.iterdir())
+
+    # Only this application's settings are written, for this user only, and no value is printed.
+    kept = home / ".hermes" / ".env"
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+    assert f"AIPM_JIRA_TOKEN={token}" in kept.read_text() and "OTHER_SECRET" not in kept.read_text()
+    assert token not in said and password not in said and "AIPM_JIRA_TOKEN" in said
+
+
+def test_the_start_script_runs_the_jobs_asked_for_and_says_which_failed(tmp_path):
+    said, calls, _ = start_hermes(tmp_path, AIPM_DIGEST_RUN_AT_START="standup,critical,nonsense")
+
+    assert [call for call in calls if call.startswith("cron run")] == [
+        "cron run jira-standup", "cron run weekly-critical",
+    ]
+    assert "ran jira-standup now: Ran now: succeeded" in said
+    assert "ran weekly-critical now: FAILED" in said
+    assert "unknown job, skipped" in said
+    assert calls[-1] == "gateway run --no-supervise"
+
+
+def test_the_start_script_does_not_create_a_job_that_is_already_there(tmp_path):
+    listed = "  abc123 [active]\n    Name:      jira-standup\n    Schedule:  0 9 * * 1-5\n"
+    said, calls, _ = start_hermes(tmp_path, listed=listed, AIPM_DIGEST_RUN_AT_START="all")
+
+    created = [call.split("--name ")[1].split()[0] for call in calls if call.startswith("cron create")]
+    assert sorted(created) == ["jira-overdue", "jira-weekly", "weekly-critical"]
+    assert "job jira-standup is already there" in said
+    assert len([call for call in calls if call.startswith("cron run")]) == 4

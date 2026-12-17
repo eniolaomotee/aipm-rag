@@ -28,8 +28,14 @@ password are never printed, and are sent only over https (or to this
 machine). The draft is written to `AIPM_DIGEST_OUT` when that is set, and
 always to stdout, so a scheduled run can deliver it locally.
 
+`AIPM_DIGEST_HAND_IN=on` also hands the draft to the API (`POST /digests`),
+where an admin reads it on the site. It is for a run on a server, where
+nobody can open a file. The account above must then be the one the API
+names in `AIPM_DIGEST_ACCOUNT`. The draft is still written here first.
+
 Exit codes: 0 the draft was written, 2 a setting is missing, 1 the API
-refused the call or the schedule could not be read.
+refused the call, the schedule could not be read, or the draft could not
+be handed in.
 """
 
 import json
@@ -46,6 +52,10 @@ LISBON = ZoneInfo("Europe/Lisbon")
 DRAFT_LINE = "DRAFT — a person reviews this before it is sent."
 SETTINGS = ("AIPM_API_URL", "AIPM_SAVED_SCHEDULE_ID")
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+HAND_IN_SETTING = "AIPM_DIGEST_HAND_IN"
+# The API takes at most this many characters in one digest.
+HAND_IN_MAX = 20_000
+CUT_NOTE = "\n(The rest of this draft was left out: it was too long to hand in.)\n"
 
 
 def load_hermes_env(path: Path | None = None) -> None:
@@ -211,6 +221,56 @@ def write_draft(text: str, destination: str | None) -> None:
     path.write_text(text)
 
 
+def hand_in_wanted() -> bool:
+    return setting(HAND_IN_SETTING).lower() == "on"
+
+
+def fitted(text: str) -> str:
+    """The draft as the API will take it: whole, or cut at the end of a
+    line with a note saying so."""
+
+    if len(text) <= HAND_IN_MAX:
+        return text
+
+    kept = text[: HAND_IN_MAX - len(CUT_NOTE)]
+
+    return kept[: kept.rfind("\n") + 1] + CUT_NOTE
+
+
+def hand_in(kind: str, text: str, fetch=None) -> bool:
+    """Give the draft to the API, in a session of its own that is ended
+    afterwards. False when it could not be done; what went wrong is said
+    in fixed words, with nothing of the reply, the address or the password."""
+
+    fetch = fetch or fetch_json
+    base = setting("AIPM_API_URL").rstrip("/")
+
+    if not base or not safe_address(base):
+        print("To hand the draft in, AIPM_API_URL must start with https://", file=sys.stderr)
+        return False
+
+    if not setting("AIPM_API_TOKEN") and not (setting("AIPM_API_EMAIL") and os.environ.get("AIPM_API_PASSWORD")):
+        print("To hand the draft in, set AIPM_API_EMAIL with AIPM_API_PASSWORD.", file=sys.stderr)
+        return False
+
+    token, ours = None, False
+
+    try:
+        token, ours = sign_in(base, fetch)
+        fetch(f"{base}/digests", token, "POST", {"kind": kind, "text": fitted(text)})
+    except (KeyError, TypeError, ValueError, RuntimeError, urllib.error.URLError):
+        print("The draft could not be handed to the API.", file=sys.stderr)
+        return False
+    finally:
+        if ours and token:
+            try:
+                fetch(f"{base}/auth/sessions/current", token, "DELETE")
+            except (RuntimeError, urllib.error.URLError, ValueError):
+                pass  # it expires by itself
+
+    return True
+
+
 def main(argv: list[str] | None = None, fetch=fetch_json, today: date | None = None) -> int:
     del argv  # settings come from the environment, not from arguments
     load_hermes_env()
@@ -267,6 +327,10 @@ def main(argv: list[str] | None = None, fetch=fetch_json, today: date | None = N
                 pass  # it expires by itself; the draft is what matters
 
     write_draft(text, os.environ.get("AIPM_DIGEST_OUT"))
+
+    if hand_in_wanted() and not hand_in("critical", text, fetch):
+        return 1
+
     return 0
 
 

@@ -23,13 +23,14 @@ The API needs about 560 MB of memory (measured), so a plan that allows at least 
 
 ## Services
 
-One project with three services:
+One project with three services, and a fourth for the scheduled digests:
 
 | Service | Built from | Public? |
 |---|---|---|
 | `Postgres` | Railway's database | No (a temporary public address while loading data) |
 | `api` | `deploy/Dockerfile.api` | No |
 | `web` | `deploy/Dockerfile.web` with `CADDYFILE=deploy/Caddyfile.railway` | Yes: the only public address |
+| `hermes` | `deploy/Dockerfile.hermes` | No. Hermes Agent with the four digest jobs; it calls Jira and the site's public address. See [hermes.md](hermes.md#on-a-server). |
 
 ```
 railway init --name aipm-rag
