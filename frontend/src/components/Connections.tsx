@@ -32,12 +32,6 @@ const HINTS: Record<string, Record<string, { placeholder?: string; help: string 
     email: { help: 'The email address of your Atlassian account.' },
     token: { help: 'An API token, not your password. Make one in your Atlassian account under Security, API tokens.' },
   },
-  slack: {
-    token: {
-      placeholder: 'xoxb-…',
-      help: 'The token of a Slack app installed in your workspace (api.slack.com/apps), starting with xoxb- or xoxp-. It needs the scopes channels:read, groups:read, channels:history, groups:history and chat:write.',
-    },
-  },
   google_calendar: {
     client_id: {
       placeholder: '….apps.googleusercontent.com',
@@ -54,6 +48,12 @@ const HINTS: Record<string, Record<string, { placeholder?: string; help: string 
       help: 'In the Teams channel, open Workflows and add "Post to a channel when a webhook request is received". Paste the whole address it gives you. Connecting only checks its form: the first message you confirm shows whether Teams accepts it.',
     },
   },
+};
+
+/** Where a user withdraws an approval given on the service's own page: this site cannot do it for them. */
+const WITHDRAW: Record<string, string> = {
+  jira: 'remove the app under connected apps in your Atlassian account',
+  slack: "remove the app under Manage apps in your Slack workspace's settings",
 };
 
 const toError = (caught: unknown) =>
@@ -170,7 +170,7 @@ function ConnectorRow({
       if (controller.signal.aborted) return;
       setSaid(
         oauth
-          ? `${connector.title} is disconnected: this site has forgotten its access. To withdraw the approval itself, remove the app under connected apps in your Atlassian account.`
+          ? `${connector.title} is disconnected: this site has forgotten its access. To withdraw the approval itself, ${WITHDRAW[connector.name] ?? `remove the app in your ${connector.title} account`}.`
           : `${connector.title} is disconnected. Nothing was changed in ${connector.title} itself.`,
       );
       onChange({ ...connector, connected: false, account: null, connected_at: null, site: null });

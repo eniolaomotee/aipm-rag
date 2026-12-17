@@ -77,6 +77,9 @@ class OAuthClient:
 
 
 class AtlassianOAuth:
+    # An approval can reach several Jira sites: the user chooses one.
+    has_sites = True
+
     def __init__(self, client: OAuthClient, transport: httpx.BaseTransport | None = None, clock=time.time):
         # Tests pass a fake Atlassian as `transport`; nothing else is ever given.
         self.client = client
