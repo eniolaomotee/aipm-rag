@@ -1,5 +1,8 @@
 import { createHttpClient } from './httpClient';
+import type { MockTool } from './mock/actions';
 import { createMockClient } from './mock/mockClient';
+
+const MOCK_TOOLS = ['slack', 'google_calendar', 'teams'] as const;
 import { loadSession } from '../session';
 import type { AssistantClient } from './types';
 
@@ -18,6 +21,11 @@ export function createClient(env: ImportMetaEnv = import.meta.env): AssistantCli
   if (env.VITE_API_MODE !== 'http') {
     return createMockClient({
       signedIn: loadSession() !== null,
+      // Jira alone, as on the live server, unless more are named: "slack,google_calendar,teams".
+      tools: (env.VITE_MOCK_TOOLS ?? '')
+        .split(',')
+        .map((name: string) => name.trim())
+        .filter((name: string): name is MockTool => (MOCK_TOOLS as readonly string[]).includes(name)),
       store: typeof window === 'undefined' ? undefined : window.sessionStorage,
     });
   }

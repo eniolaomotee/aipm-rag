@@ -34,7 +34,7 @@ import {
 
 import { declinedAnswer, followUpAnswer, generalAnswer, libraryDocuments, partialAnswer, sufficientAnswer } from './fixtures';
 import { computeSchedule, InvalidSchedule } from './schedule';
-import { asksForAction, proposalAnswer, proposeAction, runAction, type MockActionOutcome } from './actions';
+import { proposalAnswer, proposeAction, runAction, toolAskedFor, type MockActionOutcome, type MockTool } from './actions';
 import {
   hasWorkflow,
   isOwnQuestion,
@@ -209,6 +209,10 @@ export function createMockClient(
     jiraAuth?: 'oauth' | 'credentials';
     /** How many Jira sites the approved account reaches. One unless told otherwise. */
     jiraSites?: number;
+    /** The other tools the server has switched on, connected by sign-in with no site step. None unless told. */
+    tools?: MockTool[];
+    /** True for a user who has already connected every one of `tools`. */
+    toolsConnected?: boolean;
     /** What the connected service does when an action is confirmed. Done unless told otherwise. */
     actionOutcome?: MockActionOutcome;
     /**
@@ -368,8 +372,30 @@ export function createMockClient(
     url: at === 0 ? 'https://team.atlassian.net' : `https://team-${at + 1}.atlassian.net`,
   }));
   if (jira.auth === 'oauth' && jira.connected) jira.site = jiraSites[0] ?? null;
-  /** Approvals started and not yet handed back: state to the path to return to. */
-  const oauthStates = new Map<string, string | null>();
+  const TOOLS: Record<MockTool, { title: string; account: string }> = {
+    slack: { title: 'Slack', account: 'Ada Student in PM Course' },
+    google_calendar: { title: 'Google Calendar', account: 'ada@example.edu' },
+    teams: { title: 'Microsoft Teams', account: 'Ada Student' },
+  };
+  const toolsOn = connectorsOn && options.toolsConnected === true;
+  const tools: Connector[] = (options.tools ?? []).map((name) => ({
+    name,
+    title: TOOLS[name].title,
+    connected: toolsOn,
+    account: toolsOn ? TOOLS[name].account : null,
+    connected_at: toolsOn ? '2026-12-13T09:12:00Z' : null,
+    fields: [],
+    auth: 'oauth',
+    site: null,
+  }));
+  /** The connector of that name, as the server keeps it. */
+  function connector(name: string): Connector {
+    const found = connectorsOn ? [jira, ...tools].find((one) => one.name === name) : undefined;
+    if (!found) fail('not_found', 'No such connector.', 404);
+    return found;
+  }
+  /** Approvals started and not yet handed back: state to the connector and the path to return to. */
+  const oauthStates = new Map<string, { name: string; returnTo: string | null }>();
   let oauthSeq = 0;
   /** The user approved, and has several sites to choose from. */
   let jiraApproved = jira.connected;
@@ -666,8 +692,9 @@ export function createMockClient(
         answer = started.answer;
       } else if (asked === LEAVE_WORKFLOW || !conversation?.run) {
         if (conversation) conversation.run = null;
-        if (jira.connected && asksForAction(question)) {
-          const action = proposeAction(question, newId('action'), conversation?.id ?? null);
+        const tool = toolAskedFor(question);
+        if (tool && connectorsOn && [jira, ...tools].some((one) => one.name === tool && one.connected)) {
+          const action = proposeAction(question, newId('action'), conversation?.id ?? null, tool);
           actions.set(action.id, action);
           answer = proposalAnswer(structuredClone(action));
         } else {
@@ -905,14 +932,13 @@ export function createMockClient(
     async listConnectors(signal) {
       await wait(delayMs / 3, signal);
       checkAccess();
-      return connectorsOn ? [structuredClone(jira)] : [];
+      return connectorsOn ? structuredClone([jira, ...tools]) : [];
     },
 
     async connect(name, credentials, signal) {
       await wait(delayMs, signal);
       checkAccess();
-      if (!connectorsOn || name !== jira.name) fail('not_found', 'No such connector.', 404);
-      if (jira.auth === 'oauth') fail('connector_uses_oauth', 'This connector is connected by signing in to it.', 409);
+      if (connector(name).auth === 'oauth') fail('connector_uses_oauth', 'This connector is connected by signing in to it.', 409);
       const { site = '', email = '', token = '' } = credentials;
       if (!/^https:\/\/[a-z0-9-]+\.atlassian\.net$/i.test(site) || !/^\S+@\S+\.\S+$/.test(email) || !token || /\s/.test(token)) {
         fail('invalid_request', 'The request was not valid.', 422);
@@ -929,12 +955,12 @@ export function createMockClient(
     async disconnect(name, signal) {
       await wait(delayMs / 3, signal);
       checkAccess();
-      if (!connectorsOn || name !== jira.name) fail('not_found', 'No such connector.', 404);
-      jira.connected = false;
-      jira.account = null;
-      jira.connected_at = null;
-      jira.site = null;
-      jiraApproved = false;
+      const one = connector(name);
+      one.connected = false;
+      one.account = null;
+      one.connected_at = null;
+      one.site = null;
+      if (one === jira) jiraApproved = false;
       // The user's pending actions on it are cancelled.
       for (const [id, waiting] of actions) {
         if (waiting.connector === name && waiting.status === 'pending') actions.set(id, { ...waiting, status: 'cancelled' });
@@ -944,17 +970,16 @@ export function createMockClient(
     async startConnection(name, returnTo, signal) {
       await wait(delayMs / 3, signal);
       checkAccess();
-      if (!connectorsOn || name !== jira.name) fail('not_found', 'No such connector.', 404);
-      if (jira.auth !== 'oauth') fail('connector_uses_credentials', 'This connector is connected with typed details.', 409);
+      if (connector(name).auth !== 'oauth') fail('connector_uses_credentials', 'This connector is connected with typed details.', 409);
       if (returnTo !== undefined && (!returnTo.startsWith('/') || returnTo.includes('//') || returnTo.length > 200)) {
         fail('invalid_request', 'The request was not valid.', 422);
       }
       if (++connectTries > 10) fail('rate_limited', 'Too many attempts. Try again later.', 429);
       const state = `mock-state-${++oauthSeq}`;
-      oauthStates.set(state, returnTo ?? null);
+      oauthStates.set(state, { name, returnTo: returnTo ?? null });
       // No Atlassian here: the mock sends the browser straight back, approved.
       return {
-        authorize_url: `/connectors/${jira.name}/callback?code=${MOCK_OAUTH_CODE}&state=${state}`,
+        authorize_url: `/connectors/${name}/callback?code=${MOCK_OAUTH_CODE}&state=${state}`,
         expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
       };
     },
@@ -962,10 +987,19 @@ export function createMockClient(
     async finishConnection(name, code, state, signal) {
       await wait(delayMs, signal);
       checkAccess();
-      if (!connectorsOn || name !== jira.name) fail('not_found', 'No such connector.', 404);
-      if (!oauthStates.has(state)) fail('oauth_state_invalid', 'This approval is unknown, expired or already used.', 422);
-      const returnTo = oauthStates.get(state) ?? null;
+      const one = connector(name);
+      const started = oauthStates.get(state);
+      if (!started || started.name !== name) fail('oauth_state_invalid', 'This approval is unknown, expired or already used.', 422);
+      const returnTo = started.returnTo;
       oauthStates.delete(state);
+      if (one !== jira) {
+        // No site step: a refused code (a permission left out, say) stores nothing; otherwise it is connected at once.
+        if (code !== MOCK_OAUTH_CODE) fail('connector_rejected_credentials', 'The service refused the credentials.', 422);
+        one.connected = true;
+        one.account = TOOLS[name as MockTool].account;
+        one.connected_at = now();
+        return { connector: structuredClone(one), return_to: returnTo };
+      }
       if (code !== MOCK_OAUTH_CODE || jiraSites.length === 0) {
         fail('connector_rejected_credentials', 'The service refused the credentials.', 422);
       }
@@ -985,7 +1019,8 @@ export function createMockClient(
     async listConnectorSites(name, signal) {
       await wait(delayMs / 3, signal);
       checkAccess();
-      if (!connectorsOn || name !== jira.name) fail('not_found', 'No such connector.', 404);
+      // Only Jira has sites to choose from; for the others there is no such route.
+      if (connector(name) !== jira) fail('not_found', 'No such connector.', 404);
       if (!jiraApproved) fail('connector_not_connected', 'Access has not been approved.', 409);
       return structuredClone(jiraSites);
     },
@@ -993,7 +1028,8 @@ export function createMockClient(
     async chooseConnectorSite(name, id, signal) {
       await wait(delayMs / 3, signal);
       checkAccess();
-      if (!connectorsOn || name !== jira.name) fail('not_found', 'No such connector.', 404);
+      // Only Jira has sites to choose from; for the others there is no such route.
+      if (connector(name) !== jira) fail('not_found', 'No such connector.', 404);
       if (!jiraApproved) fail('connector_not_connected', 'Access has not been approved.', 409);
       const site = jiraSites.find((one) => one.id === id);
       if (!site) fail('invalid_request', 'The request was not valid.', 422);
