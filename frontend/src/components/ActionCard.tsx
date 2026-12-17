@@ -25,7 +25,43 @@ const words = (key: string) => {
 interface Item {
   title: string;
   kind: string | null;
+  /** When it happens, for a calendar event: "Mon 21 Dec 2026, 10:00 to 11:00 (1 hour)". */
+  when: string | null;
   note: string | null;
+}
+
+/** Names for arguments whose own names would not tell a reader what they are. */
+function label(key: string, details: Record<string, unknown>): string {
+  if (key === 'channel_name') return 'Channel';
+  // An ID beside a name is shown as an ID; alone, it is all there is to name the channel.
+  if (key === 'channel') return typeof details.channel_name === 'string' ? 'Channel ID' : 'Channel';
+  if (key === 'team') return 'Team ID';
+  return words(key);
+}
+
+const DAY = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+function span(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return [hours ? plural(hours, 'hour', 'hours') : '', rest ? plural(rest, 'minute', 'minutes') : ''].filter(Boolean).join(' ');
+}
+
+/**
+ * A calendar event's date, start and length as one line, with the end worked
+ * out. No time zone is applied: the times are the calendar's own. Null when
+ * the three are not in the form the server documents, so they are shown as given.
+ */
+export function eventWhen(date: unknown, start: unknown, minutes: unknown): string | null {
+  if (typeof date !== 'string' || typeof start !== 'string' || typeof minutes !== 'number') return null;
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
+  const clockTime = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(start);
+  if (Number.isNaN(day) || !clockTime || !Number.isInteger(minutes) || minutes <= 0) return null;
+
+  const ends = Number(clockTime[1]) * 60 + Number(clockTime[2]) + minutes;
+  const two = (n: number) => String(n).padStart(2, '0');
+  const end = `${two(Math.floor(ends / 60) % 24)}:${two(ends % 60)}${ends >= 24 * 60 ? ' the next day' : ''}`;
+  return `${DAY.format(day)}, ${start} to ${end} (${span(minutes)})`;
 }
 
 /**
@@ -33,21 +69,38 @@ interface Item {
  * and the list (the issues to create) one to a line. Nothing is left out, so
  * what is confirmed is what was shown.
  */
-function readDetails(details: Record<string, unknown>): { facts: Array<[string, string]>; items: Item[] } {
+function readDetails(details: Record<string, unknown>): {
+  facts: Array<[string, string]>;
+  items: Item[];
+  message: string | null;
+  events: boolean;
+} {
   const facts: Array<[string, string]> = [];
   const items: Item[] = [];
+  // The text of a message to post is read as a message, whole, not as one fact among others.
+  const message = typeof details.text === 'string' && details.text ? details.text : null;
+  let events = false;
 
-  for (const [key, value] of Object.entries(details)) {
+  // The channel's name before its IDs, whatever order the server sent them in.
+  const entries = Object.entries(details).sort(([a], [b]) => Number(b === 'channel_name') - Number(a === 'channel_name'));
+
+  for (const [key, value] of entries) {
+    if (key === 'text' && message !== null) continue;
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-      facts.push([words(key), String(value)]);
+      facts.push([label(key, details), String(value)]);
     } else if (Array.isArray(value)) {
       for (const entry of value) {
         if (!isRecord(entry)) {
-          items.push({ title: typeof entry === 'string' ? entry : JSON.stringify(entry), kind: null, note: null });
+          items.push({ title: typeof entry === 'string' ? entry : JSON.stringify(entry), kind: null, when: null, note: null });
           continue;
         }
-        const { summary, title, name, type, description, ...rest } = entry;
+        const { summary, title, name, type, description, ...all } = entry;
         const heading = [summary, title, name].find((candidate) => typeof candidate === 'string' && candidate.trim());
+        // A calendar event: its date, start and length read as one line. Otherwise they are listed as given.
+        const when = eventWhen(all.date, all.start, all.minutes);
+        const { date: _date, start: _start, minutes: _minutes, ...others } = all;
+        const rest = when ? others : all;
+        if (when) events = true;
         const more = Object.entries(rest)
           .filter(([, extra]) => extra !== null && extra !== '')
           .map(([extraKey, extra]) => `${words(extraKey)}: ${typeof extra === 'string' ? extra : JSON.stringify(extra)}`);
@@ -55,6 +108,7 @@ function readDetails(details: Record<string, unknown>): { facts: Array<[string, 
         items.push({
           title: typeof heading === 'string' ? heading : JSON.stringify(entry),
           kind: typeof type === 'string' && type ? type : null,
+          when,
           note: note || null,
         });
       }
@@ -62,7 +116,7 @@ function readDetails(details: Record<string, unknown>): { facts: Array<[string, 
       facts.push([words(key), JSON.stringify(value)]);
     }
   }
-  return { facts, items };
+  return { facts, items, message, events };
 }
 
 interface Made {
@@ -179,7 +233,7 @@ export function ActionCard({ action: proposed, client }: { action: ConnectorActi
     }
   }
 
-  const { facts, items } = readDetails(action.details);
+  const { facts, items, message, events } = readDetails(action.details);
   const result = action.result ?? {};
   const failedCode = typeof result.code === 'string' ? result.code : null;
 
@@ -203,16 +257,29 @@ export function ActionCard({ action: proposed, client }: { action: ConnectorActi
         </dl>
       )}
 
+      {message !== null && (
+        <figure className="action__message">
+          <figcaption>The message, word for word</figcaption>
+          <blockquote>{message}</blockquote>
+          {pending && <p className="action__hint">It is posted as plain text under your name, so nothing in it becomes a mention or a link.</p>}
+        </figure>
+      )}
+
       {items.length > 0 && (
         <ol className="action__items" aria-label="What will be sent">
           {items.map((item, index) => (
             <li key={index}>
               {item.kind && <span className="action__kind">{item.kind}</span>}
               <span className="action__title">{item.title}</span>
+              {item.when && <span className="action__when">{item.when}</span>}
               {item.note && <span className="action__note">{item.note}</span>}
             </li>
           ))}
         </ol>
+      )}
+
+      {events && pending && (
+        <p className="action__hint">Times are in your calendar’s own time zone. No guests are added and nobody is notified.</p>
       )}
 
       {pending && (

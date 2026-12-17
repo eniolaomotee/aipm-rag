@@ -4597,3 +4597,35 @@ p.plan__problems {
   color: var(--ink-soft);
   font-size: var(--text-sm);
 }
+
+/* --- Action card: a message to post, and when a calendar event happens ------------------ */
+
+.action__message {
+  margin: 0;
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.action__message figcaption {
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+}
+
+.action__message blockquote {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--paper);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.action__when {
+  grid-column: 2 / -1;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
