@@ -27,8 +27,13 @@ script was started under (`jira_standup.py`, `jira_overdue.py`,
 `jira_weekly.py`), so a scheduler that cannot pass arguments can use three
 links to this one file.
 
+`AIPM_DIGEST_HAND_IN=on` also hands the draft to the API (`POST /digests`),
+signing in with `AIPM_API_URL`, `AIPM_API_EMAIL` and `AIPM_API_PASSWORD`, so
+an admin can read it on the site. It is for a run on a server, where nobody
+can open a file. Only the draft goes to the API: the Jira token never does.
+
 Exit codes: 0 the draft was written, 2 a setting is missing or wrong, 1
-Jira could not be read.
+Jira could not be read or the draft could not be handed in.
 """
 
 import base64
@@ -43,9 +48,13 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 try:  # as `python -m scripts.jira_digest`
-    from scripts.weekly_critical_digest import DRAFT_LINE, load_hermes_env, setting, week_containing, zone
+    from scripts.weekly_critical_digest import (
+        DRAFT_LINE, hand_in, hand_in_wanted, load_hermes_env, setting, week_containing, zone,
+    )
 except ModuleNotFoundError:  # started as a file, through a link
-    from weekly_critical_digest import DRAFT_LINE, load_hermes_env, setting, week_containing, zone
+    from weekly_critical_digest import (
+        DRAFT_LINE, hand_in, hand_in_wanted, load_hermes_env, setting, week_containing, zone,
+    )
 
 SETTINGS = ("AIPM_JIRA_SITE", "AIPM_JIRA_EMAIL", "AIPM_JIRA_TOKEN", "AIPM_JIRA_PROJECT")
 KINDS = {"standup": "standup.md", "overdue": "reminders.md", "weekly": "weekly.md"}
@@ -318,7 +327,8 @@ def kind_of(argv: list[str], started_as: str) -> str | None:
     return named.lower() if named.lower() in KINDS else None
 
 
-def main(argv: list[str] | None = None, call=search, today: date | None = None, started_as: str | None = None) -> int:
+def main(argv: list[str] | None = None, call=search, today: date | None = None, started_as: str | None = None,
+         fetch=None) -> int:
     load_hermes_env()
     kind = kind_of(sys.argv[1:] if argv is None else argv, sys.argv[0] if started_as is None else started_as)
 
@@ -358,6 +368,9 @@ def main(argv: list[str] | None = None, call=search, today: date | None = None, 
         path = Path(folder).expanduser() / KINDS[kind]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+
+    if hand_in_wanted() and not hand_in(kind, text, fetch):
+        return 1
 
     return 0
 

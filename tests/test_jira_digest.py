@@ -58,7 +58,7 @@ def settings(monkeypatch, tmp_path):
     """A home with no ~/.hermes/.env, and made-up credentials."""
 
     monkeypatch.setenv("HOME", str(tmp_path))
-    for name in ("AIPM_DIGEST_KIND", "AIPM_DIGEST_DIR", "AIPM_DIGEST_TIMEZONE"):
+    for name in ("AIPM_DIGEST_KIND", "AIPM_DIGEST_DIR", "AIPM_DIGEST_TIMEZONE", "AIPM_DIGEST_HAND_IN"):
         monkeypatch.delenv(name, raising=False)
 
     values = {
@@ -384,3 +384,56 @@ def test_the_job_file_creates_script_jobs_that_deliver_locally():
     assert "--no-agent" in text and "--deliver local" in text
     for word in ("TOKEN=", "PASSWORD=", "atlassian.net"):
         assert word not in text
+
+
+# --- Handing the draft to the API ---------------------------------------------------------
+
+def api(monkeypatch, fail=False):
+    """Settings for handing in, and a stand-in for the API that keeps its calls."""
+
+    password = secrets.token_urlsafe(12)
+    seen = []
+
+    def fetch(url, token, method, body=None):
+        seen.append((url.removeprefix("https://api.example"), token, method, body))
+        if fail and url.endswith("/digests"):
+            raise RuntimeError(f"POST {url} answered 403. This account may not do this.")
+        return {"token": "session-token"} if url.endswith("/auth/password-sessions") else {}
+
+    for name, value in {"AIPM_DIGEST_HAND_IN": "on", "AIPM_API_URL": "https://api.example",
+                        "AIPM_API_EMAIL": "job@example.edu", "AIPM_API_PASSWORD": password}.items():
+        monkeypatch.setenv(name, value)
+
+    return fetch, seen, password
+
+
+def test_the_draft_is_not_handed_in_unless_asked(capsys):
+    def no_call(*_args, **_kwargs):
+        raise AssertionError("no call to the API")
+
+    assert main(["standup"], call=one_page, today=TUESDAY, fetch=no_call) == 0
+
+
+def test_when_asked_the_draft_goes_to_the_api_and_the_jira_token_does_not(settings, monkeypatch, capsys):
+    fetch, seen, password = api(monkeypatch)
+
+    assert main(["overdue"], call=one_page, today=TUESDAY, fetch=fetch) == 0
+
+    out = capsys.readouterr()
+    assert [(path, method) for path, _, method, _ in seen] == [
+        ("/auth/password-sessions", "POST"), ("/digests", "POST"), ("/auth/sessions/current", "DELETE"),
+    ]
+    assert seen[1][3] == {"kind": "overdue", "text": out.out}
+    sent = repr(seen)
+    assert settings["AIPM_JIRA_TOKEN"] not in sent and "robot@example.edu" not in sent
+    assert password not in out.out + out.err
+
+
+def test_a_refused_hand_in_fails_the_run_with_fixed_words(settings, monkeypatch, capsys):
+    fetch, _, password = api(monkeypatch, fail=True)
+
+    assert main(["weekly"], call=one_page, today=TUESDAY, fetch=fetch) == 1
+
+    out = capsys.readouterr()
+    assert out.out.startswith("DRAFT — a person reviews this before it is sent.")
+    assert out.err.strip() == "The draft could not be handed to the API."

@@ -67,6 +67,8 @@ from aipm_rag.api_connectors import (
 from aipm_rag.connector_answer import ConnectorTurnFailed, connector_turn
 from aipm_rag.api_connectors import register as register_connectors
 from aipm_rag.api_conversations import register as register_conversations
+from aipm_rag.api_digests import DigestConfigurationError, account_from_env as digest_account_from_env
+from aipm_rag.api_digests import register as register_digests
 from aipm_rag.api_saved_schedules import register as register_saved_schedules
 from aipm_rag.draft_plan import DraftFailed, draft as draft_plan, parse_request as parse_draft_request
 from aipm_rag.saved_schedule_store import MAX_SAVED_SCHEDULES, SavedScheduleLimit, SavedScheduleNotFound
@@ -592,6 +594,7 @@ def create_app(
     email: EmailSender | None = None,
     connectors: ConnectorSetup | None = None,
     workflows: bool | None = None,
+    digest_account: str | None = None,
 ) -> FastAPI:
     """The API as an ASGI application.
 
@@ -624,6 +627,10 @@ def create_app(
                  credentials. By default from `AIPM_CONNECTORS` and
                  `AIPM_CONNECTOR_KEY`; none unless set, and the server does
                  not start if they are invalid.
+    digest_account: the address of the one account that may hand in digest
+                 drafts (`aipm_rag.api_digests`). By default from
+                 `AIPM_DIGEST_ACCOUNT`; "" or unset means the digest routes
+                 do not exist.
     """
 
     settings = _generation_settings(config)
@@ -672,6 +679,14 @@ def create_app(
         try:
             workflows = workflows_enabled()
         except WorkflowConfigurationError as error:
+            raise AssistantConfigurationError(str(error)) from error
+
+    # The one account that may hand in digest drafts; none means the digest
+    # routes do not exist. Tests pass "" for off, or an address.
+    if digest_account is None:
+        try:
+            digest_account = digest_account_from_env()
+        except DigestConfigurationError as error:
             raise AssistantConfigurationError(str(error)) from error
 
     if connectors.on:
@@ -1442,6 +1457,10 @@ def create_app(
         return body
 
     register_saved_schedules(app)
+
+    if digest_account:
+        register_digests(app, digest_account)
+
     register_feedback(app)
     register_library(app)
     shared = shared_state()

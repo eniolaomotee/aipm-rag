@@ -1,0 +1,15 @@
+# Hermes Agent with this repository's four digest jobs (docs/hermes.md).
+# Build from the repository root:  docker build -f deploy/Dockerfile.hermes -t aipm-hermes .
+#
+# The official image, at a named release. It runs as the user `hermes`
+# (uid 10000) and keeps its state in /opt/data. Nothing here adds a model, a
+# messaging platform or a secret: settings come from the environment.
+FROM nousresearch/hermes-agent:v1.0.6
+
+USER root
+COPY scripts/jira_digest.py scripts/weekly_critical_digest.py /opt/aipm/scripts/
+COPY deploy/hermes-start.sh /opt/aipm/start.sh
+RUN chmod 755 /opt/aipm/start.sh && chmod 644 /opt/aipm/scripts/*.py
+
+# The image's own entrypoint drops to the user `hermes` and then runs this.
+CMD ["/opt/aipm/start.sh"]

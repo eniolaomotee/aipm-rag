@@ -92,7 +92,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE
        invites, sign_in_links, sessions, passwords, answer_cache,
        queue_tickets, limit_events,
        connector_credentials, connector_actions, saved_schedules,
-       connector_oauth_states TO aipm_app;
+       connector_oauth_states, digests TO aipm_app;
 
 -- Read only: the API checks that the database has been migrated.
 GRANT SELECT ON alembic_version TO aipm_app;

@@ -4,6 +4,49 @@ Hermes is a separate local agent. It does not run inside this API and it is not 
 
 Checked on 15 December 2026, on an Apple M2 with 16 GB of RAM: Hermes Agent v1.0.4, Ollama 0.40.22, model `qwen3.5:4b`, context 64000. A one-shot prompt answered `pong` from that local model. The gateway log said `No messaging platforms enabled` and `Channel directory built: 0 target(s)`.
 
+## On a server
+
+The jobs can run without anyone's laptop: `deploy/Dockerfile.hermes` is the official Hermes Agent image (`nousresearch/hermes-agent`, a named release) with this repository's job scripts and one start script, `deploy/hermes-start.sh`. On Railway it is the service `hermes`, built from this repository like the API. The rest of this page, from "What you need" on, is for a laptop.
+
+What the start script does, each time the container starts:
+
+1. Copies the job scripts into Hermes's own scripts folder. Hermes refuses a script that is a link to somewhere else.
+2. Writes the container's `AIPM_*` settings to `~/.hermes/.env`, readable by that user only. That is the one place the scripts read settings from, and Hermes gives a job a cleaned environment.
+3. Creates the four jobs below, with the times taken in `HERMES_JOBS_TIMEZONE`.
+4. Runs once, straight away, the jobs named in `AIPM_DIGEST_RUN_AT_START` (`standup`, `overdue`, `weekly`, `critical`, comma-separated, or `all`). Restarting the service is therefore how to get fresh drafts without waiting for the clock.
+5. Runs the Hermes gateway, which is the scheduler.
+
+No model is configured and none is used: every job is a script (`--no-agent`). No messaging platform is configured: every job delivers locally. The container keeps nothing between restarts; the jobs are created again each time.
+
+**The drafts go to the site.** On a server nobody can open Hermes's output folder, so each job also hands its draft to the API (`POST /digests`, [api.md](api.md#digests)) and an admin reads it on the Digests page. Settings of the `hermes` service:
+
+```
+# Hand each draft to the API, as this account
+AIPM_DIGEST_HAND_IN=on
+AIPM_API_URL=https://the-site/api
+AIPM_API_EMAIL=the-job's-account
+AIPM_API_PASSWORD=its-password
+
+# The Jira digests (a read-only token)
+AIPM_JIRA_SITE=https://your-team.atlassian.net
+AIPM_JIRA_EMAIL=the-atlassian-account
+AIPM_JIRA_TOKEN=its-api-token
+AIPM_JIRA_PROJECT=DEMO
+
+# This week's critical tasks: a schedule saved by the job's account
+AIPM_SAVED_SCHEDULE_ID=the-uuid-of-the-saved-schedule
+
+# Times
+HERMES_JOBS_TIMEZONE=Europe/Paris
+AIPM_DIGEST_TIMEZONE=Europe/Paris
+```
+
+And one setting of the API service: `AIPM_DIGEST_ACCOUNT`, the same address as `AIPM_API_EMAIL`. Without it the API has no digest routes.
+
+The job's account is an ordinary account made for the job, with a password of its own. It is not an admin: it can hand drafts in and cannot read them back, and an admin can read them and cannot hand one in. The Jira token and the account's password are held by the `hermes` service only; the API service never sees the Jira token.
+
+**Checked on 17 December 2026, on Railway:** the official image `v1.0.6` starts with no model and no messaging platform; a script job created with the flags above ran when asked (`hermes cron run`) and again unprompted on its schedule; the script ran as the user `hermes` under Hermes's own Python 3.14.
+
 ## What you need
 
 Ollama already installed, and a model that can call tools. Hermes refuses a context below 64000 tokens. On a 16 GB machine `qwen3.5:4b` fits (about 4 GB) and supports tools. A larger tool-capable model is fine on a machine with the RAM for it. The `gemma4:e2b-it-qat` used to evaluate this repository's answers is a different model, for the assistant, not for Hermes.
@@ -102,7 +145,7 @@ Four jobs, all scripts in `scripts/`. None uses the model (`--no-agent`), none s
 | `jira-weekly` | 16:00 on Friday | `jira_digest.py weekly` | Jira | `weekly.md` |
 | `weekly-critical` | 16:00 on Friday | `weekly_critical_digest.py` | This API | the job's output, or `AIPM_DIGEST_OUT` |
 
-Create them, from the repository, once the settings below are in place:
+On a laptop, create them from the repository once the settings below are in place (on a server the start script does it):
 
 ```
 bash scripts/hermes_jobs.sh
