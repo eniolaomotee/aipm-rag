@@ -377,7 +377,7 @@ describe('sign-in routes of the HTTP adapter', () => {
   type Call = [string, RequestInit];
   const SESSION = {
     token: 'session-1',
-    expires_at: '2026-12-17T10:00:00Z',
+    expires_at: '2099-01-01T10:00:00Z',
     user: {
       id: 'u1',
       email: 'student@example.edu',
