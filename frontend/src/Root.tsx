@@ -14,8 +14,11 @@ import { AccountPage } from './pages/AccountPage';
 import { RESET_FLAG, SignInPage } from './pages/SignInPage';
 import { Link, navigate, PATHS, usePath, connectorCallbackName } from './router';
 import { ConnectorCallbackPage } from './pages/ConnectorCallbackPage';
+import { DigestsPage } from './pages/DigestsPage';
 
 const ADMIN: NavItem = { to: PATHS.admin, label: 'Admin', icon: 'admin' };
+/** Drafts from the scheduled jobs: for admins, and only on a server that keeps them. */
+const DIGESTS: NavItem = { to: PATHS.digests, label: 'Digests', icon: 'mail' };
 /** The documents the assistant answers from: for admins, not for students. */
 const LIBRARY: NavItem = { to: PATHS.library, label: 'Library', icon: 'library' };
 /** How many recent conversations the side panel lists. */
@@ -58,6 +61,24 @@ export function Root({ client }: { client: AssistantClient }) {
   const [ask, setAsk] = useState<{ key: number; resume?: ConversationDetail; send?: string }>({ key: 0 });
   const [activeId, setActiveId] = useState<string | null>(null);
   const [recentStamp, setRecentStamp] = useState(0);
+
+  // Whether this server keeps digests, asked once an admin is signed in. Until
+  // it says so, and whenever it cannot say, the Digests page is not offered.
+  const [digestsOn, setDigestsOn] = useState(false);
+  const isAdmin = 'user' in state && state.user?.role === 'admin';
+  useEffect(() => {
+    const asked = session.client;
+    if (!isAdmin || !isWorkspace(asked) || typeof asked.listDigests !== 'function') {
+      setDigestsOn(false);
+      return;
+    }
+    const stop = new AbortController();
+    asked
+      .listDigests(undefined, stop.signal)
+      .then((digests) => !stop.signal.aborted && setDigestsOn(digests !== null))
+      .catch(() => !stop.signal.aborted && setDigestsOn(false));
+    return () => stop.abort();
+  }, [session.client, isAdmin]);
   const onConversation = useCallback((id: string | null) => {
     setActiveId(id);
     setRecentStamp((stamp) => stamp + 1);
@@ -159,7 +180,7 @@ export function Root({ client }: { client: AssistantClient }) {
   const admin = workspace !== null && state.user?.role === 'admin';
   // Only a backend that says whether a password is set has passwords to set.
   const passwords = workspace !== null && state.user?.has_password != null;
-  const pages = workspace ? [ASK, ...STORED, ...(admin ? [LIBRARY, ADMIN] : []), ...(passwords ? [ACCOUNT] : [])] : [ASK];
+  const pages = workspace ? [ASK, ...STORED, ...(admin ? [LIBRARY, ...(digestsOn ? [DIGESTS] : []), ADMIN] : []), ...(passwords ? [ACCOUNT] : [])] : [ASK];
 
   const account = (
     <AccountBar
@@ -184,6 +205,8 @@ export function Root({ client }: { client: AssistantClient }) {
         ? 'library'
         : workspace && path === PATHS.schedule
           ? 'schedule'
+        : admin && digestsOn && path === PATHS.digests
+          ? 'digests'
         : admin && path === PATHS.admin
           ? 'admin'
           : passwords && path === PATHS.account
@@ -241,6 +264,12 @@ export function Root({ client }: { client: AssistantClient }) {
               navigate(PATHS.ask);
             }}
           />
+        </PageFrame>
+      )}
+
+      {workspace && page === 'digests' && (
+        <PageFrame account={account}>
+          <DigestsPage client={workspace} />
         </PageFrame>
       )}
 

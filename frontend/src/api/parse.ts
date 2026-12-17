@@ -7,6 +7,8 @@ import {
   type ConnectionResult,
   type ConnectionStart,
   type Connector,
+  DIGEST_KINDS,
+  type Digest,
   type ConnectorSite,
   type ConnectorAction,
   type ConnectorRead,
@@ -700,4 +702,14 @@ export function parsePlanDraft(body: unknown): PlanDraft {
     // Absent from a server that does not report it; anything but a whole number of days is no target.
     target_days: wholeNumber(body.target_days, 1) ? body.target_days : null,
   };
+}
+
+export function parseDigests(body: unknown): Digest[] {
+  if (!isRecord(body) || !Array.isArray(body.digests)) fail('digests must be a list');
+  return body.digests.map((digest) => {
+    if (!isRecord(digest)) fail('a digest is not an object');
+    const kind = text(digest, 'kind');
+    if (!(DIGEST_KINDS as readonly string[]).includes(kind)) fail('a digest has an unknown kind');
+    return { id: text(digest, 'id'), kind: kind as Digest['kind'], text: text(digest, 'text'), created_at: text(digest, 'created_at') };
+  });
 }

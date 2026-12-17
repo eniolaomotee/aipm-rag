@@ -132,6 +132,17 @@ The answer carries the action as it was proposed, so the card always asks `GET /
 
 The mock proposes an action for any question that asks to create something in Jira (`src/api/mock/actions.ts`); nothing leaves the browser.
 
+### Digests
+
+An admin on a server that keeps digests gets a **Digests** page (`/digests`, `DigestsPage`): the drafts written by the scheduled jobs (`GET /admin/digests`), for a person to review.
+
+- The page is offered only when an admin is signed in and `GET /admin/digests` answers. A 404 (digests off, or an older server) or a failure hides it; a student is never asked about.
+- One kind at a time: Stand-up, Overdue and due soon, Weekly summary, This week's critical tasks. The newest of the kind is open; earlier ones are listed by time.
+- The text is shown as stored, in a `pre` with line breaks kept. It is never read as HTML or Markdown and nothing in it becomes a link: it holds words copied from Jira issues written by other people.
+- Nothing on the page sends or changes anything, and the page never calls `POST /digests`.
+
+In the mock, an admin (`admin@example.edu`) sees drafts of all four kinds; `createMockClient({ digests: false })` is a server without them and `digests: 'empty'` one where no job has run.
+
 ### Connecting a tool
 
 The Account page has a **Connected tools** section, listing what `GET /connectors` returns; it is absent when the server lists none. Each tool shows whether it is connected and as whom, with **Connect** (or **Change details**) and **Disconnect**.

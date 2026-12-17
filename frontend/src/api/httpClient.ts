@@ -9,6 +9,7 @@ import {
   parseConnectionResult,
   parseConnectionStart,
   parseConnector,
+  parseDigests,
   parseSites,
   parseConnectors,
   parseAnswer,
@@ -90,6 +91,8 @@ export const ROUTES = {
   feedback: (messageId: string) => `/messages/${encodeURIComponent(messageId)}/feedback`,
   adminFeedback: '/admin/feedback',
   adminMetrics: '/admin/metrics',
+  /** Drafts written by the scheduled jobs. Absent (404) when digests are off, or on a server from before them. */
+  adminDigests: '/admin/digests',
   documents: '/documents',
 };
 
@@ -762,6 +765,14 @@ export function createHttpClient(options: HttpClientOptions = {}): WorkspaceClie
     },
 
     getAdminMetrics: (signal) => call('GET', ROUTES.adminMetrics, parseAdminMetrics, { signal }),
+    async listDigests(kind, signal) {
+      try {
+        return await call('GET', kind ? `${ROUTES.adminDigests}?kind=${encodeURIComponent(kind)}` : ROUTES.adminDigests, parseDigests, { signal });
+      } catch (error) {
+        if (error instanceof AssistantApiError && (error.status === 404 || error.status === 405)) return null;
+        throw error;
+      }
+    },
 
     async listDocuments(page = {}) {
       const path = ROUTES.documents + pageQuery(page, { collection: page.collection });
