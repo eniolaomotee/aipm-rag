@@ -857,9 +857,26 @@ Errors: 404 `action_not_found`; 409 `action_not_pending`; `storage_unavailable`;
 
 #### Slack, Google Calendar and Microsoft Teams
 
-**Planned, not built.** Each is switched on by naming it in `AIPM_CONNECTORS` (`slack`, `google_calendar`, `teams`), like `jira`. They add no route, field, status or code: they are used through the routes above, and every write below is a [proposed action](#action) that runs only when the user confirms it. Each lists its `fields`, the rules checked before the service is called (422 `invalid_request` when broken, and no request is made), what `account` shows, and its operations. For each write, `details` is exactly the arguments shown here. All three have `auth` `"credentials"` (the user types the `fields`) and `site` null; signing in with the service's own page, as planned for Jira, is not part of this change.
+**Built with typed credentials (#243, #251, #245); planned: connected with the service's sign-in.** Each is switched on by naming it in `AIPM_CONNECTORS` (`slack`, `google_calendar`, `teams`), like `jira`, and every write below is a [proposed action](#action) that runs only when the user confirms it. For each write, `details` is exactly the arguments shown here.
 
-**Slack** (`slack`). Fields: `token` (a Slack app token, secret). It must start with `xoxb-` or `xoxp-` and hold only letters, digits and hyphens. The server calls only `https://slack.com/api/`, and does not follow a redirect. Connecting checks the token with one read (`auth.test`); `account` is `"<user> in <workspace>"`.
+**All three are connected like Jira, on the service's own page** ([Connecting with the service's sign-in](#connecting-with-the-services-sign-in)): `auth` is `"oauth"`, `fields` is empty, `PUT /connectors/{name}/credentials` answers 409 `connector_uses_oauth`, and nothing secret is typed into the page. Credentials stored the earlier way (a pasted token, a refresh token, a workflow address) are deleted when this is built, and the pending actions that would have used them are cancelled: those users connect again.
+
+What differs from Jira:
+
+- **No site.** The approval reaches one workspace, one Google account or one Microsoft account, so the callback connects at once: `connected` is true and `site` is null. `GET /connectors/{name}/sites` and `PUT /connectors/{name}/site` answer 404 `connector_not_found` for these three.
+- **The callback refuses an approval that lacks a scope.** Google and Microsoft let the user untick a permission on their page; the server then answers 422 `connector_rejected_credentials` and stores nothing, since the connector could not do what it lists.
+- **Renewal.** Google and Microsoft access tokens last about an hour and are renewed as for Jira; Microsoft replaces the refresh token, Google keeps it. A Slack user token does not expire unless the Slack app has token rotation turned on, in which case it is renewed the same way. When the service refuses to renew, the user is no longer connected, as for Jira.
+- **Withdrawing the approval** is done in the service, as for Jira: Slack's app management page of the workspace, Google Account "Third-party apps & services", or Microsoft "My Apps" for a work or school account.
+
+| Connector | Sign-in page | Scopes asked for, fixed by the server | Server settings |
+|---|---|---|---|
+| Slack | `https://slack.com/oauth/v2/authorize` | user scopes `channels:read`, `groups:read`, `channels:history`, `groups:history`, `chat:write` | `AIPM_SLACK_OAUTH_CLIENT_ID`, `AIPM_SLACK_OAUTH_CLIENT_SECRET` |
+| Google Calendar | `https://accounts.google.com/o/oauth2/v2/auth`, with `access_type=offline` | `https://www.googleapis.com/auth/calendar.events` | `AIPM_GOOGLE_OAUTH_CLIENT_ID`, `AIPM_GOOGLE_OAUTH_CLIENT_SECRET` |
+| Microsoft Teams | `https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize` | `offline_access`, `User.Read`, `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `ChannelMessage.Send` | `AIPM_MICROSOFT_OAUTH_CLIENT_ID`, `AIPM_MICROSOFT_OAUTH_CLIENT_SECRET` |
+
+Each application is registered once, by whoever runs the server (a Slack app, a Google Cloud OAuth client of type "Web application", a multi-tenant Microsoft Entra app), with the callback address `<the site of AIPM_AUTH_LINK_BASE_URL>/connectors/<name>/callback`. With a connector named in `AIPM_CONNECTORS` and either of its settings missing, the server refuses to start. Slack accepts only an `https` callback address.
+
+**Slack** (`slack`). The server calls only `https://slack.com/api/`, and does not follow a redirect. The approval gives a user token: the connector reads and posts as the user who approved, in the one workspace they chose on Slack's page. `account` is `"<user> in <workspace>"`.
 
 | Operation | Kind | Arguments | Summary written by the server |
 |---|---|---|---|
@@ -869,7 +886,7 @@ Errors: 404 `action_not_found`; 409 `action_not_pending`; `storage_unavailable`;
 
 A message is posted as plain text: `&`, `<` and `>` are escaped, so nothing in it becomes a mention, `@channel` or a link, and links are not unfurled. A read keeps at most 500 characters of each message. `result` when done: `{"key": "C0123ABCD", "ts": "…"}`: the channel, and Slack's timestamp of the message.
 
-**Google Calendar** (`google_calendar`). Fields: `client_id`, `client_secret` (secret) and `refresh_token` (secret), from an OAuth client the user made in their own Google Cloud project with the scope `https://www.googleapis.com/auth/calendar.events`. `client_id` must end in `.apps.googleusercontent.com`; none of the three may contain a space. The server calls only `https://oauth2.googleapis.com/token` and `https://www.googleapis.com/calendar/v3/`. Connecting exchanges the refresh token and reads the primary calendar; `account` is that calendar's name (usually the account's email). Only the user's primary calendar is used.
+**Google Calendar** (`google_calendar`). The server calls only `https://oauth2.googleapis.com/token` and `https://www.googleapis.com/calendar/v3/`. Only the user's primary calendar is used. Connecting reads it once; `account` is its name (usually the account's email).
 
 | Operation | Kind | Arguments | Summary written by the server |
 |---|---|---|---|
@@ -885,15 +902,16 @@ Times are in the calendar's own time zone. An event is created with no guests an
                          "minutes": 60, "description": ""}]}}
 ```
 
-**Microsoft Teams** (`teams`). Fields: `webhook` (secret): the address of a "Post to a channel when a webhook request is received" workflow, which the user makes in the Teams channel. It must be an `https` address with no user or password, port 443 or none, and no fragment, whose host ends in `.logic.azure.com` or `.environment.api.powerplatform.com`. The server calls only that address, and does not follow a redirect.
+**Microsoft Teams** (`teams`), through Microsoft Graph. It replaces the workflow address: there is no `webhook` field any more. The server calls only `https://login.microsoftonline.com/organizations/oauth2/v2.0/token` and `https://graph.microsoft.com/v1.0/`. Only a work or school account can approve (Teams has no personal accounts here). `account` is the account's display name.
 
-Teams has **no read.** A workflow address can only post, and reading Teams needs an organization admin's consent, which a student account does not have. So, unlike the other connectors, **connecting does not call Teams**: the address is checked against the rule above and stored, and `account` is `"Teams channel workflow"`. An address Teams no longer accepts is found at the first confirmed post, which then fails with `result.code` `connector_rejected_credentials`.
+**Whether a student can approve depends on their school.** None of the five scopes needs an admin's consent in Microsoft's own list, but a school can turn off users' consent to apps altogether; Microsoft's page then asks for an admin, and the page shows that nothing was connected. Reading messages (`ChannelMessage.Read.All`) always needs an admin, so the connector does not read them.
 
 | Operation | Kind | Arguments | Summary written by the server |
 |---|---|---|---|
-| `post_message` | **Write** | `title` (0–200 characters), `text` (1–3,000 characters) | `Post a message of 412 characters to the Teams channel of this workflow` |
+| `list_channels` | Read | `limit` (1–100) | `Listed 12 Teams channels` |
+| `post_message` | **Write** | `team` (the team's ID), `channel` (the channel's ID, `19:…@thread.tacv2`), `channel_name` (1–100 characters), `text` (1–3,000 characters) | `Post a message of 412 characters to the Teams channel “General”` |
 
-The message is sent as an Adaptive Card of text blocks only, with no button or action; the title is left out when empty. Teams shows basic Markdown in the text, such as bold, lists and links: the user sees the exact text in `details` before confirming. `result` when done: `{"accepted": true}`. Teams answers before the workflow has posted, so `done` means the workflow took the message, not that it is already in the channel.
+`list_channels` lists, for the teams the user is a member of (at most 20), each channel's team ID and name and channel ID and name. Before posting, the server asks Graph for the channel's name and posts only if it is `channel_name` (letter case and surrounding spaces aside), so the name in the summary is the channel's own; otherwise the action is `failed` with `operation_failed` and nothing is posted. The message is sent as plain text (`contentType` `text`), so nothing in it becomes a mention or markup. `result` when done: `{"key": "General", "url": "https://teams.microsoft.com/l/message/…"}`.
 
 #### Development connector
 
@@ -1559,3 +1577,4 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-15 | **Changed, at the owner's request: Jira is connected with Atlassian's sign-in (OAuth 2.0), not a pasted API token.** Planned, not built. New: `auth` and `site` on a Connector; `POST /connectors/{name}/oauth/start`, `POST /connectors/{name}/oauth/callback`, `GET /connectors/jira/sites`, `PUT /connectors/jira/site`; codes `oauth_state_invalid`, `connector_uses_oauth`, `connector_uses_credentials`; a page route `/connectors/{name}/callback`. When built, `PUT /connectors/jira/credentials` answers 409 and stored Jira tokens are forgotten. Reads, actions and `POST /ask` are unchanged. The shape is the one later connectors use. Issue #240. |
 | 2026-12-16 | **Built: Jira is connected with Atlassian's sign-in.** As planned on 2026-12-15, with two details made explicit: `GET /connectors/jira/sites` and `PUT /connectors/jira/site` answer 409 `connector_not_connected` before the user has approved, and `PUT /connectors/jira/site` answers 503 `connector_unavailable`, changing nothing, when the chosen site cannot be read. The server also needs `AIPM_AUTH_LINK_BASE_URL` to start with Jira on, since the callback address is built from it. | the pull request for issue #240 |
 | 2026-12-16 | **Corrected: the Jira callback address.** It is built from the scheme and host of `AIPM_AUTH_LINK_BASE_URL`, not from all of it: that setting names the sign-in page (`…/sign-in/verify`), and the callback page is at the top of the site. No route or shape changes. | the pull request for the callback fix |
+| 2026-12-16 | **Changed, at the owner's request: Slack, Google Calendar and Microsoft Teams are connected with the service's sign-in (OAuth 2.0), like Jira.** Planned, not built. Their `auth` becomes `"oauth"` and `fields` empty; `PUT /connectors/{name}/credentials` answers 409 `connector_uses_oauth`; credentials stored the earlier way are deleted and those users connect again. No site step: the callback connects at once, and the sites routes answer 404 `connector_not_found` for them. New server settings: `AIPM_SLACK_OAUTH_CLIENT_ID` and `_SECRET`, `AIPM_GOOGLE_OAUTH_CLIENT_ID` and `_SECRET`, `AIPM_MICROSOFT_OAUTH_CLIENT_ID` and `_SECRET`. **Teams changes operations:** it moves from a workflow address to Microsoft Graph; `post_message` now takes `team`, `channel`, `channel_name` and `text` (no `title`), its `result` is `{"key", "url"}` instead of `{"accepted": true}`, and a read `list_channels` is added. Slack's and Google Calendar's operations are unchanged. No new route or code. | the contract pull request for connector sign-in |
