@@ -1,4 +1,4 @@
-// The Railway project as code: its three services, the database volume and
+// The Railway project as code: its four services, the database volume and
 // the names of every variable. Imported from the live project with
 // `railway config pull`; see docs/deployment-railway.md, "Configuration as code".
 //
@@ -43,6 +43,7 @@ export default defineRailway(() => {
       AIPM_AUTH_LINK_BASE_URL: preserve(),
       AIPM_AUTH_MODE: preserve(),
       AIPM_BREVO_API_KEY: preserve(),
+      AIPM_DIGEST_ACCOUNT: preserve(),
       AIPM_EMAIL_FROM: preserve(),
       AIPM_EMAIL_MODE: preserve(),
       AIPM_ENV: preserve(),
@@ -66,7 +67,29 @@ export default defineRailway(() => {
     },
   });
 
+  // Hermes Agent with the four digest jobs (docs/hermes.md, "On a server").
+  // It holds the Jira token and the job account's password; the API does not.
+  const hermes = service("hermes", {
+    source: aipmRag,
+    replicas: { "europe-west4-drams3a": 1 },
+    env: {
+      AIPM_API_EMAIL: preserve(),
+      AIPM_API_PASSWORD: preserve(),
+      AIPM_API_URL: preserve(),
+      AIPM_DIGEST_HAND_IN: preserve(),
+      AIPM_DIGEST_RUN_AT_START: preserve(),
+      AIPM_DIGEST_TIMEZONE: preserve(),
+      AIPM_JIRA_EMAIL: preserve(),
+      AIPM_JIRA_PROJECT: preserve(),
+      AIPM_JIRA_SITE: preserve(),
+      AIPM_JIRA_TOKEN: preserve(),
+      AIPM_SAVED_SCHEDULE_ID: preserve(),
+      HERMES_JOBS_TIMEZONE: preserve(),
+      RAILWAY_DOCKERFILE_PATH: "deploy/Dockerfile.hermes",
+    },
+  });
+
   return project("affectionate-unity", {
-    resources: [web, Postgres, aipmRag2, postgresVolume],
+    resources: [web, Postgres, aipmRag2, hermes, postgresVolume],
   });
 });

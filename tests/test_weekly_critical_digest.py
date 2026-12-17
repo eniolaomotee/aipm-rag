@@ -6,8 +6,12 @@ from datetime import date
 import pytest
 
 from scripts.weekly_critical_digest import (
+    CUT_NOTE,
+    HAND_IN_MAX,
     critical_this_week,
     draft,
+    fitted,
+    hand_in,
     main,
     schedule_body,
     week_containing,
@@ -18,6 +22,7 @@ def no_settings_of_this_machine(monkeypatch, tmp_path):
     """A home with no ~/.hermes/.env, so a developer's own settings are not read."""
 
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("AIPM_DIGEST_HAND_IN", raising=False)
     for name in ("AIPM_API_URL", "AIPM_API_TOKEN", "AIPM_API_EMAIL", "AIPM_API_PASSWORD", "AIPM_SAVED_SCHEDULE_ID",
                  "AIPM_DIGEST_OUT", "AIPM_DIGEST_WEEK", "AIPM_DIGEST_TIMEZONE"):
         monkeypatch.delenv(name, raising=False)
@@ -281,3 +286,67 @@ def test_the_real_request_sends_no_authorization_to_sign_in_and_reads_an_empty_r
     assert [(method, auth) for method, _, auth, _ in seen] == [("POST", None), ("DELETE", "Bearer t"), ("POST", None)]
     assert "answered 401. Wrong address or password." in str(refused.value)
     assert word not in str(refused.value)
+
+
+# --- Handing the draft to the API ---------------------------------------------------------
+
+def test_the_draft_is_not_handed_in_unless_asked(monkeypatch):
+    _, seen, _, _ = signed_in_run(monkeypatch)
+
+    assert not any(path == "/digests" for path, _, _, _ in seen)
+
+
+def test_when_asked_the_draft_is_handed_in_in_a_session_that_is_ended(monkeypatch, capsys):
+    code, seen, password, session = signed_in_run(monkeypatch, AIPM_DIGEST_HAND_IN="on")
+
+    assert code == 0
+    assert [(path, method) for path, _, method, _ in seen[-3:]] == [
+        ("/auth/password-sessions", "POST"), ("/digests", "POST"), ("/auth/sessions/current", "DELETE"),
+    ]
+    out = capsys.readouterr()
+    # Exactly what was written here, and it says which kind it is.
+    assert seen[-2][3] == {"kind": "critical", "text": out.out}
+    assert seen[-2][1] == session
+    assert password not in out.out + out.err and session not in out.out + out.err
+
+
+def test_a_refused_hand_in_fails_the_run_after_the_draft_was_written(monkeypatch, capsys):
+    code, seen, password, _ = signed_in_run(monkeypatch, fail_on="/digests", AIPM_DIGEST_HAND_IN="on")
+
+    out = capsys.readouterr()
+    assert code == 1
+    assert out.out.startswith("DRAFT — a person reviews this before it is sent.")
+    # Fixed words: nothing of the address, the reply or the password.
+    assert out.err.strip() == "The draft could not be handed to the API."
+    # The session it opened is still ended.
+    assert seen[-1][0] == "/auth/sessions/current" and seen[-1][2] == "DELETE"
+
+
+def test_handing_in_needs_an_https_address_and_an_account(monkeypatch, capsys):
+    def no_call(*_args, **_kwargs):
+        raise AssertionError("no call")
+
+    monkeypatch.setenv("AIPM_API_URL", "http://api.example")
+    monkeypatch.setenv("AIPM_API_EMAIL", "robot@example.edu")
+    monkeypatch.setenv("AIPM_API_PASSWORD", secrets.token_urlsafe(12))
+    assert hand_in("standup", "DRAFT", no_call) is False
+    assert "https://" in capsys.readouterr().err
+
+    monkeypatch.setenv("AIPM_API_URL", "https://api.example")
+    monkeypatch.delenv("AIPM_API_PASSWORD")
+    monkeypatch.delenv("AIPM_API_TOKEN", raising=False)
+    assert hand_in("standup", "DRAFT", no_call) is False
+    assert "AIPM_API_PASSWORD" in capsys.readouterr().err
+
+
+def test_a_draft_too_long_for_the_api_is_cut_at_a_line_and_says_so():
+    short = "DRAFT\n- one\n"
+    assert fitted(short) == short
+
+    long = "DRAFT\n" + "- a line of the draft\n" * 2000
+    cut = fitted(long)
+
+    assert len(long) > HAND_IN_MAX >= len(cut)
+    assert cut.endswith(CUT_NOTE)
+    # Whole lines only before the note.
+    assert cut.removesuffix(CUT_NOTE).endswith("- a line of the draft\n")

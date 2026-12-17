@@ -31,7 +31,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # The migration a running server expects. A test fails if this is not the
 # head of alembic_app/versions.
-APP_SCHEMA_REVISION = "e6f8a0b2c3d5"
+APP_SCHEMA_REVISION = "f7a9b1c3d5e7"
 
 APP_TABLES = (
     "users", "conversations", "messages", "feedback",
@@ -41,6 +41,7 @@ APP_TABLES = (
     "connector_credentials", "connector_actions",
     "saved_schedules",
     "connector_oauth_states",
+    "digests",
 )
 
 # SHA-256, in hexadecimal.
@@ -446,3 +447,27 @@ class SavedScheduleDB(AppBase):
     holidays: Mapped[list] = mapped_column(JSONB, nullable=False)
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _created_at()
+
+
+DIGEST_KINDS = ("standup", "overdue", "weekly", "critical")
+DIGEST_MAX_LENGTH = 20_000
+
+
+class DigestDB(AppBase):
+    """A draft handed in by a scheduled job (docs/hermes.md): a Jira
+    stand-up, an overdue list, a weekly summary, or this week's critical
+    tasks. Plain text, written elsewhere; only ever stored and shown. It
+    belongs to no user: the one account that may hand drafts in is a
+    setting, and admins read them."""
+
+    __tablename__ = "digests"
+    __table_args__ = (
+        # The newest of a kind, and the newest of all.
+        Index("ix_digests_kind_created", "kind", "created_at", "id"),
+        Index("ix_digests_created", "created_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = _created_at()
