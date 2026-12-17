@@ -1257,6 +1257,49 @@ Deletes it permanently. Status 204. Errors: 404 `saved_schedule_not_found`, also
 | 404 | `saved_schedule_not_found` | No such saved schedule, or it is not this user's. | No |
 | 409 | `saved_schedule_limit` | The user already has 50 saved schedules. | After deleting one |
 
+### Digests
+
+**Planned, not built** (issue #263). A server from before it is built answers 404 on these routes, and a page should hide the Digests entry when `GET /admin/digests` answers 404.
+
+A digest is a **draft** written by a scheduled job: the Jira stand-up, the overdue list, the weekly summary, or this week's critical tasks from a saved schedule ([hermes.md](hermes.md)). The job runs outside this API, in Hermes Agent, and hands each draft to the API so that a person can read it on the site. The API stores and shows drafts; it does not write them, send them, or act on them.
+
+- **Off unless set.** `AIPM_DIGEST_ACCOUNT` names the one account that may hand in drafts: an email address, compared as sign-in compares addresses. When it is not set, both routes answer 404 `not_found`.
+- **One account writes.** `POST /digests` is accepted only from a session of that account. It is an ordinary account with a password, made for the job; it needs no admin role and should not have one. Any other account, an admin included, gets 403 `forbidden`.
+- **Admins read.** `GET /admin/digests` is for an admin, like the other `/admin` routes.
+- **Always a draft.** A digest is refused unless its text begins with the line `DRAFT — a person reviews this before it is sent.` Nothing here sends a digest to anyone.
+- **Plain text.** The text holds words copied from Jira issues, written by other people. A page shows it as text, exactly as stored: not as HTML and not as Markdown, and a link inside it is not made clickable.
+- **The newest 30 of each kind are kept.** Handing in the 31st deletes the oldest of that kind.
+- **No model, no question.** Nothing here asks the model or counts towards the question limits.
+
+#### Digest
+
+| Field | Type | |
+|---|---|---|
+| `id` | string | A UUID. |
+| `kind` | string | `"standup"`, `"overdue"`, `"weekly"` or `"critical"`. |
+| `text` | string | 1 to 20,000 characters, as handed in. |
+| `created_at` | string | A [time](#identifiers-times-and-lists): when the API received it. |
+
+#### `POST /digests`
+
+Request: `{"kind": "standup", "text": "DRAFT — a person reviews this before it is sent.\n…"}`. Any other field is refused.
+
+Response, status 201: the Digest.
+
+Errors: 404 `not_found` when digests are off; 403 `forbidden` for any account but the one named; 422 `invalid_request` for an unknown `kind`, a `text` that is empty, longer than 20,000 characters or does not begin with the draft line, or any other field; `storage_unavailable`; and those of sign-in.
+
+#### `GET /admin/digests`
+
+The newest digests, most recent first, at most 20. `?kind=standup` (or another kind) gives only that kind. There is no cursor: older ones are not offered.
+
+Response, status 200:
+
+```json
+{"digests": [{"id": "…", "kind": "standup", "text": "DRAFT — a person reviews this before it is sent.\n…", "created_at": "2026-12-17T09:00:04Z"}]}
+```
+
+Errors: 404 `not_found` when digests are off; 403 `forbidden` for an account that is not an admin; 422 `invalid_request` for an unknown `kind`; `storage_unavailable`; and those of sign-in.
+
 ### Errors
 
 Every error, from any route, has this body:
@@ -1578,3 +1621,4 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-16 | **Built: Jira is connected with Atlassian's sign-in.** As planned on 2026-12-15, with two details made explicit: `GET /connectors/jira/sites` and `PUT /connectors/jira/site` answer 409 `connector_not_connected` before the user has approved, and `PUT /connectors/jira/site` answers 503 `connector_unavailable`, changing nothing, when the chosen site cannot be read. The server also needs `AIPM_AUTH_LINK_BASE_URL` to start with Jira on, since the callback address is built from it. | the pull request for issue #240 |
 | 2026-12-16 | **Corrected: the Jira callback address.** It is built from the scheme and host of `AIPM_AUTH_LINK_BASE_URL`, not from all of it: that setting names the sign-in page (`…/sign-in/verify`), and the callback page is at the top of the site. No route or shape changes. | the pull request for the callback fix |
 | 2026-12-16 | **Changed, at the owner's request: Slack, Google Calendar and Microsoft Teams are connected with the service's sign-in (OAuth 2.0), like Jira.** Planned, not built. Their `auth` becomes `"oauth"` and `fields` empty; `PUT /connectors/{name}/credentials` answers 409 `connector_uses_oauth`; credentials stored the earlier way are deleted and those users connect again. No site step: the callback connects at once, and the sites routes answer 404 `connector_not_found` for them. New server settings: `AIPM_SLACK_OAUTH_CLIENT_ID` and `_SECRET`, `AIPM_GOOGLE_OAUTH_CLIENT_ID` and `_SECRET`, `AIPM_MICROSOFT_OAUTH_CLIENT_ID` and `_SECRET`. **Teams changes operations:** it moves from a workflow address to Microsoft Graph; `post_message` now takes `team`, `channel`, `channel_name` and `text` (no `title`), its `result` is `{"key", "url"}` instead of `{"accepted": true}`, and a read `list_channels` is added. Slack's and Google Calendar's operations are unchanged. No new route or code. | the contract pull request for connector sign-in |
+| 2026-12-17 | **New, at the owner's request: digests.** Planned, not built (issue #263). The Hermes jobs move from a laptop to a server, so their drafts need a place to be read: `POST /digests` takes a draft from the one account named in `AIPM_DIGEST_ACCOUNT`, and `GET /admin/digests` shows the newest to an admin. No existing route, field or code changes. |
