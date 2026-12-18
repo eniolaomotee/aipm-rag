@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from dataclasses import replace
 
 from aipm_generation import GenerationConfig, GenerationUnavailable, LLMResponse
@@ -50,6 +51,34 @@ OUT_OF_SCOPE = (
     "I can help with project management: planning, scheduling, risks, stakeholders, teamwork and "
     "the templates in your course library. Ask me about one of those."
 )
+
+
+# An answer that tells the student what the documents lack ("The documents do
+# not define ...", "is not explicitly defined in the documents", "no explicit
+# definition"). The system prompt forbids it; this catches the model doing it
+# anyway. "the documents" is the assistant's own wording for the passages, so
+# a sentence about a project's documents ("project documents do not need
+# sign-off") is not matched.
+_LACKING = (
+    r"define|defin\w+|state|stat\w+|provide|provid\w+|contain|mention|cover|describe|specify|address|"
+    r"give|include|explain|say|offer|have"
+)
+_REMARKS = re.compile(
+    r"\bthe\s+(?:course\s+|provided\s+|reference\s+|supplied\s+|available\s+)?documents?\s+"
+    r"(?:do(?:es)?\s+not|don['’]t|doesn['’]t|never|lack\b|"
+    r"(?:contain|provide|give|offer|include|have)s?\s+no\b)"
+    r"|(?:\bnot|n['’]t)\s+(?:explicitly|directly|specifically|clearly|fully)\s+"
+    r"(?:defined|stated|mentioned|described|covered|addressed|explained|given)\b"
+    r"|\bno\s+(?:explicit|direct|clear|specific|concise|single|formal)\s+"
+    r"(?:definition|mention|statement|description|explanation)\b",
+    re.IGNORECASE,
+)
+
+
+def remarks_on_the_documents(text: str) -> bool:
+    """Whether `text` tells the reader what the documents do not say."""
+
+    return bool(_REMARKS.search(text or ""))
 
 
 class OutOfScope(Exception):

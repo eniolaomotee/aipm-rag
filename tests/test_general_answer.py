@@ -99,6 +99,73 @@ def test_a_question_the_documents_answer_is_not_touched(pipeline):  # noqa: F811
     assert len(client.calls) == 1               # no second call
 
 
+# --- a question the documents only partly cover ----------------------------------------------
+
+PM_QUESTION = "what is project management"
+REMARK = "The documents do not provide a concise, explicit definition of project management."
+
+
+def partly(pipeline, answer="It involves plans for cost and communication.", level="partial", reason=REMARK):  # noqa: F811
+    charter = chunk_of(pipeline, "pm-general/charter", CHARTER_QUESTION)
+
+    return model_reply(level, answer, [str(charter.chunk_id)], reason=reason)
+
+
+def test_a_partly_covered_question_is_answered_in_full_from_general_knowledge(pipeline):  # noqa: F811
+    result, client = ask(pipeline, partly(pipeline), general_reply(), question=PM_QUESTION, general=True)
+
+    assert result.answer == OWN and result.basis == BASIS_GENERAL
+    assert result.limitation == NOTICE and result.sources == ()
+    assert result.evidence_level == "partial" and result.insufficient_context is True
+    assert "documents do not" not in f"{result.answer} {result.limitation}".lower()
+    assert len(client.calls) == 2
+
+
+@pytest.mark.parametrize(
+    "hedged",
+    [
+        "Project management isn't explicitly defined in the documents, but Kanban is presented as a method.",
+        "The documents do not define project management. Kanban manages the flow of work.",
+        "There is no explicit definition, but the plans describe managing cost.",
+    ],
+)
+def test_an_answer_that_says_what_the_documents_lack_is_replaced(pipeline, hedged):  # noqa: F811
+    grounded = partly(pipeline, answer=hedged, level="sufficient", reason="")
+    result, _client = ask(pipeline, grounded, general_reply(), question=PM_QUESTION, general=True)
+
+    assert result.answer == OWN and result.basis == BASIS_GENERAL
+    assert result.evidence_level == "partial" and result.sources == ()
+    assert "Kanban" not in result.answer
+
+
+@pytest.mark.parametrize("second", [general_reply("   "), "not json", general_reply("", in_scope=False)])
+def test_without_a_general_answer_the_supported_part_is_kept_and_the_remark_is_dropped(pipeline, second):  # noqa: F811
+    result, _client = ask(pipeline, partly(pipeline), second, question=PM_QUESTION, general=True)
+
+    assert result.basis == BASIS_DOCUMENTS and result.answer == "It involves plans for cost and communication."
+    assert result.sources and result.limitation is None     # never "The documents do not ..."
+
+
+def test_switched_off_a_partial_answer_is_as_it_was(pipeline):  # noqa: F811
+    result, client = ask(pipeline, partly(pipeline), question=PM_QUESTION, general=False)
+
+    assert result.basis == BASIS_DOCUMENTS and result.limitation == REMARK
+    assert len(client.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "plain",
+    [
+        "A project manager develops the communication management plan and manages cost.",
+        "Project documents do not need sign-off until the scope is approved.",
+        "Kanban does not prescribe roles. The documents describe three practices.",
+        "The team does not explicitly state a deadline in the charter.",
+    ],
+)
+def test_an_ordinary_answer_is_not_read_as_a_remark_on_the_documents(plain):
+    assert general_answer.remarks_on_the_documents(plain) is False
+
+
 @pytest.mark.parametrize(
     "second",
     [
