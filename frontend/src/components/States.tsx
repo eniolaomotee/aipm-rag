@@ -78,6 +78,7 @@ interface LoadingStateProps {
 
 export function LoadingState({ question, onCancel, progress = null }: LoadingStateProps) {
   const cancelNoteId = useId();
+  const queued = progress?.kind === 'queued';
   const [seconds, setSeconds] = useState(0);
 
   useEffect(() => {
@@ -107,16 +108,16 @@ export function LoadingState({ question, onCancel, progress = null }: LoadingSta
 
       <div className="loading__foot">
         {seconds >= SLOW_AFTER_S && <span className="muted">{seconds} seconds so far</span>}
-        <button type="button" className="button button--quiet" onClick={onCancel} aria-describedby={cancelNoteId}>
+        <button type="button" className="button button--quiet" onClick={onCancel} aria-describedby={queued ? cancelNoteId : undefined}>
           Stop waiting
         </button>
       </div>
 
-      <p id={cancelNoteId} className="muted loading__note">
-        {progress?.kind === 'queued'
-          ? 'Stopping now gives up your place in line. The question is not answered.'
-          : 'Stopping only stops this page waiting. The service carries on writing the answer in the background, so a question asked straight afterwards may find it busy.'}
-      </p>
+      {queued && (
+        <p id={cancelNoteId} className="muted loading__note">
+          Stopping now gives up your place in line. The question is not answered.
+        </p>
+      )}
     </section>
   );
 }

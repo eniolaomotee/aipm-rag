@@ -90,9 +90,9 @@ describe('what an answer is based on', () => {
     expect(basisOf(parseAnswer({ ...generalAnswer, basis: 'something_new' }))).toBe('none');
   });
 
-  it('copies a general answer with its notice', () => {
+  it('copies a general answer as the question and answer only', () => {
     const text = answerAsText('What is a stand-up meeting?', generalAnswer);
-    expect(text).toContain('This is general guidance.');
+    expect(text).not.toContain('general guidance');
     expect(text).not.toContain('Sources:');
   });
 });
