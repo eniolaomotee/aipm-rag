@@ -10,8 +10,6 @@ interface ComposerProps {
   busy: boolean;
   /** The next question continues a conversation: it is read with the earlier ones. */
   followUp?: boolean;
-  /** Whether questions asked after the first will be read that way at all. */
-  followUps?: boolean;
   /** A guided activity is waiting for an answer: the next message is the reply to its question. */
   reply?: boolean;
   /** Shown at the head of the box, above the field. */
@@ -27,7 +25,6 @@ export function Composer({
   onAsk,
   busy,
   followUp = false,
-  followUps = false,
   reply = false,
   lead,
 }: ComposerProps) {
@@ -138,11 +135,7 @@ export function Composer({
               ? `${value.length.toLocaleString('en')} of ${MAX_QUESTION_CHARS.toLocaleString('en')} characters`
               : reply
                 ? 'Enter to send, Shift+Enter for a new line.'
-                : followUp
-                ? 'Enter to ask, Shift+Enter for a new line. Read together with your earlier questions; answered from the documents only.'
-                : followUps
-                  ? 'Enter to ask, Shift+Enter for a new line. You can ask follow-up questions afterwards.'
-                  : 'Enter to ask, Shift+Enter for a new line. Each question is answered on its own.'}
+                : 'Enter to ask, Shift+Enter for a new line.'}
         </p>
 
         {dictation.supported && (

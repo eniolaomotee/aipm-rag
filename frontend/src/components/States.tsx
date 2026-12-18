@@ -1,18 +1,15 @@
 import { useEffect, useId, useState } from 'react';
 import type { AssistantApiError, HealthProblem, Progress } from '../api/types';
 import { errorCopy, healthCopy, plural } from '../lib/format';
-import { Icon } from './Icon';
 import { ProgressSteps } from './ProgressSteps';
 import { useRotation } from './RotatingHeadline';
 import { AssistantLabel } from './Speaker';
 
-const EXAMPLES = [
-  { topic: 'Starting a project', question: 'What does a project charter contain?' },
-  { topic: 'Meetings', question: 'What are the stages of managing a meeting?' },
-  { topic: 'Risk', question: 'How is a risk register structured?' },
+export const EXAMPLE_QUESTIONS = [
+  'What does a project charter contain?',
+  'What are the stages of managing a meeting?',
+  'How is a risk register structured?',
 ];
-
-export const EXAMPLE_QUESTIONS = EXAMPLES.map((example) => example.question);
 
 const TITLE_START = 'Answers come';
 
@@ -55,16 +52,12 @@ export function EmptyState({ onPick }: { onPick: (question: string) => void }) {
         when they don’t cover it.
       </p>
 
-      <p className="eyebrow">Suggested questions</p>
-      <ul className="examples">
-        {EXAMPLES.map(({ topic, question }) => (
+      <p className="eyebrow">Try asking</p>
+      <ul className="suggests">
+        {EXAMPLE_QUESTIONS.map((question) => (
           <li key={question}>
-            <button type="button" className="example" aria-label={question} onClick={() => onPick(question)}>
-              <span className="example__topic">{topic}</span>
-              <span className="example__text">{question}</span>
-              <span className="example__go">
-                Ask this <Icon name="arrow" />
-              </span>
+            <button type="button" className="suggest" onClick={() => onPick(question)}>
+              {question}
             </button>
           </li>
         ))}

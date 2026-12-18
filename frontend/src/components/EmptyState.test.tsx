@@ -51,11 +51,11 @@ describe('the Ask home title', () => {
 });
 
 describe('the suggested questions', () => {
-  it('say what each is about, and asking one passes on the question alone', async () => {
+  it('are plain buttons, and asking one passes on the question', async () => {
     const onPick = vi.fn();
     render(<EmptyState onPick={onPick} />);
 
-    expect(screen.getByText('Meetings')).toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(EXAMPLE_QUESTIONS.length);
     await userEvent.click(screen.getByRole('button', { name: EXAMPLE_QUESTIONS[1] }));
     expect(onPick).toHaveBeenCalledWith(EXAMPLE_QUESTIONS[1]);
   });
