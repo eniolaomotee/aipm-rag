@@ -111,6 +111,14 @@ def test_a_change_to_the_instructions_changes_the_key(monkeypatch):
     assert cache_key(CHARTER_QUESTION, 5, CONFIG, CORPUS) != same
 
 
+def test_raising_the_key_version_abandons_every_stored_answer(monkeypatch):
+    assert answer_cache.KEY_VERSION >= 2        # 2 since a partly covered question changed
+    same = cache_key(CHARTER_QUESTION, 5, CONFIG, CORPUS)
+
+    monkeypatch.setattr(answer_cache, "KEY_VERSION", answer_cache.KEY_VERSION + 1)
+    assert cache_key(CHARTER_QUESTION, 5, CONFIG, CORPUS) != same
+
+
 def test_the_key_says_nothing_about_the_question():
     key = cache_key(CHARTER_QUESTION, 5, CONFIG, CORPUS)
 
