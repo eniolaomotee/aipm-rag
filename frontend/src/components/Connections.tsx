@@ -227,12 +227,6 @@ function ConnectorRow({
         )}
       </div>
 
-      {oauth && !connector.connected && (
-        <p className="composer__help connection__how">
-          You approve access on {connector.title}’s own sign-in page and come straight back. No password or token is typed here.
-        </p>
-      )}
-
       {open && !oauth && (
         <form className="account-form connection__form" onSubmit={(event) => void submit(event)} noValidate aria-label={`Connect ${connector.title}`}>
           {connector.fields.map((field) => {
@@ -329,6 +323,11 @@ export function Connections({
         Connect a tool to let the assistant read from it when you ask, and to prepare changes for you. It never changes
         anything there until you press Confirm on that change.
       </p>
+      {connectors.some((connector) => connector.auth === 'oauth' && !connector.connected) && (
+        <p className="composer__help">
+          Connect opens the tool’s own sign-in page, and you come straight back. No password or token is typed here.
+        </p>
+      )}
       <ul className="connections__list">
         {connectors.map((connector) => (
           <ConnectorRow

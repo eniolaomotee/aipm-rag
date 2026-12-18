@@ -127,7 +127,6 @@ export function App({ client, account, resume, send, onConversation }: AppProps)
           }}
           busy={view.status === 'loading'}
           followUp={followUps && history.length > 0}
-          followUps={followUps}
           reply={workflow !== null}
           // The activity's state sits with the field its replies are typed into.
           lead={

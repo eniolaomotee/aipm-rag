@@ -1,7 +1,6 @@
 import { useId } from 'react';
 import type { AssistantApiError, Workflow, WorkflowState } from '../api/types';
 import { errorCopy, plural } from '../lib/format';
-import { Icon } from './Icon';
 
 interface PickerProps {
   workflows: Workflow[];
@@ -30,7 +29,6 @@ export function WorkflowPicker({ workflows, onStart, disabled = false, compact =
               {!compact && (
                 <span className="guide__foot">
                   {plural(workflow.steps, 'question', 'questions')}
-                  <Icon name="arrow" />
                 </span>
               )}
             </button>

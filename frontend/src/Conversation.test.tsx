@@ -108,7 +108,6 @@ describe('follow-up questions', () => {
     await answerTo('A question');
 
     expect(askSpy.mock.calls[0][1]?.conversationId).toBeUndefined();
-    expect(screen.getByText(/Each question is answered on its own/)).toBeInTheDocument();
     // Nothing was stored, so there is nothing to rate.
     expect(screen.queryByRole('group', { name: 'Rate this answer' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Copy with sources' })).toBeInTheDocument();
