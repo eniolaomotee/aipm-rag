@@ -5,7 +5,7 @@ import { libraryDocuments } from './api/mock/fixtures';
 import { createMockClient, type MockClient } from './api/mock/mockClient';
 import { AssistantApiError, type AssistantClient } from './api/types';
 import { entriesOf } from './hooks/useAssistant';
-import { formatWhen } from './lib/format';
+import { formatWhen, whenGroup } from './lib/format';
 import { Root } from './Root';
 import { clearSession } from './session';
 
@@ -29,7 +29,7 @@ async function withHistory(client: MockClient) {
   return { older, newer };
 }
 
-const rows = () => within(screen.getByRole('list', { name: 'Conversations' })).getAllByRole('listitem');
+const rows = () => within(screen.getByRole('region', { name: 'Conversations' })).getAllByRole('listitem');
 
 beforeEach(() => clearSession());
 afterEach(() => vi.restoreAllMocks());
@@ -113,6 +113,24 @@ describe('history', () => {
       'datetime',
       (await client.getConversation(newer.id)).updated_at,
     );
+  });
+
+  it('lists them under the day they were last used, and finds one by its title', async () => {
+    const client = createMockClient({ delayMs: 0 });
+    const { newer } = await withHistory(client);
+    const user = await open(client, '/history');
+
+    await screen.findByRole('heading', { name: /What does a project charter contain\?/ });
+    const when = whenGroup((await client.getConversation(newer.id)).updated_at);
+    expect(screen.getByRole('heading', { name: when })).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Search your conversations'), 'RISK');
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toHaveTextContent('How is a risk register structured?');
+
+    await user.type(screen.getByLabelText('Search your conversations'), ' zzz');
+    expect(screen.getByRole('status')).toHaveTextContent('No conversation matches “RISK zzz”.');
+    expect(screen.queryByRole('region', { name: 'Conversations' })).not.toBeInTheDocument();
   });
 
   it('opens a stored conversation on the Ask page, with its turns, its rating, and follow-ups going into it', async () => {

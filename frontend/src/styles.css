@@ -4438,3 +4438,214 @@ p.plan__problems {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* --- History: conversations under the day they were last used ---------------------------- */
+
+.chats {
+  max-width: 46rem;
+  gap: var(--space-lg);
+}
+
+.chats__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-md);
+  width: 100%;
+}
+
+.chats__head .listing__intro {
+  margin-top: var(--space-2xs);
+}
+
+.chats__search {
+  position: relative;
+  flex: 1 1 14rem;
+  max-width: 16rem;
+  color: var(--ink-soft);
+}
+
+.chats__search .icon {
+  position: absolute;
+  top: 50%;
+  left: 0.75rem;
+  width: 1rem;
+  height: 1rem;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.chats__search input {
+  width: 100%;
+  padding: 0.5rem 0.75rem 0.5rem 2.25rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.625rem;
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.chats__search input:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent-wash);
+  outline-offset: 0;
+}
+
+.chats__groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  width: 100%;
+}
+
+.chats__when {
+  margin-bottom: var(--space-2xs);
+  padding-inline: var(--space-sm);
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.chats__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A row is one target: the title's button is stretched over it, and Delete sits above that. */
+.chat {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-md);
+  padding: 0.625rem var(--space-sm);
+  border-radius: 0.625rem;
+  transition: background-color 140ms var(--ease-out);
+}
+
+.chat:hover,
+.chat:focus-within {
+  background: var(--paper-sunk);
+}
+
+.chat--open {
+  background: var(--accent-wash);
+}
+
+.chat__main {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.chat__title {
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.chat__open {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat__open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.chat__open:focus-visible {
+  outline: none;
+}
+
+.chat__open:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.chat__open:disabled {
+  color: var(--ink-soft);
+  cursor: default;
+}
+
+.chat__meta {
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+}
+
+.chat__tag {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.chat__actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.chat__delete {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 140ms var(--ease-out),
+    color 140ms var(--ease-out),
+    background-color 140ms var(--ease-out);
+}
+
+.chat__delete .icon {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.chat:hover .chat__delete,
+.chat:focus-within .chat__delete {
+  opacity: 1;
+}
+
+.chat__delete:hover,
+.chat__delete:focus-visible {
+  background: var(--paper-raised);
+  color: var(--error);
+}
+
+@media (max-width: 40rem) {
+  .chats__search {
+    max-width: none;
+  }
+}
+
+/* Nothing hovers on a touch screen, so the button is always there. */
+@media (hover: none) {
+  .chat__delete {
+    opacity: 1;
+  }
+}
