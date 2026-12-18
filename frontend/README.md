@@ -126,7 +126,7 @@ Where the server drafts plans (`POST /schedules/draft`), the page has a "Start f
 
 When the signed-in user has connected a service such as Jira, the backend may answer a request like "create these backlog items in Jira project DEMO" with a *proposed action* (`docs/api.md`, "Connectors and actions"). The page shows it as a card under the answer:
 
-- **Before:** the server's one-sentence summary, every argument it will send (the project, and each issue with its type, title and description), **Confirm** and **Cancel**, and the time the offer ends. Nothing runs until Confirm is pressed.
+- **Before:** the server's one-sentence summary, every argument it will send (the project, and each issue with its type, title and description), **Confirm** and **Cancel**. The time the offer ends is not shown; once it has passed the card says the offer ended. Nothing runs until Confirm is pressed.
 - **After Confirm:** what the service reports, with a link to each thing it created. A failure says so; if part of it was applied, the card lists what already exists so it is not asked for twice; if the outcome is unknown, it says to check the service first.
 - **Cancelled or expired:** the card says so and offers nothing to press.
 

@@ -59,6 +59,7 @@ describe('an action a connector proposes', () => {
     expect(items[0]).toHaveTextContent('As a student, I can sign in with my email');
     expect(items[0]).toHaveTextContent('A link is emailed; no password is needed.');
     expect(within(card).getByText(/Nothing is changed in Jira until you confirm/)).toBeInTheDocument();
+    expect(within(card).queryByText(/offer ends/)).not.toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Read from your connected tools' })).toHaveTextContent(
       'Read from JiraListed 2 projects the account can see',
     );
