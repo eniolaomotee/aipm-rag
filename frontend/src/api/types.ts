@@ -188,9 +188,6 @@ export interface ConnectorAction {
 /** Sent as `workflow` to leave the one in progress. */
 export const LEAVE_WORKFLOW = 'none';
 
-export const GENERAL_GUIDANCE_NOTICE =
-  'This is general guidance. It does not come from your course documents, so check it against them.';
-
 /** An answer stored before `basis` existed has none: then it declined, or it came from the documents. */
 export function basisOf(answer: Pick<AssistantAnswer, 'basis' | 'insufficient_context'>): AnswerBasis {
   return answer.basis ?? (answer.insufficient_context ? 'none' : 'documents');
