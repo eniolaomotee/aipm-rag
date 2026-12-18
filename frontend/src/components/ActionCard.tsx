@@ -158,7 +158,6 @@ function MadeList({ made, label }: { made: Made[]; label: string }) {
   );
 }
 
-const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 /**
  * A change to a connected service, waiting for the user. Nothing runs until
@@ -303,8 +302,7 @@ export function ActionCard({ action: proposed, client }: { action: ConnectorActi
             </button>
           </div>
           <p className="action__hint">
-            Nothing is changed in {service} until you confirm. This offer ends at{' '}
-            <time dateTime={action.expires_at}>{clock(action.expires_at)}</time>.
+            Nothing is changed in {service} until you confirm.
           </p>
         </>
       )}
