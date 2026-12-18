@@ -40,6 +40,7 @@ from aipm_rag.connectors.base import (
     OperationFailed,
     RejectedCredentials,
     Result,
+    UnknownTarget,
 )
 
 SITE_SUFFIX = ".atlassian.net"
@@ -63,6 +64,9 @@ STATUS_FILTERS = {
 
 _HOST = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" + re.escape(SITE_SUFFIX))
 _PROJECT = re.compile(r"[A-Z][A-Z0-9_]{1,19}")
+# A project as a user may name it, safe to repeat in a summary.
+_NAMED = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{1,39}")
+MAX_PROJECT_NAME = 80
 _ISSUE = re.compile(r"[A-Z][A-Z0-9_]{1,19}-[0-9]{1,9}")
 _EMAIL = re.compile(r"[^\s:@]+@[^\s:@]+\.[^\s:@]+")
 
@@ -218,12 +222,13 @@ class JiraConnector(Connector):
                 name="create_issues",
                 description=(
                     "Create issues in one Jira project. Put every issue of a plan in one call. "
+                    "`project` is the project's key, such as DEMO, or its name as the user gave it. "
                     "`type` is Task, Story, Bug or Epic. `description` may be empty."
                 ),
                 arguments={
                     "type": "object",
                     "properties": {
-                        "project": {"type": "string", "minLength": 2, "maxLength": 20},
+                        "project": {"type": "string", "minLength": 2, "maxLength": MAX_PROJECT_NAME},
                         "items": {
                             "type": "array",
                             "minItems": 1,
@@ -246,6 +251,7 @@ class JiraConnector(Connector):
                 writes=True,
                 summarize=self._summarize_create,
                 run=self._create_issues,
+                prepare=self._prepare_create,
             ),
             Operation(
                 name="move_issue",
@@ -350,6 +356,51 @@ class JiraConnector(Connector):
         total = len(arguments["items"])
 
         return f"Create {_plural(total, 'issue')} in Jira project {_project(arguments)} ({kinds})"
+
+    def _prepare_create(self, arguments: dict, credentials: Credentials) -> tuple[dict, str]:
+        """The project the issues will really go to, looked up before the
+        write is offered. A key that exists is kept. A project's name is
+        replaced by its key. With one project only, that one is used and the
+        summary says so. Otherwise nothing is offered: UnknownTarget."""
+
+        asked = " ".join(arguments["project"].split())
+
+        try:
+            page = self._call(
+                credentials, "GET", "/rest/api/3/project/search",
+                params={"maxResults": MAX_PROJECTS, "orderBy": "key"},
+            )
+        except (ConnectorUnavailable, OperationFailed):
+            # Jira cannot say: offer it as asked, and confirming will tell.
+            return arguments, ""
+
+        values = page.get("values") if isinstance(page, dict) else None
+        projects = [
+            (project["key"], project["name"].strip() if isinstance(project.get("name"), str) else "")
+            for project in (values if isinstance(values, list) else [])
+            if isinstance(project, dict) and isinstance(project.get("key"), str) and _PROJECT.fullmatch(project["key"])
+        ]
+        complete = isinstance(page, dict) and page.get("isLast") is not False
+
+        if asked.upper() in {key for key, _name in projects}:
+            return {**arguments, "project": asked.upper()}, ""
+
+        named = [key for key, name in projects if name and name.casefold() == asked.casefold()]
+
+        if len(named) == 1:
+            return {**arguments, "project": named[0]}, ""
+
+        if not complete or not projects:
+            # More projects than one page, or none listed: not enough to judge.
+            return arguments, ""
+
+        if len(projects) == 1:
+            key = projects[0][0]
+            missing = f"no project {asked}" if _NAMED.fullmatch(asked) else "no such project"
+
+            return {**arguments, "project": key}, f"There is {missing}, so this uses {key}, the only project of this Jira site"
+
+        raise UnknownTarget("Jira has no such project.")
 
     def _create_issues(self, arguments: dict, credentials: Credentials) -> Result:
         project = _project(arguments)

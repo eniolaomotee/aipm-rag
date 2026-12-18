@@ -198,13 +198,29 @@ def dispatch(request: Request, registry: Registry, credentials_for: CredentialsF
     connector, operation = _resolve(Request(request.connector, request.operation, arguments), registry)
 
     if operation.writes:
+        note = ""
+        credentials = credentials_for(connector.name) if operation.prepare is not None else None
+
+        if credentials is not None:
+            # The connector looks before it offers: a project that does not
+            # exist is corrected or refused here, not after the user confirmed.
+            given = copy.deepcopy(arguments)
+            arguments, note = _guarded(
+                connector, operation.name, "prepare", lambda: operation.prepare(given, credentials)
+            )
+
+            # What it returned is held to the schema like what the model sent.
+            if problems(arguments, operation.arguments):
+                logger.error("connector %s operation %s: prepare returned invalid arguments", connector.name, operation.name)
+                raise UnexpectedFailure(f"{connector.title} failed unexpectedly.")
+
         summary = _guarded(connector, operation.name, "summarize", lambda: operation.summarize(arguments))
 
         return ProposedWrite(
             connector=connector.name,
             operation=operation.name,
             arguments=arguments,
-            summary=_sentence(summary),
+            summary=_sentence(f"{summary}. {note}" if note else summary),
         )
 
     result, truncated = _run(connector, operation.name, arguments, credentials_for)

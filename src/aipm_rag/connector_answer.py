@@ -166,6 +166,10 @@ _ERROR_NOTES = {
     "connector_rejected_credentials": "The service refused the user's credentials. Tell the user to connect it again.",
     "connector_unavailable": "The service could not be reached. Tell the user to try again later.",
     "operation_failed": "The service refused or failed the operation.",
+    "unknown_target": (
+        "The project, channel or other place named does not exist for this user. Use a list operation to "
+        "find the real ones, then tell the user which exist and ask which one to use. Do not guess one."
+    ),
 }
 
 
