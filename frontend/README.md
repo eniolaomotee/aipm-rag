@@ -85,6 +85,8 @@ The chart is a table, so it reads the same without the bars, and it scrolls side
 
 `/schedule`, in the side panel, is the same chart without the conversation (`src/pages/SchedulePage.tsx`). The user sets a start date and lists tasks: a name, a length in working days, and the letters of the tasks each one comes after. **Draw the schedule** sends the list to `POST /schedules`; the server does the arithmetic, no language model is asked, and nothing is stored.
 
+The page is laid out as labelled steps: "Start from a description" (optional, where the server drafts plans), "Dates" (the start and the days off side by side), then "Tasks" with "Add a task" directly under the rows. From 72rem wide, the saved schedules sit in a column beside the fields and stay in view; the chart spans both. Below that they follow the chart.
+
 - Each task gets a letter (A to Z, then T27 onwards). Removing a task takes its letter out of what the others come after.
 - What the server would refuse for a single field (no name, a length outside 1 to 365, a letter that is not in the list) is said by the page first, naming the task, and the field is marked. What only the server can tell, such as tasks that depend on each other in a loop, is shown in the server's own words (`invalid_schedule`).
 - After an edit the chart stays, with a note that it is behind the fields, until it is drawn again.
@@ -110,7 +112,7 @@ The mock schedules what it can read from replies such as "Design, 4 days" and "B
 
 #### A plan from a description
 
-Where the server drafts plans (`POST /schedules/draft`), the page has a "Describe your project" box above the task fields. The assistant proposes the tasks, their lengths and their order; the server checks and schedules them; the page puts them in the fields and draws the chart.
+Where the server drafts plans (`POST /schedules/draft`), the page has a "Start from a description" box above the task fields. The assistant proposes the tasks, their lengths and their order; the server checks and schedules them; the page puts them in the fields and draws the chart.
 
 - **Marked as a draft.** The server's fixed notice (a draft from general practice, not from the course documents) and the model's assumptions are shown in a panel labelled "Draft" above the tasks. The panel stays across a reload and goes on "Start over" or when a saved schedule is opened.
 - **Nothing typed is lost without asking.** If the fields already hold tasks, the page asks before a draft replaces them.

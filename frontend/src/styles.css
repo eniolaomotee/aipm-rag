@@ -4649,3 +4649,161 @@ p.plan__problems {
     opacity: 1;
   }
 }
+
+/* --- Schedule: the builder beside the saved schedules, the chart across both ------------- */
+
+.sched {
+  max-width: 76rem;
+}
+
+@media (min-width: 72rem) {
+  .sched--saved {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 19rem;
+    grid-template-areas:
+      'build saved'
+      'result result';
+    align-items: start;
+    column-gap: var(--space-2xl, 3rem);
+  }
+
+  .sched--saved .sched__build {
+    grid-area: build;
+  }
+
+  .sched--saved .sched__result {
+    grid-area: result;
+  }
+
+  .sched--saved .sched__saved {
+    grid-area: saved;
+    position: sticky;
+    top: var(--space-lg);
+    margin-top: 0;
+    padding: var(--space-md) 0 0 var(--space-lg);
+    border-top: 0;
+    border-left: 1px solid var(--rule);
+  }
+}
+
+.sched__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.sched__step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  width: 100%;
+}
+
+.sched__step .describe {
+  margin-bottom: 0;
+}
+
+/* The first field's own label says the same as the step's heading. */
+.sched__step .describe > .composer__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.sched__label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+  width: 100%;
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--rule);
+  font-size: var(--text-md);
+  font-weight: 700;
+}
+
+.sched__optional {
+  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.sched__dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: var(--space-md) var(--space-xl);
+  align-items: start;
+  margin-bottom: var(--space-sm);
+}
+
+.sched__dates .plan__start {
+  max-width: none;
+}
+
+.sched__dates .sign-in__field {
+  width: 100%;
+}
+
+.sched__dates .plan__off-row {
+  flex-wrap: nowrap;
+}
+
+.sched__dates .plan__off-row .sign-in__field {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.sched__dates .plan__off-row .button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.sched__under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-lg);
+}
+
+.sched__add {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 0.375rem 0.5rem;
+  margin-left: -0.5rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: none;
+  color: var(--accent-strong);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sched__add .icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+.sched__add:hover:not(:disabled),
+.sched__add:focus-visible {
+  background: var(--accent-wash);
+}
+
+.sched__add:disabled {
+  color: var(--ink-soft);
+  cursor: not-allowed;
+}
+
+.sched .plan__buttons {
+  padding-top: var(--space-sm);
+}
+
+.sched__saved .saved__item {
+  align-items: flex-start;
+}

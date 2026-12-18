@@ -155,7 +155,7 @@ function Describe({
         <p id={`${id}-about-help`} className={tooLong ? 'composer__help composer__help--error' : 'composer__help'}>
           {tooLong
             ? `A description can be at most ${MAX_DESCRIPTION_CHARS.toLocaleString('en')} characters. This one has ${length.toLocaleString('en')}.`
-            : 'The assistant proposes the tasks, how long each takes and their order, for you to correct. It counts as a question.'}
+            : 'The assistant proposes tasks, durations and their order for you to correct.'}
         </p>
         {dictation.supported && (
           <MicButton
@@ -570,25 +570,31 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
   const stale = drawn !== null && drawn.from !== fingerprint(draft);
 
   return (
-    <main className="main">
-      <section className="listing" aria-labelledby="schedule-heading">
-        <h2 id="schedule-heading" className="listing__title">
-          Schedule and critical path
-        </h2>
-        <p className="listing__intro">
-          List the tasks of a project, how many working days each takes, and which tasks each one comes after. You get
-          the dates, the finish and the critical path as a Gantt chart. The arithmetic is done by a program, not by the
-          language model.
-        </p>
+    <main className={list !== null ? 'main sched sched--saved' : 'main sched'}>
+      <section className="listing sched__build" aria-labelledby="schedule-heading">
+        <header className="sched__head">
+          <h2 id="schedule-heading" className="listing__title">
+            Schedule and critical path
+          </h2>
+          <p className="listing__intro">
+            Enter the tasks, how long each takes and what it comes after. A program, not the language model, works out
+            the dates and the critical path.
+          </p>
+        </header>
 
         {canDraft && (
-          <Describe
-            client={client}
-            start={draft.start}
-            replaces={!untouched}
-            onDrafted={takeDraft}
-            onGone={() => setCanDraft(false)}
-          />
+          <div className="sched__step">
+            <h3 className="sched__label">
+              Start from a description <span className="sched__optional">optional</span>
+            </h3>
+            <Describe
+              client={client}
+              start={draft.start}
+              replaces={!untouched}
+              onDrafted={takeDraft}
+              onGone={() => setCanDraft(false)}
+            />
+          </div>
         )}
 
         {drafted && (
@@ -609,64 +615,68 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
         )}
 
         <form className="plan" onSubmit={(event) => void draw(event)} noValidate aria-label="Tasks to schedule">
-          <div className="plan__start">
-            <label className="composer__label" htmlFor={`${id}-start`}>
-              Project starts
-            </label>
-            <input
-              id={`${id}-start`}
-              className="sign-in__field"
-              type="date"
-              value={draft.start}
-              onChange={(event) => change({ ...draft, start: event.target.value })}
-              aria-describedby={`${id}-start-help`}
-            />
-            <p id={`${id}-start-help`} className="composer__help">
-              Monday to Friday are working days. A weekend start moves to the Monday.
-            </p>
-          </div>
-
-          <div className="plan__off" role="group" aria-labelledby={`${id}-off-label`}>
-            <span className="composer__label" id={`${id}-off-label`}>
-              Days off
-            </span>
-            <div className="plan__off-row">
+          <h3 className="sched__label">Dates</h3>
+          <div className="sched__dates">
+            <div className="plan__start">
+              <label className="composer__label" htmlFor={`${id}-start`}>
+                Project starts
+              </label>
               <input
+                id={`${id}-start`}
                 className="sign-in__field"
                 type="date"
-                aria-label="A day off"
-                value={dayOff}
-                onChange={(event) => {
-                  setDayOff(event.target.value);
-                  setDayOffNote(null);
-                }}
+                value={draft.start}
+                onChange={(event) => change({ ...draft, start: event.target.value })}
+                aria-describedby={`${id}-start-help`}
               />
-              <button type="button" className="button button--quiet" onClick={addDayOff}>
-                Add day off
-              </button>
+              <p id={`${id}-start-help`} className="composer__help">
+                Monday to Friday are working days.
+              </p>
             </div>
-            <p className="composer__help" role="status">
-              {dayOffNote ?? 'Public holidays and other days nobody works. Weekends are left out already.'}
-            </p>
-            {draft.holidays.length > 0 && (
-              <ul className="plan__off-list" aria-label="Days off">
-                {draft.holidays.map((date) => (
-                  <li key={date}>
-                    <time dateTime={date}>{longDate(date)}</time>
-                    <button
-                      type="button"
-                      className="plan__off-remove"
-                      aria-label={`Remove ${longDate(date)}`}
-                      onClick={() => change({ ...draft, holidays: draft.holidays.filter((other) => other !== date) })}
-                    >
-                      ×
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+
+            <div className="plan__off" role="group" aria-labelledby={`${id}-off-label`}>
+              <span className="composer__label" id={`${id}-off-label`}>
+                Days off
+              </span>
+              <div className="plan__off-row">
+                <input
+                  className="sign-in__field"
+                  type="date"
+                  aria-label="A day off"
+                  value={dayOff}
+                  onChange={(event) => {
+                    setDayOff(event.target.value);
+                    setDayOffNote(null);
+                  }}
+                />
+                <button type="button" className="button button--quiet" onClick={addDayOff}>
+                  Add day off
+                </button>
+              </div>
+              <p className="composer__help" role="status">
+                {dayOffNote ?? 'Holidays and other days nobody works.'}
+              </p>
+              {draft.holidays.length > 0 && (
+                <ul className="plan__off-list" aria-label="Days off">
+                  {draft.holidays.map((date) => (
+                    <li key={date}>
+                      <time dateTime={date}>{longDate(date)}</time>
+                      <button
+                        type="button"
+                        className="plan__off-remove"
+                        aria-label={`Remove ${longDate(date)}`}
+                        onClick={() => change({ ...draft, holidays: draft.holidays.filter((other) => other !== date) })}
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
 
+          <h3 className="sched__label">Tasks</h3>
           <ol className="plan__tasks" aria-label="Tasks">
             {draft.tasks.map((task) => (
               <li key={task.id} className="plan__task">
@@ -733,10 +743,13 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
               </li>
             ))}
           </ol>
-          <p className="composer__help">
-            In “Comes after”, give the letters of the tasks that must finish first, such as “A, B”. Leave it empty for
-            a task that can start on the first day.
-          </p>
+          <div className="sched__under">
+            <button type="button" className="sched__add" disabled={draft.tasks.length >= MAX_TASKS} onClick={add}>
+              <Icon name="plus" />
+              Add a task
+            </button>
+            <p className="composer__help">“Comes after” takes the letters of the tasks that must finish first, such as “A, B”.</p>
+          </div>
 
           {problems.length > 0 && (
             <ul role="alert" className="plan__problems">
@@ -755,10 +768,6 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
           <div className="plan__buttons">
             <button type="submit" className="button button--primary" disabled={busy}>
               {busy ? 'Working it out…' : drawn ? 'Draw it again' : 'Draw the schedule'}
-            </button>
-            <button type="button" className="button button--quiet" disabled={draft.tasks.length >= MAX_TASKS} onClick={add}>
-              <Icon name="plus" />
-              Add a task
             </button>
             {untouched ? (
               <button type="button" className="button button--quiet" onClick={() => change(example(draft.start))}>
@@ -815,10 +824,7 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
             </div>
           )}
           {list !== null && (
-            <p className="composer__help">
-              The start date, the tasks and the days off are kept in your account. The dates are worked out again each
-              time you open it.
-            </p>
+            <p className="composer__help">Kept in your account. The dates are worked out again each time you open it.</p>
           )}
           <p role="status" className="plan__saved-note">
             {saveSaid}
@@ -832,7 +838,7 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
       </section>
 
       {drawn && (
-        <section className="listing plan__result" aria-label="The schedule">
+        <section className="listing plan__result sched__result" aria-label="The schedule">
           {stale && (
             <p role="status" className="plan__stale">
               You have changed the tasks since this was drawn. Draw it again to bring it up to date.
@@ -851,12 +857,12 @@ export function SchedulePage({ client, onAsk }: { client: ScheduleClient; onAsk?
       )}
 
       {list !== null && (
-        <section className="listing" aria-labelledby={`${id}-saved-heading`}>
+        <section className="listing sched__saved" aria-labelledby={`${id}-saved-heading`}>
           <h3 id={`${id}-saved-heading`} className="listing__sub">
             Saved schedules
           </h3>
           {list.length === 0 ? (
-            <p className="listing__intro">None yet. Name the schedule above and press Save to keep it in your account.</p>
+            <p className="listing__intro">None yet. Name a schedule and press Save.</p>
           ) : (
             <ul className="saved">
               {list.map((item) => (
