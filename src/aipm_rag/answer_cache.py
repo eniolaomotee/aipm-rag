@@ -53,7 +53,10 @@ MAX_TTL_S = 30 * 24 * 60 * 60
 
 # Part of every key. Raise it to abandon every stored answer at once, for
 # example after a change to how answers are built that the key does not see.
-KEY_VERSION = 1
+# 2 (2026-12-18): a partly covered question is answered from general
+# knowledge when general answers are on; answers stored before that carried
+# a remark on what the documents lack.
+KEY_VERSION = 2
 
 # The generation settings an answer depends on. Not the host or the timeout.
 ANSWER_SETTINGS = (
