@@ -348,14 +348,27 @@ def answer(
     retrieved = tuple(chunk.chunk_id for chunk in chunks)
 
     declined, why = result["answer"], result["abstention_reason"]
+    uncovered = result["insufficient_evidence"]
 
-    if result["insufficient_evidence"] and general:
+    # The documents answer only part of it, or the answer itself says what
+    # they lack. With general answers on, a student is never told what the
+    # documents do not say: the question is answered in full from general
+    # knowledge instead, under the same fixed notice.
+    partly = not uncovered and (
+        result["evidence_level"] == "partial"
+        or general_answers.remarks_on_the_documents(declined)
+    )
+
+    if general and (uncovered or partly):
         try:
             own = general_answers.general_answer(question, config, client or default_client(config))
         except general_answers.OutOfScope:
-            # Outside the assistant's subject: say what it is for.
-            # Nothing about the documents is said: that is not why.
-            own, declined, why = None, general_answers.OUT_OF_SCOPE, None
+            own = None
+
+            if uncovered:
+                # Outside the assistant's subject: say what it is for.
+                # Nothing about the documents is said: that is not why.
+                declined, why = general_answers.OUT_OF_SCOPE, None
 
         if own is not None:
             # Not from the documents, and it says so: no sources, a fixed
@@ -364,11 +377,16 @@ def answer(
                 answer=own,
                 sources=(),
                 insufficient_context=True,
-                evidence_level=result["evidence_level"],
+                evidence_level=result["evidence_level"] if uncovered else "partial",
                 limitation=general_answers.NOTICE,
                 retrieved_chunk_ids=retrieved,
                 basis=general_answers.BASIS_GENERAL,
             )
+
+        if partly:
+            # No usable general answer: what the documents support is kept,
+            # without the remark on what they lack.
+            why = None
 
     return AssistantAnswer(
         answer=declined,
