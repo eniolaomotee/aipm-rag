@@ -19,6 +19,7 @@ from aipm_rag.connectors.base import (
     RejectedCredentials,
     Result,
     UnexpectedFailure,
+    UnknownTarget,
 )
 from aipm_rag.connectors.registry import ConnectorConfigurationError, Registry, from_env
 
@@ -39,5 +40,6 @@ __all__ = [
     "Registry",
     "Result",
     "UnexpectedFailure",
+    "UnknownTarget",
     "from_env",
 ]

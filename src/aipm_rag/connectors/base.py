@@ -78,6 +78,14 @@ class OperationFailed(ConnectorError):
         self.partial = partial
 
 
+class UnknownTarget(ConnectorError):
+    """What a write names (a project, a channel) does not exist for this
+    user. Raised before the write is proposed, so nothing is offered that
+    is certain to fail. It reaches the model, never a client."""
+
+    code = "unknown_target"
+
+
 class UnexpectedFailure(ConnectorError):
     """A connector raised something that is not a ConnectorError. What it
     raised is dropped, message and all: it may hold a credential or an
@@ -145,6 +153,11 @@ class Operation:
     summarize:   arguments -> the one sentence a user confirms. Written from
                  the arguments, never by the model.
     run:         (arguments, credentials) -> Result. Raises ConnectorError.
+    prepare:     optional, for a write: (arguments, credentials) ->
+                 (arguments, note). Looks at the service before the write is
+                 proposed and returns the arguments to propose, which it may
+                 have corrected, and a clause saying what it changed ("" for
+                 nothing). It reads only. Raises ConnectorError.
     """
 
     name: str
@@ -153,6 +166,7 @@ class Operation:
     writes: bool
     summarize: Callable[[dict], str]
     run: Callable[[dict, Credentials], Result] = field(repr=False)
+    prepare: Callable[[dict, Credentials], tuple[dict, str]] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         check_schema(self.arguments, where=f"operation {self.name!r}")
