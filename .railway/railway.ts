@@ -44,6 +44,7 @@ export default defineRailway(() => {
       AIPM_AUTH_MODE: preserve(),
       AIPM_BREVO_API_KEY: preserve(),
       AIPM_DIGEST_ACCOUNT: preserve(),
+      AIPM_PUBLIC_SCHEDULES: preserve(),
       AIPM_EMAIL_FROM: preserve(),
       AIPM_EMAIL_MODE: preserve(),
       AIPM_ENV: preserve(),

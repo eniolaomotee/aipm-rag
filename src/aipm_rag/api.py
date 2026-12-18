@@ -68,6 +68,11 @@ from aipm_rag.connector_answer import ConnectorTurnFailed, connector_turn
 from aipm_rag.api_connectors import register as register_connectors
 from aipm_rag.api_conversations import register as register_conversations
 from aipm_rag.api_digests import DigestConfigurationError, account_from_env as digest_account_from_env
+from aipm_rag.api_public import PATH as PUBLIC_SCHEDULES_PATH
+from aipm_rag.api_public import REQUESTS_PER_MINUTE as PUBLIC_SCHEDULES_PER_MINUTE
+from aipm_rag.api_public import PublicSchedulesConfigurationError
+from aipm_rag.api_public import enabled as public_schedules_enabled
+from aipm_rag.api_public import register as register_public_schedules
 from aipm_rag.api_digests import register as register_digests
 from aipm_rag.api_saved_schedules import register as register_saved_schedules
 from aipm_rag.draft_plan import DraftFailed, draft as draft_plan, parse_request as parse_draft_request
@@ -595,6 +600,7 @@ def create_app(
     connectors: ConnectorSetup | None = None,
     workflows: bool | None = None,
     digest_account: str | None = None,
+    public_schedules: bool | None = None,
 ) -> FastAPI:
     """The API as an ASGI application.
 
@@ -688,6 +694,20 @@ def create_app(
             digest_account = digest_account_from_env()
         except DigestConfigurationError as error:
             raise AssistantConfigurationError(str(error)) from error
+
+    # The scheduler without sign-in, for other developers. Off unless set.
+    if public_schedules is None:
+        try:
+            public_schedules = public_schedules_enabled()
+        except PublicSchedulesConfigurationError as error:
+            raise AssistantConfigurationError(str(error)) from error
+
+    if public_schedules:
+        logger.warning(
+            "The open scheduler is on: POST %s computes a schedule for anyone, without sign-in. "
+            "It reads and stores nothing.",
+            PUBLIC_SCHEDULES_PATH,
+        )
 
     if connectors.on:
         logger.warning(
@@ -903,7 +923,11 @@ def create_app(
     async def sign_in(request: Request, call_next):
         path = request.url.path
 
-        if path == PUBLIC_PATH or (auth.enforced and path in PUBLIC_PATHS):
+        if (
+            path == PUBLIC_PATH
+            or (auth.enforced and path in PUBLIC_PATHS)
+            or (public_schedules and path == PUBLIC_SCHEDULES_PATH)
+        ):
             return await call_next(request)
 
         try:
@@ -1475,6 +1499,11 @@ def create_app(
         return AttemptLimiter(limit, period_s=period_s)
 
     register_sign_in(app, auth, email, sign_in_limiter)
+
+    if public_schedules:
+        register_public_schedules(
+            app, sign_in_limiter("public_schedules", PUBLIC_SCHEDULES_PER_MINUTE, 60)
+        )
     register_connectors(app, connectors, sign_in_limiter)
 
     @app.get("/me", response_model=MeResponse)
