@@ -46,6 +46,7 @@ Settings, in addition to those of [the assistant](assistant.md#ollama) and [the 
 | `AIPM_CONNECTOR_KEY` | none | **Planned.** The key that encrypts the users' connector credentials. Required when `AIPM_CONNECTORS` names any connector; the server does not start without it. |
 | `AIPM_WORKFLOWS` | `off` | `on` switches on the [guided workflows](#guided-workflows). Off: none is offered and none can be started. Anything but `on` or `off` stops the server from starting. |
 | `AIPM_DIGEST_ACCOUNT` | none | The email address of the one account that may hand in [digest](#digests) drafts. Unset: the digest routes do not exist. Not one email address: the server does not start. |
+| `AIPM_PUBLIC_SCHEDULES` | `off` | `on` serves [`POST /public/schedules`](#post-publicschedules): the scheduler without sign-in, for other developers. |
 
 ## Contract
 
@@ -1157,6 +1158,17 @@ A draft plan is a task list the model proposes from a description of a project, 
 - **It counts as a question.** It asks the model, so it takes a place in [the queue](#the-queue-and-the-limits) and counts towards the user's limits exactly like `POST /ask`: `question_in_progress`, `rate_limited` and `busy` apply, checked in the same order.
 - **Nothing is stored or kept.** The draft is not saved and not cached; the same description may give a different draft. To keep one, the page saves it with [`POST /saved-schedules`](#post-saved-schedules). The description is not logged.
 
+#### `POST /public/schedules`
+
+**Built.** The scheduler without sign-in, for another developer's program or page. Off unless `AIPM_PUBLIC_SCHEDULES=on`; when off the path is like any unknown one (401 without a session, 404 with one).
+
+The request, the response and the 422 `invalid_schedule` errors are exactly those of [`POST /schedules`](#post-schedules). It is the one route besides `GET /health` and the sign-in routes that needs no session, and it is safe to be: it computes from the request alone, asks no model, reads and stores nothing, and takes no token or cookie.
+
+- **Limit.** 60 requests a minute from one calling address; beyond that 429 `rate_limited` with `Retry-After`.
+- **Size.** A body over 64 KiB is 422 `invalid_schedule`, "The request is too large."
+- **Any page may call it.** Every response carries `Access-Control-Allow-Origin: *`, and an `OPTIONS` preflight is answered 204, whatever `AIPM_API_CORS_ORIGINS` says. No other route is opened this way.
+- `GET /public/schedules` returns a short description of what to send, with an example request, for someone who opens the address in a browser.
+
 #### `POST /schedules/draft`
 
 Request:
@@ -1625,3 +1637,4 @@ Added to the table under [Errors](#errors). The body shape is the same.
 | 2026-12-17 | **New, at the owner's request: digests.** Planned, not built (issue #263). The Hermes jobs move from a laptop to a server, so their drafts need a place to be read: `POST /digests` takes a draft from the one account named in `AIPM_DIGEST_ACCOUNT`, and `GET /admin/digests` shows the newest to an admin. No existing route, field or code changes. |
 | 2026-12-17 | **Built: digests.** As planned the same day. Two details made explicit: with `AIPM_DIGEST_ACCOUNT` unset the two routes are not registered at all, so they answer the ordinary 404 `not_found` of an unknown path; and a setting that is not one email address stops the server from starting. |
 | 2026-12-18 | **Changed, at the owner's request: a partly covered question with general answers on.** No shape changes. With `AIPM_GENERAL_ANSWERS=on`, a question the documents only partly cover, or an answer that itself says what the documents lack, is answered from general knowledge: `basis` `general_knowledge` with `evidence_level` `partial`, the fixed notice in `limitation`, no sources. When no general answer can be given, the supported part is returned with `limitation` `null`. A student is never shown a remark on what the documents do not say (issue #277). |
+| 2026-12-18 | **New, at the owner's request: `POST /public/schedules`.** The scheduler without sign-in, so that another developer can call it from a program or a page. Off unless `AIPM_PUBLIC_SCHEDULES=on`. Same request, response and errors as `POST /schedules`; 60 requests a minute per address; open to any origin. It changes the rule that every route except `GET /health` and the sign-in routes needs a session: this one, which reads and stores nothing, does not (issue #287). |

@@ -6,7 +6,117 @@ The full contract, with every field and error, is in [api.md](api.md#schedules-a
 
 **Base address of the live site:** `https://web-production-10226a38.up.railway.app/api`
 
-## What you need
+## The quick way: no sign-in
+
+`POST https://web-production-10226a38.up.railway.app/api/public/schedules`
+
+Send the task list, get the schedule. No account, no token, and a page on any website may call it. At most 60 requests a minute from one address.
+
+```bash
+curl -s -X POST https://web-production-10226a38.up.railway.app/api/public/schedules \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "start_date": "2027-01-04",
+    "tasks": [
+      {"id": "A", "name": "Design", "duration_days": 5,  "depends_on": []},
+      {"id": "B", "name": "Build",  "duration_days": 10, "depends_on": ["A"]},
+      {"id": "C", "name": "Docs",   "duration_days": 3,  "depends_on": ["A"]},
+      {"id": "D", "name": "Test",   "duration_days": 4,  "depends_on": ["B", "C"]}
+    ]
+  }'
+```
+
+The request and the response are those described under "Three calls" below, step 2. Opening the address in a browser (a `GET`) shows what to send.
+
+It is switched on by the server's owner (`AIPM_PUBLIC_SCHEDULES=on`). It only computes: it cannot draft a plan from a description or save a schedule; those need an account, as below.
+
+### A Gantt chart in one HTML file
+
+Save this as `gantt.html` and open it. It calls the address above and draws the chart with no library: one row per task, one column per working day, critical tasks in red, slack as a pale tail.
+
+```html
+<!doctype html>
+<meta charset="utf-8">
+<title>Gantt chart</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 2rem; }
+  .row { display: grid; grid-template-columns: 12rem 1fr 14rem; align-items: center; gap: .75rem; margin: .35rem 0; }
+  .track { position: relative; height: 1.4rem; background: #f1f3f5; border-radius: 4px; }
+  .bar, .slack { position: absolute; top: 0; height: 100%; border-radius: 4px; }
+  .bar { background: #3b82f6; }
+  .bar.critical { background: #dc2626; }
+  .slack { background: #bfdbfe; }
+  small { color: #555; }
+</style>
+<h1>Project schedule</h1>
+<p id="summary">Loading…</p>
+<div id="chart"></div>
+<script>
+const API = "https://web-production-10226a38.up.railway.app/api/public/schedules";
+const project = {
+  start_date: "2027-01-04",
+  tasks: [
+    { id: "A", name: "Design", duration_days: 5,  depends_on: [] },
+    { id: "B", name: "Build",  duration_days: 10, depends_on: ["A"] },
+    { id: "C", name: "Docs",   duration_days: 3,  depends_on: ["A"] },
+    { id: "D", name: "Test",   duration_days: 4,  depends_on: ["B", "C"] },
+  ],
+};
+
+fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(project) })
+  .then(async (response) => {
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error.message);   // safe to show
+    return body.schedule;
+  })
+  .then((schedule) => {
+    const total = schedule.duration_days;
+    const pct = (days) => (100 * days / total) + "%";
+    document.getElementById("summary").textContent =
+      `${schedule.start_date} to ${schedule.finish_date}: ${total} working days. ` +
+      `Critical path: ${schedule.critical_path.join(" → ")}`;
+
+    const chart = document.getElementById("chart");
+    for (const task of schedule.tasks) {
+      const row = document.createElement("div");
+      row.className = "row";
+
+      const name = document.createElement("span");
+      name.textContent = task.name;                           // textContent: never innerHTML
+
+      const track = document.createElement("div");
+      track.className = "track";
+
+      const slack = document.createElement("div");            // from earliest finish to latest finish
+      slack.className = "slack";
+      slack.style.left = pct(task.earliest_finish);
+      slack.style.width = pct(task.latest_finish - task.earliest_finish);
+
+      const bar = document.createElement("div");              // day numbers start at 1
+      bar.className = task.critical ? "bar critical" : "bar";
+      bar.style.left = pct(task.earliest_start - 1);
+      bar.style.width = pct(task.duration_days);
+
+      const dates = document.createElement("small");
+      dates.textContent = `${task.start_date} to ${task.finish_date}` +
+        (task.critical ? ", critical" : `, ${task.slack_days} days of slack`);
+
+      track.append(slack, bar);
+      row.append(name, track, dates);
+      chart.append(row);
+    }
+  })
+  .catch((error) => { document.getElementById("summary").textContent = "Could not load: " + error.message; });
+</script>
+```
+
+To use a chart library instead (Frappe Gantt, Google Charts, Mermaid), map each task to `{id, name, start: start_date, end: finish_date, dependencies: depends_on}` and colour by `critical`.
+
+## With an account
+
+The rest of this page is the signed-in API: the same scheduler, plus drafting a plan from a description and saving schedules.
+
+### What you need
 
 An account on the site with a password. Create one on the site's "Create an account" page. There are no API keys: a program signs in like a person and gets a session token.
 
@@ -116,7 +226,7 @@ This output is from a run against the live site on 2026-12-18.
 
 ## Known limits
 
-- **No API keys.** A program holds an account's password. Use an account made for the program, not a person's.
-- **Server-side callers only.** A page on another website cannot call the API from the browser: only the origins in `AIPM_API_CORS_ORIGINS` are allowed. Ask the owner to add yours, or call from your server.
+- **No API keys.** For the signed-in routes a program holds an account's password. Use an account made for the program, not a person's.
+- **Only the open route can be called from another website's page.** The signed-in routes allow only the origins in `AIPM_API_CORS_ORIGINS`: call them from your server.
 - **No chart image.** The API returns data; it does not render a PNG or SVG.
 - **No interactive docs on the live site.** `/docs` and `/openapi.json` are served only when sign-in is switched off, which is local development.
