@@ -1,4 +1,4 @@
-import { basisOf, GENERAL_GUIDANCE_NOTICE, type AssistantAnswer, type Feedback, type Rating } from '../api/types';
+import { basisOf, type AssistantAnswer, type Feedback, type Rating } from '../api/types';
 import type { RatingState } from '../hooks/useAssistant';
 import { plural } from '../lib/format';
 import { ActionCard, ConnectorReads, type ActionClient } from './ActionCard';
@@ -60,14 +60,6 @@ export function AnswerView({
             <p key={index}>{paragraph}</p>
           ))}
         </div>
-
-        {/* The model's own answer is not checked against anything, and must say so. */}
-        {basis === 'general_knowledge' && (
-          <p className="guidance" role="note">
-            <Icon name="info" />
-            <span>{answer.limitation ?? GENERAL_GUIDANCE_NOTICE}</span>
-          </p>
-        )}
 
         {/* A guided activity's text is built from the user's replies, not from the documents. Its first
             question is fixed text and carries no notice. */}

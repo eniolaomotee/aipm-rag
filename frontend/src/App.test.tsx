@@ -120,7 +120,7 @@ describe('asking', () => {
     expect(sources.getByText(/Free to share for teaching/)).toBeInTheDocument();
   });
 
-  it('shows the model’s own answer as an answer, with the notice that it is not from the documents', async () => {
+  it('shows the model’s own answer as a plain answer, with no notice and no sources', async () => {
     const { client, answer } = controlledClient();
     render(<App client={client} />);
 
@@ -128,21 +128,21 @@ describe('asking', () => {
     answer(generalAnswer);
 
     expect(await screen.findByText(/A stand-up is a short daily meeting/)).toBeInTheDocument();
-    expect(screen.getByRole('note')).toHaveTextContent(
-      'This is general guidance. It does not come from your course documents, so check it against them.',
-    );
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    expect(screen.queryByText(/general guidance/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Sources' })).not.toBeInTheDocument();
     expect(screen.queryByText(/chunk/i)).not.toBeInTheDocument();
   });
 
-  it('still shows the notice when a general answer arrives without one', async () => {
-    const { client, answer } = controlledClient();
+  it('does not explain what Stop waiting does while an answer is being written', async () => {
+    const { client } = controlledClient();
     render(<App client={client} />);
 
     await askQuestion('What is a stand-up meeting?');
-    answer({ ...generalAnswer, limitation: null });
 
-    expect(await screen.findByRole('note')).toHaveTextContent('This is general guidance.');
+    const stop = await screen.findByRole('button', { name: 'Stop waiting' });
+    expect(stop).not.toHaveAttribute('aria-describedby');
+    expect(screen.queryByText(/carries on writing/i)).not.toBeInTheDocument();
   });
 
   it('moves focus to the question heading when the answer arrives', async () => {
@@ -206,9 +206,7 @@ describe('asking', () => {
 
     const user = await askQuestion('A slow question');
 
-    // Stopping is honest about what it does: the backend is not told.
     const stop = screen.getByRole('button', { name: 'Stop waiting' });
-    expect(stop).toHaveAccessibleDescription(/only stops this page waiting.*carries on.*in the background/);
     await user.click(stop);
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument();

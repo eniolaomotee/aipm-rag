@@ -1,7 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
-  basisOf,
-  GENERAL_GUIDANCE_NOTICE,
   MAX_FEEDBACK_REASON_CHARS,
   type AssistantAnswer,
   type Feedback,
@@ -13,8 +11,6 @@ import { errorCopy, locatorLabel } from '../lib/format';
 /** The answer as plain text with its sources, for pasting into notes. */
 export function answerAsText(question: string, answer: AssistantAnswer): string {
   const lines = [question, '', answer.answer];
-  // A copy of the model's own answer carries the same warning as the page.
-  if (basisOf(answer) === 'general_knowledge') lines.push('', answer.limitation ?? GENERAL_GUIDANCE_NOTICE);
 
 
   if (answer.sources.length > 0) {
