@@ -273,6 +273,25 @@ export function formatWhen(iso: string): string {
   return Number.isNaN(time) ? iso : WHEN.format(time);
 }
 
+const MONTH = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' });
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The heading a stored time is listed under, by the reader's own calendar:
+ * "Today", "Yesterday", "Earlier this week" (the five days before that), then
+ * the month, "November 2026". "Earlier" if the time cannot be read.
+ */
+export function whenGroup(iso: string, now: Date = new Date()): string {
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return 'Earlier';
+
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (time >= midnight) return 'Today';
+  if (time >= midnight - DAY_MS) return 'Yesterday';
+  if (time >= midnight - 6 * DAY_MS) return 'Earlier this week';
+  return MONTH.format(time);
+}
+
 const ONE_DECIMAL = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 
 /** A duration measured in milliseconds, in the unit a person would use: "12 ms", "0.9 s", "38.2 s", "1 min 30 s". */

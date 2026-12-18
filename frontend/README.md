@@ -352,7 +352,7 @@ History is offered only when the backend names the signed-in user, since it need
 
 ### History
 
-Lists `GET /conversations`, most recently used first, 20 at a time with "Show more". "Open" fetches the conversation and shows it on the Ask page: its turns, the newest in view, each with the rating it was given; the next question is a follow-up in it. A stored answer is shown as it was given at the time, so a source it cites may since have been replaced. "Delete" asks once more before calling `DELETE /conversations/{id}`; if the deleted conversation is the one open on the Ask page, that page starts afresh. A conversation that cannot be deleted because a question in it is still being answered says so.
+Lists `GET /conversations`, most recently used first, 20 at a time with "Show more", under the day each was last used ("Today", "Yesterday", "Earlier this week", then the month). A search box filters the conversations already loaded by their title; it does not ask the backend. Pressing anywhere on a row fetches the conversation and shows it on the Ask page: its turns, the newest in view, each with the rating it was given; the next question is a follow-up in it. A stored answer is shown as it was given at the time, so a source it cites may since have been replaced. The bin button on a row (shown on hover or focus, always on a touch screen) asks once more before calling `DELETE /conversations/{id}`; if the deleted conversation is the one open on the Ask page, that page starts afresh. A conversation that cannot be deleted because a question in it is still being answered says so.
 
 ### Library
 
